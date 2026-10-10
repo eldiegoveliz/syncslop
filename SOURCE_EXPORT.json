@@ -139,8 +139,10 @@
       "source_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c"
     },
     {
-      "changes": [],
-      "export_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c",
+      "changes": [
+        "transient-copy-retry-five-seconds"
+      ],
+      "export_sha256": "3a0ce0d83f0564df6e4ff4597a51f8ea45d930fbe07ab0d6585d4df990f6f646",
       "origin": "reviewed-source",
       "path": "scheduler.py",
       "source_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c"
@@ -264,8 +266,10 @@
       "source_sha256": "d54df92c4dbcbdd415a04c60397e052c4962c1dffb4a039ee2868d359f97639f"
     },
     {
-      "changes": [],
-      "export_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65",
+      "changes": [
+        "transient-copy-retry-five-seconds"
+      ],
+      "export_sha256": "97093d29d5c88b83bad5d42219c03d71fff4bf97c6bd5e2363dd723306cbf20f",
       "origin": "reviewed-source",
       "path": "test_scheduler.py",
       "source_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65"

@@ -3,8 +3,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from automation import Coordinator
+from automation import AutomationError, Coordinator
+from cloud import CloudError, file_digest
 from device_agent import MultiAgent, load_config
 from scheduler import (
     Scheduler, SchedulerError, report_delay, retry_delay, validate_event,
@@ -17,7 +19,41 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(
             retry_delay("case-insensitive path collision: 'A' and 'a'"), 21600
         )
+        self.assertEqual(
+            retry_delay("refusing to delete non-empty directory: folder"), 21600
+        )
         self.assertEqual(retry_delay("offline"), 300)
+        self.assertEqual(retry_delay("cannot hash example.pdf: Permission denied"), 300)
+
+    def test_unfinished_copy_remains_pending_then_retries_after_five_seconds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / "example.pdf"
+            source.write_bytes(b"copy in progress")
+            before = source.stat()
+            source.write_bytes(b"completed copy with different contents")
+            with self.assertRaisesRegex(CloudError, "source changed while hashing:") as failure:
+                file_digest(source, before)
+
+            error = AutomationError(f"phone inspect-paths failed: {failure.exception}")
+            scheduler = Scheduler(object(), base / "coordinator", ["downloads"])
+            try:
+                scheduler.schedule_paths("downloads", ["example.pdf"], 0)
+                with patch("scheduler.time.time", return_value=1000):
+                    scheduler.delay("downloads", retry_delay(error))
+            finally:
+                scheduler.close()
+
+            restarted = Scheduler(object(), base / "coordinator", ["downloads"])
+            try:
+                self.assertEqual(restarted.pending(), ["downloads"])
+                self.assertEqual(restarted.ready(now=1004), [])
+                self.assertEqual(restarted.ready(now=1005), ["downloads"])
+                self.assertEqual(restarted.next_paths("downloads", now=1005), ["example.pdf"])
+                digest, _ = file_digest(source, source.stat())
+                self.assertEqual(digest, hashlib.sha256(source.read_bytes()).hexdigest())
+            finally:
+                restarted.close()
 
     def test_approval_reports_keep_collection_pending(self):
         self.assertEqual(report_delay("approval-required"), 30)

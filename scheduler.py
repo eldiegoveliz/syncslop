@@ -25,6 +25,9 @@ def retry_delay(error):
         or "refusing to delete non-empty directory:" in message
     ):
         return 21600
+    if "source changed while hashing:" in message:
+        # File-manager notices can arrive before a copy finishes writing.
+        return 5
     return 300
 
 
