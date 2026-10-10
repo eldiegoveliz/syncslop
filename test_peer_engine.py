@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -60,7 +61,7 @@ class PeerLifecycleTests(unittest.TestCase):
                 with self.assertRaisesRegex(PeerError,'collection root'):
                     PeerEngine(lab.configs['a'])
                 self.assertEqual(root.exists(),replacement)
-                with sqlite3.connect(lab.root/'a'/'private'/'peer.sqlite3') as db:
+                with closing(sqlite3.connect(lab.root/'a'/'private'/'peer.sqlite3')) as db:
                     self.assertEqual(db.execute('SELECT count(*) FROM versions').fetchone()[0],version_count)
                 if replacement: root.rmdir()
                 saved.rename(root)

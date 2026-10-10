@@ -2,9 +2,10 @@
   "files": [
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "native-windows-resource-diagnostics"
       ],
-      "export_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860",
+      "export_sha256": "ef9aa9c9b81df63c687ea4f0546a9ec2c94274d5e8d88c8d6d79afaa0b77f7c4",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -670,9 +671,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "native-windows-resource-diagnostics"
       ],
-      "export_sha256": "c3ffde3b595f7f5e1bcbe3da588dc75f281890b96626d3bdbf6210b223c0823f",
+      "export_sha256": "ac3d0f84ea42763b96fdaf855a202597954dbd00eb9869edaa06f7da1a62bb17",
       "origin": "reviewed-new-source",
       "path": "test_peer_engine.py",
       "source_sha256": "c3ffde3b595f7f5e1bcbe3da588dc75f281890b96626d3bdbf6210b223c0823f"
@@ -837,12 +839,30 @@
     },
     {
       "changes": [
+        "native-windows-resource-diagnostics"
+      ],
+      "export_sha256": "9bb58e1198f54402d33a105bf1fd9fb81c0d70ba96ee8ebfe94fe16f8eca1ac1",
+      "origin": "reviewed-new-source",
+      "path": "tools/probe_native_peer.py",
+      "source_sha256": "9bb58e1198f54402d33a105bf1fd9fb81c0d70ba96ee8ebfe94fe16f8eca1ac1"
+    },
+    {
+      "changes": [
         "reviewed-public-alpha-adaptation"
       ],
       "export_sha256": "b95a96cc9604c1f7281e4a8ff9ad983a0d25507f481afd5ab97e0e1e35496ce9",
       "origin": "reviewed-source",
       "path": "tools/request_local_update.py",
       "source_sha256": "f884fd42ca8896df9c3883749438497cbbfaf49d32ba8f198387d25d4f90a3a3"
+    },
+    {
+      "changes": [
+        "native-windows-resource-diagnostics"
+      ],
+      "export_sha256": "d15d2e5cadb23d205e199707e69d63025bf6b7d1b63d0d125968cae8c4c56731",
+      "origin": "reviewed-new-source",
+      "path": "tools/update_source_export.py",
+      "source_sha256": "d15d2e5cadb23d205e199707e69d63025bf6b7d1b63d0d125968cae8c4c56731"
     },
     {
       "changes": [

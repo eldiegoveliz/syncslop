@@ -151,10 +151,16 @@ jobs:
           python tools/fetch_windows_tls.py --output vendor/windows
           python -m pip install --no-index --find-links vendor/windows cryptography==50.0.2 cffi==2.0.0 pycparser==2.23
       - name: Run the device engine on native Windows
+        id: device-engine
         run: python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup -v
+      - name: Report disposable native filesystem diagnostics
+        if: failure() && steps.device-engine.outcome == 'failure'
+        run: python tools/probe_native_peer.py
       - name: Exercise the installed app, pairing, restart, trash, and recovery
+        if: '!cancelled()'
         run: python tools/verify_peer_app.py --native-windows
       - name: Verify the installer, shortcuts, and pinned embedded runtime
+        if: '!cancelled()'
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'python-3.13.16-embed-amd64.zip'
