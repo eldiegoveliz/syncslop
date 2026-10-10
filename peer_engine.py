@@ -1,0 +1,887 @@
+"""Device-owned causal folder synchronization, independent of a central server.
+
+Public integration API: PeerEngine(config), scan_once, sync_once,
+apply_pending, status, serve, restore_trash, purge_trash, resolve_conflict.
+No worker claims synchronization while its sole source or peer is unavailable.
+"""
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import threading
+import time
+import uuid
+from collections import deque
+
+from peer_store import (CHUNK_BYTES, PeerError, PeerStore, canonical,
+                        digest_file, ensure_directory, identifier,
+                        relative_path, stat_key)
+
+
+def _platform_default():
+    try:
+        import peer_platform
+        return peer_platform
+    except ModuleNotFoundError as error:
+        if error.name != 'peer_platform':
+            raise
+        return None
+
+
+class PeerEngine:
+    def __init__(self, config, *, platform=None, fault_hook=None):
+        self.store=None
+        try:
+            self._initialize(config,platform=platform,fault_hook=fault_hook)
+        except BaseException:
+            if self.store:
+                self.store.close()
+            raise
+
+    def _initialize(self, config, *, platform=None, fault_hook=None):
+        if config.get('version',1) != 1 or config.get('mode','device') not in ('device','relay'):
+            raise PeerError('Unsupported peer configuration')
+        self.config = dict(config)
+        self.mode = config.get('mode','device')
+        self.platform = platform if platform is not None else _platform_default()
+        self.store = PeerStore(config,platform=self.platform,fault_hook=fault_hook)
+        self.device_id = self.store.device_id
+        self.lock = self.store.mutex
+        self.collections = {}
+        self.progress = {}
+        self._scans = {}
+        self._scan_cursor=0
+        self._watcher = None
+        self._errors = {}
+        self._retry = {}
+        self._capabilities={}
+        self._servers = []
+        self._closed = False
+        self.paused = {}
+        self._cancel=threading.Event()
+        self.stop_event=self._cancel
+        self.store.cancellation=self._cancel
+        self.store.db.execute('''CREATE TABLE IF NOT EXISTS apply_intents(id TEXT PRIMARY KEY,
+            collection TEXT NOT NULL,path TEXT NOT NULL,value TEXT NOT NULL)''')
+        self.store.db.executescript('''CREATE TABLE IF NOT EXISTS held_deletions(id TEXT PRIMARY KEY,
+            value TEXT NOT NULL,status TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS deletion_approvals(id TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS dirty_paths(collection TEXT,path TEXT,epoch INTEGER,
+                PRIMARY KEY(collection,path));
+            CREATE TABLE IF NOT EXISTS path_names(collection TEXT,folded TEXT,path TEXT,
+                PRIMARY KEY(collection,folded));
+            CREATE TABLE IF NOT EXISTS held_versions(id TEXT PRIMARY KEY,batch TEXT,collection TEXT,path TEXT);
+            CREATE INDEX IF NOT EXISTS held_deletion_status ON held_deletions(status);
+            CREATE INDEX IF NOT EXISTS held_version_paths ON held_versions(collection,path);
+            CREATE INDEX IF NOT EXISTS held_version_batches ON held_versions(batch);
+            CREATE TRIGGER IF NOT EXISTS obsolete_held_removed AFTER DELETE ON heads BEGIN
+                UPDATE held_deletions SET status='obsolete' WHERE id IN
+                    (SELECT batch FROM held_versions WHERE id=OLD.id);
+                DELETE FROM held_versions WHERE batch IN
+                    (SELECT id FROM held_deletions WHERE status='obsolete');
+            END;
+            CREATE TRIGGER IF NOT EXISTS obsolete_held_added AFTER INSERT ON heads BEGIN
+                UPDATE held_deletions SET status='obsolete' WHERE id IN
+                    (SELECT batch FROM held_versions WHERE collection=NEW.collection
+                     AND path=NEW.path AND id!=NEW.id);
+                DELETE FROM held_versions WHERE batch IN
+                    (SELECT id FROM held_deletions WHERE status='obsolete');
+            END;''')
+        # Upgrade existing held batches once; idle apply loops use the index and
+        # never revisit payloads merely because approval has not arrived.
+        with self.store.db:
+            for batch,raw in self.store.db.execute('''SELECT id,value FROM held_deletions
+                    WHERE status='held' AND NOT EXISTS
+                    (SELECT 1 FROM held_versions WHERE batch=held_deletions.id)''').fetchall():
+                for deletion in json.loads(raw)['deletions']:
+                    for identity in deletion['ids']:
+                        self.store.db.execute('INSERT OR IGNORE INTO held_versions VALUES(?,?,?,?)',
+                            (identity,batch,deletion['collection'],deletion['path']))
+        bindings,rebinds=[],[]
+        if len(config.get('collections',[]))>64:
+            raise PeerError('A device supports at most 64 collections')
+        for value in config.get('collections',[]):
+            collection = identifier(value['id'],'collection ID')
+            if collection in self.collections:
+                raise PeerError('Duplicate collection ID')
+            root = None if self.mode == 'relay' and not value.get('root') else Path(os.path.abspath(value['root']))
+            binding_key='collection_root:'+collection
+            row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',(binding_key,)).fetchone()
+            binding=json.loads(row[0]) if row else None
+            moved=bool(binding and root and binding['path']!=str(root))
+            if moved and value.get('rebind_from')!=binding:
+                raise PeerError('Collection location changed; use a new collection ID or explicitly rebind the original folder')
+            if root and binding and not moved:
+                try:
+                    identity=stat_key(root.lstat())[:2]
+                except OSError as error:
+                    raise PeerError('Previously bound collection root is unavailable; reconnect the original folder') from error
+                if identity!=binding['identity'] or root.is_symlink():
+                    raise PeerError('Previously bound collection root was replaced; reconnect the original folder')
+            if root:
+                root=ensure_directory(root)
+                for existing in self.collections.values():
+                    previous=existing['root']
+                    if previous and (root==previous or root in previous.parents or previous in root.parents
+                            or stat_key(root.stat())[:2]==existing['identity']):
+                        raise PeerError('Collection roots overlap; select separate folders')
+            if root and root == self.store.root:
+                raise PeerError('Select a user files subfolder rather than the entire Syncslop directory')
+            for owned in (self.store.bridge,self.store.trash):
+                if root and (root==owned or owned in root.parents):
+                    raise PeerError('Collection must not be inside bridge or trash storage')
+            if root and (root == self.store.private or self.store.private in root.parents or root in self.store.private.parents):
+                raise PeerError('Collection and private state must be separate')
+            if root and (root == self.store.secrets or self.store.secrets in root.parents or root in self.store.secrets.parents):
+                raise PeerError('Collection and secrets must be separate')
+            excludes = value.get('excludes',[])
+            if not isinstance(excludes,list) or any(not isinstance(p,str) or p.startswith('/') or '..' in p.split('/') for p in excludes):
+                raise PeerError('Invalid collection excludes')
+            internal = self.store.root.relative_to(root).as_posix() if root and root in self.store.root.parents else None
+            self.collections[collection] = {'id':collection,'root':root,'excludes':tuple(excludes),
+                'internal':internal,'identity':stat_key(root.stat())[:2] if root else None,
+                'secure':self.platform.SecureRoot(root) if root and self.platform and hasattr(self.platform,'SecureRoot') else None}
+            if moved:
+                rebinds.append(collection)
+            if root:
+                bindings.append((binding_key,canonical({'path':str(root),
+                    'identity':self.collections[collection]['identity']}).decode()))
+            self.progress[collection] = {'phase':'not-scanned','scanned':0,'changed':0}
+            row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',('paused:'+collection,)).fetchone()
+            self.paused[collection]=json.loads(row[0]) if row else bool(value.get('paused',False))
+        for peer in self.store.peers:
+            row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',('capabilities:'+peer,)).fetchone()
+            if row:
+                self._capabilities[peer]=json.loads(row[0])
+        if not self.collections:
+            raise PeerError('At least one collection is required')
+        with self.store.db:
+            for collection in rebinds:
+                # A deliberately configured new location is an initial merge.
+                # Old local observations cannot infer deletions there.
+                self.store.db.execute('DELETE FROM installed WHERE collection=?',(collection,))
+                self.store.db.execute('''UPDATE applications SET status='received' WHERE id IN
+                    (SELECT id FROM heads WHERE collection=?)''',(collection,))
+                for path, in self.store.db.execute('SELECT DISTINCT path FROM heads WHERE collection=?',(collection,)).fetchall():
+                    self.store.refresh_path(collection,path)
+            self.store.db.executemany('INSERT OR REPLACE INTO metadata VALUES(?,?)',bindings)
+        self._recover_intents()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self,*args):
+        self.close()
+
+    def close(self):
+        if self._closed:
+            return
+        self._cancel.set()
+        for server in self._servers:
+            server.close()
+        if self._watcher:
+            self._watcher.close()
+        with self.lock:
+            self.store.close()
+            self._closed = True
+
+    def _collection(self, collection):
+        if collection not in self.collections:
+            raise PeerError('Unknown collection')
+        result = self.collections[collection]
+        root = result['root']
+        if root and (root.is_symlink() or stat_key(root.stat())[:2] != result['identity']):
+            raise PeerError('Collection root was replaced')
+        return result
+
+    def _excluded(self, collection, relative):
+        value = self._collection(collection)
+        internal = value['internal']
+        if internal and (relative == internal or relative.startswith(internal+'/')):
+            return True
+        # Only engine-owned atomic apply artifacts are excluded, never generic
+        # hidden files or folders with ordinary user names.
+        if re.fullmatch(r'\.syncslop-(?:apply-[0-9a-f]{64}-|write-)[0-9a-f]{32}',Path(relative).name):
+            return True
+        return any(fnmatch.fnmatchcase(relative,pattern) if '*' in pattern or '?' in pattern
+                   else relative == pattern or relative.startswith(pattern+'/') for pattern in value['excludes'])
+
+    def _path(self, collection, relative, *, create_parents=False):
+        relative_path(relative)
+        value = self._collection(collection)
+        root = value['root']
+        if root is None:
+            raise PeerError('Relay collections do not have local filesystem roots')
+        if self._excluded(collection,relative):
+            raise PeerError('Internal or excluded path cannot be synchronized')
+        if self.platform:
+            return self.platform.check_real_path(root,relative,create_parents=create_parents)
+        current = root
+        parts = relative.split('/')
+        for part in parts[:-1]:
+            current /= part
+            try:
+                item = current.lstat()
+            except FileNotFoundError:
+                if create_parents:
+                    current.mkdir()
+                    self.store.fsync_directory(current.parent)
+                    continue
+                return root / relative
+            if not stat.S_ISDIR(item.st_mode) or stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0) & 0x400:
+                raise PeerError('Path traverses symlink or reparse point')
+        result = root / relative
+        if result.is_symlink():
+            raise PeerError('Target is a symlink')
+        return result
+
+    def _entry(self, collection, relative, *, hash_content=False):
+        target = self._path(collection,relative)
+        try:
+            item = target.lstat()
+        except FileNotFoundError:
+            return {'kind':'deleted','digest':None,'size':0,'stat':None}
+        if getattr(item,'st_file_attributes',0) & 0x400 or stat.S_ISLNK(item.st_mode):
+            raise PeerError('Symlink or reparse target is unsupported')
+        if stat.S_ISDIR(item.st_mode):
+            return {'kind':'directory','digest':None,'size':0,'stat':stat_key(item)}
+        if not stat.S_ISREG(item.st_mode):
+            raise PeerError('Special files are unsupported')
+        digest = None
+        if hash_content:
+            secure = self._collection(collection)['secure']
+            if secure:
+                value = hashlib.sha256()
+                with secure.open_read(relative) as stream:
+                    if stat_key(os.fstat(stream.fileno())) != stat_key(item):
+                        raise PeerError('File changed before checking precondition')
+                    for chunk in iter(lambda:stream.read(CHUNK_BYTES),b''):
+                        if self._cancel.is_set():
+                            raise PeerError('Operation cancelled; saved work remains pending')
+                        value.update(chunk)
+                    if stat_key(os.fstat(stream.fileno())) != stat_key(item):
+                        raise PeerError('File changed while checking precondition')
+                digest = value.hexdigest()
+            else:
+                digest = digest_file(target,self._cancel)
+        if hash_content and stat_key(target.lstat()) != stat_key(item):
+            raise PeerError('File changed while checking precondition')
+        return {'kind':'file','digest':digest,'size':item.st_size,'stat':stat_key(item)}
+
+    def _walk(self, collection, paths=None):
+        value = self._collection(collection)
+        if not value['root']:
+            return
+        starts = sorted(set(paths or ['']))
+        starts = [p for p in starts if not any(p != q and p.startswith(q+'/') for q in starts)]
+        queue=deque((p,True) for p in starts)
+        root_device=value['root'].stat().st_dev
+        while queue:
+            relative,emit=queue.popleft()
+            if relative and self._excluded(collection,relative):
+                continue
+            target = value['root'] if not relative else self._path(collection,relative)
+            try:
+                item = target.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0) & 0x400:
+                continue
+            if item.st_dev!=root_device:
+                continue
+            if relative and emit:
+                relative_path(relative)
+                yield relative,item
+            if stat.S_ISDIR(item.st_mode):
+                # Stream directory entries without sorting/loading a huge folder
+                # before returning the first bounded progress batch.
+                with os.scandir(target) as entries:
+                    for entry in entries:
+                        child=relative+'/'+entry.name if relative else entry.name
+                        if self._excluded(collection,child):
+                            continue
+                        child_target=self._path(collection,child)
+                        try:
+                            child_item=child_target.lstat()
+                        except FileNotFoundError:
+                            continue
+                        if stat.S_ISLNK(child_item.st_mode) or getattr(child_item,'st_file_attributes',0)&0x400 or child_item.st_dev!=root_device:
+                            continue
+                        relative_path(child)
+                        yield child,child_item
+                        if stat.S_ISDIR(child_item.st_mode):
+                            queue.append((child,False))
+
+    def _observe(self, collection, relative, item=None):
+        baseline = self.store.installed(collection,relative)
+        current = self._entry(collection,relative)
+        if current['kind'] == 'deleted':
+            if baseline and baseline['kind'] != 'deleted':
+                if baseline['kind'] == 'file':
+                    self.store.retain({**baseline,'collection':collection,'path':relative},'manual-deletion')
+                self.store.local_version(collection,relative,'deleted')
+                return True
+            return False
+        self._register_path(collection,relative)
+        if baseline and baseline['kind'] == current['kind'] and baseline.get('stat') == current['stat']:
+            return False
+        if current['kind'] == 'file':
+            if baseline and baseline['kind']=='file':
+                inspected=self._entry(collection,relative,hash_content=True)
+                if inspected['digest']==baseline['digest'] and self.store.object_valid(baseline['digest'],baseline['size'],verify=False):
+                    with self.store.db:
+                        self.store.set_installed(collection,relative,{**baseline,'stat':inspected['stat']})
+                    return False
+            digest,size,identity = self.store.capture(self._path(collection,relative),
+                secure_root=self._collection(collection)['secure'],relative=relative)
+            if baseline and baseline['kind'] == 'file' and baseline['digest'] == digest:
+                with self.store.db:
+                    self.store.set_installed(collection,relative,{**baseline,'stat':identity})
+                return False
+            self.store.local_version(collection,relative,'file',digest,size,identity)
+        elif current['kind'] == 'directory':
+            if baseline and baseline['kind'] == 'directory':
+                with self.store.db:
+                    self.store.set_installed(collection,relative,{**baseline,'stat':current['stat']})
+                return False
+            self.store.local_version(collection,relative,'directory',stat_identity=current['stat'])
+        return True
+
+    def _register_path(self, collection, path):
+        for index in range(1,len(path.split('/'))+1):
+            prefix='/'.join(path.split('/')[:index])
+            row=self.store.db.execute('SELECT path FROM path_names WHERE collection=? AND folded=?',(collection,prefix.casefold())).fetchone()
+            if row and row[0]!=prefix:
+                raise PeerError('Case-colliding paths require explicit renaming')
+            with self.store.db:
+                self.store.db.execute('INSERT OR IGNORE INTO path_names VALUES(?,?,?)',(collection,prefix.casefold(),prefix))
+
+    def scan_once(self, collection=None, paths=None, max_entries=2000):
+        if type(max_entries) is not int or not 1 <= max_entries <= 100000:
+            raise PeerError('Invalid scan budget')
+        with self.lock:
+            selected = [collection] if collection else list(self.collections)
+            if collection is None and paths is None:
+                working=[name for name in selected if name in self._scans or self.progress[name]['phase']=='not-scanned']
+                if not working:
+                    return {name:dict(self.progress[name]) for name in selected}
+                pivot=self._scan_cursor%len(working)
+                selected=working[pivot:]+working[:pivot]
+                self._scan_cursor+=1
+            remaining = max_entries
+            for name in selected:
+                value = self._collection(name)
+                if self.paused[name]:
+                    self.progress[name]['phase']='paused'
+                    continue
+                if self.mode == 'relay' or value['root'] is None:
+                    self.progress[name] = {'phase':'relay','scanned':0,'changed':0}
+                    continue
+                if name not in self._scans:
+                    prefixes = tuple(relative_path(p) for p in paths) if paths else None
+                    self._scans[name] = {'iterator':iter(self._walk(name,prefixes)),'seen':set(),'folded':{},'prefixes':prefixes}
+                    self.progress[name] = {'phase':'scanning','scanned':0,'changed':0}
+                scan = self._scans[name]
+                while remaining:
+                    if 'sweep' in scan:
+                        try:
+                            relative=next(scan['sweep'])[0]
+                        except StopIteration:
+                            self.progress[name]['phase']='idle'
+                            with self.store.db:
+                                for path,epoch in scan.get('dirty_snapshot',[]):
+                                    self.store.db.execute('DELETE FROM dirty_paths WHERE collection=? AND path=? AND epoch=?',(name,path,epoch))
+                            self._scans.pop(name)
+                            break
+                        remaining-=1
+                        if relative in scan['seen'] or self._excluded(name,relative):
+                            continue
+                        prefixes=scan['prefixes']
+                        if prefixes and not any(relative==prefix or relative.startswith(prefix+'/') for prefix in prefixes):
+                            continue
+                        if self._observe(name,relative):
+                            self.progress[name]['changed']+=1
+                        continue
+                    try:
+                        relative,item = next(scan['iterator'])
+                    except StopIteration:
+                        # Deletions are considered only after a complete inventory.
+                        # Interrupted first discovery therefore cannot delete data.
+                        query='SELECT path FROM installed WHERE collection=?'
+                        arguments=[name]
+                        if scan['prefixes']:
+                            query+=' AND ('+' OR '.join('(path=? OR (path>=? AND path<?))' for p in scan['prefixes'])+')'
+                            for prefix in scan['prefixes']:
+                                arguments.extend((prefix,prefix+'/',prefix+'0'))
+                        query+=' ORDER BY length(path) DESC,path'
+                        scan['sweep']=iter(self.store.db.execute(query,arguments))
+                        continue
+                    # Portable case collisions are rejected before propagating
+                    # either spelling to a case-insensitive peer filesystem.
+                    folded = relative.casefold()
+                    if folded in scan['folded'] and scan['folded'][folded] != relative:
+                        raise PeerError('Case-colliding paths require explicit renaming')
+                    scan['folded'][folded] = relative
+                    scan['seen'].add(relative)
+                    self.progress[name]['scanned'] += 1
+                    if stat.S_ISREG(item.st_mode) or stat.S_ISDIR(item.st_mode):
+                        if self._observe(name,relative,item):
+                            self.progress[name]['changed'] += 1
+                    remaining -= 1
+                if not remaining:
+                    break
+            return {name:dict(self.progress[name]) for name in selected}
+
+    def scan_complete(self, collection=None, *, max_entries=2000):
+        """Explicit full inventory convenience; the daemon uses bounded batches."""
+        with self.lock:
+            for name in ([collection] if collection else self.collections):
+                self._collection(name)
+                if self.mode=='relay' or self.paused[name]:
+                    continue
+                self._scans[name]={'iterator':iter(self._walk(name)),'seen':set(),'folded':{},'prefixes':None}
+                self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
+        while True:
+            progress = self.scan_once(collection,max_entries=max_entries)
+            if all(value['phase'] in ('idle','relay','paused') for value in progress.values()):
+                return progress
+
+    def start_watching(self):
+        if self.mode == 'relay':
+            return None
+        if not self.platform:
+            raise PeerError('Native platform watcher is required for the daemon')
+        if self._watcher is None:
+            roots = [v['root'] for v in self.collections.values() if v['root']]
+            self._watcher = self.platform.watch(roots)
+        return self._watcher
+
+    def process_events(self, timeout=0, max_entries=2000):
+        watcher = self.start_watching()
+        if watcher is None:
+            return {}
+        events = watcher.poll(timeout)
+        grouped, gaps = {}, set()
+        for event in events:
+            root = Path(event.root)
+            name = next((k for k,v in self.collections.items() if v['root'] == root),None)
+            if not name:
+                continue
+            if event.kind in ('gap','overflow') or not event.path:
+                gaps.add(name)
+            elif not self._excluded(name,event.path):
+                grouped.setdefault(name,set()).add(event.path)
+        with self.lock,self.store.db:
+            for name in gaps:
+                self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',(name,'',time.time_ns()))
+            for name,paths in grouped.items():
+                for path in paths:
+                    self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',(name,path,time.time_ns()))
+        output = {}
+        for name in self.collections:
+            if name in self._scans:
+                output[name]=self.scan_once(name,max_entries=max_entries)[name]
+                continue
+            with self.lock:
+                dirty=list(self.store.db.execute('SELECT path,epoch FROM dirty_paths WHERE collection=? LIMIT 128',(name,)))
+                if not dirty:
+                    continue
+                paths=None if any(path=='' for path,epoch in dirty) else [path for path,epoch in dirty]
+                # Snapshot queue generations before starting. An event received
+                # during this scan remains durable for a subsequent scan.
+                self._scans[name]={'iterator':iter(self._walk(name,paths)),'seen':set(),'folded':{},
+                                  'prefixes':tuple(paths) if paths else None,'dirty_snapshot':dirty}
+                self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
+            output[name]=self.scan_once(name,max_entries=max_entries)[name]
+        return output
+
+    def _same_value(self, left, right):
+        return (left['kind'],left.get('digest'),left.get('size',0)) == (right['kind'],right.get('digest'),right.get('size',0))
+
+    def _finish_apply(self, version, observed_clock, current):
+        with self.store.db:
+            self.store.set_installed(version['collection'],version['path'],
+                {'kind':version['kind'],'digest':version['digest'],'size':version['size'],
+                 'stat':current.get('stat'),'id':version['id'],'clock':observed_clock})
+            for head in self.store.heads(version['collection'],version['path']):
+                if self._same_value(head,version):
+                    self.store.db.execute("UPDATE applications SET status='applied',updated=? WHERE id=?",(int(time.time()),head['id']))
+            self.store.db.execute('DELETE FROM apply_intents WHERE id=?',(version['id'],))
+            self.store.refresh_path(version['collection'],version['path'])
+        self.store.fault('apply_committed')
+
+    def _recover_intents(self):
+        with self.lock:
+            for identity,collection,path,raw in list(self.store.db.execute('SELECT * FROM apply_intents')):
+                if collection not in self.collections or not self.collections[collection]['root'] or self.paused[collection]:
+                    continue
+                intent = json.loads(raw)
+                version = intent['version']
+                try:
+                    current = self._entry(collection,path,hash_content=True)
+                except (OSError,PeerError):
+                    continue
+                if self._same_value(current,version):
+                    self._finish_apply(version,intent['clock'],current)
+                # A changed target is observed as a new local causal version by
+                # the next inventory; never overwrite it during recovery.
+
+    def _apply(self, version, clock):
+        collection,path = version['collection'],version['path']
+        self.store.fault('before_apply')
+        self._observe(collection,path)
+        heads = self.store.heads(collection,path)
+        if not heads or any(not self._same_value(head,version) for head in heads):
+            return False
+        if version['kind'] == 'file' and not self.store.object_valid(version['digest'],version['size']):
+            raise PeerError('Pending version has missing or corrupt content')
+        baseline = self.store.installed(collection,path)
+        current = self._entry(collection,path,hash_content=True)
+        if self._same_value(current,version):
+            self._finish_apply(version,clock,current)
+            return True
+        if baseline and not self._same_value(current,baseline):
+            return False
+        if baseline and baseline['kind'] == 'file':
+            self.store.retain({**baseline,'collection':collection,'path':path},'sync-deletion' if version['kind']=='deleted' else 'sync-replacement')
+        target = self._path(collection,path,create_parents=version['kind'] != 'deleted')
+        with self.store.db:
+            self.store.db.execute('INSERT OR REPLACE INTO apply_intents VALUES(?,?,?,?)',
+                (version['id'],collection,path,canonical({'version':version,'clock':clock,'expected':current}).decode()))
+        self.store.fault('apply_intent_committed')
+        temporary = None
+        secure = self._collection(collection)['secure']
+        try:
+            if version['kind'] == 'file':
+                temporary = target.parent / ('.syncslop-apply-'+version['id']+'-'+uuid.uuid4().hex)
+                with open(self.store.object_path(version['digest']),'rb') as source,open(temporary,'xb') as output:
+                    self.store.copy_stream(source,output)
+                    output.flush()
+                    os.fsync(output.fileno())
+                self.store.fault('apply_staged')
+                after = self._entry(collection,path,hash_content=True)
+                if after != current:
+                    self._observe(collection,path)
+                    return False
+                if current['kind'] == 'directory':
+                    if secure:
+                        secure.remove(path,expected_stat=tuple(current['stat']),directory=True)
+                    else:
+                        target.rmdir()  # Unknown children keep the folder intact.
+                    current={**current,'stat':None}
+                if secure:
+                    secure.atomic_copy(path,temporary,expected_stat=tuple(current['stat']) if current['stat'] is not None else False,
+                        cancellation=self._cancel)
+                else:
+                    self.store.replace(temporary,target)
+            elif version['kind'] == 'directory':
+                if self._entry(collection,path,hash_content=True) != current:
+                    self._observe(collection,path)
+                    return False
+                if current['kind'] == 'file':
+                    if secure:
+                        secure.remove(path,expected_stat=tuple(current['stat']))
+                    else:
+                        target.unlink()
+                if secure:
+                    secure.mkdir(path)
+                else:
+                    target.mkdir(exist_ok=True)
+                self.store.fsync_directory(target.parent)
+            else:
+                if self._entry(collection,path,hash_content=True) != current:
+                    self._observe(collection,path)
+                    return False
+                if current['kind'] == 'directory':
+                    if secure:
+                        secure.remove(path,expected_stat=tuple(current['stat']),directory=True)
+                    else:
+                        target.rmdir()  # Never recursively remove unknown children.
+                elif current['kind'] == 'file':
+                    if secure:
+                        secure.remove(path,expected_stat=tuple(current['stat']))
+                    else:
+                        target.unlink()
+                self.store.fsync_directory(target.parent)
+            self.store.fault('after_replace')
+            installed = self._entry(collection,path,hash_content=True)
+            if not self._same_value(installed,version):
+                self._observe(collection,path)
+                return False
+            self._finish_apply(version,clock,installed)
+            return True
+        finally:
+            if temporary:
+                temporary.unlink(missing_ok=True)
+
+    def apply_pending(self, *, max_entries=2000):
+        with self.lock:
+            if self.mode == 'relay':
+                return {'applied':0,'conflicts':0,'blocked':0,'relay':True}
+            paths = list(self.store.db.execute('''SELECT DISTINCT heads.collection,heads.path FROM heads
+                JOIN applications ON heads.id=applications.id WHERE applications.status!='applied'
+                AND NOT EXISTS (SELECT 1 FROM held_versions WHERE held_versions.id=heads.id) '''))
+            held = self._guard_deletions(paths)
+            paths.sort(key=lambda item:(self.store.heads(*item)[0]['kind']=='deleted',
+                -len(item[1].split('/')) if self.store.heads(*item)[0]['kind']=='deleted' else len(item[1].split('/')),item))
+            applied,conflicts,blocked = 0,0,0
+            for collection,path in paths[:max_entries]:
+                if collection not in self.collections or not self.collections[collection]['root'] or self._excluded(collection,path):
+                    continue
+                if self.paused[collection]:
+                    blocked += 1
+                    continue
+                heads = self.store.heads(collection,path)
+                if any(head['id'] in held for head in heads):
+                    blocked += 1
+                    continue
+                if len({(v['kind'],v['digest'],v['size']) for v in heads}) != 1:
+                    conflicts += 1
+                    continue
+                if all(self.store.db.execute('SELECT status FROM applications WHERE id=?',(v['id'],)).fetchone()[0]=='applied' for v in heads):
+                    continue
+                clock = {}
+                for head in heads:
+                    for device,counter in head['clock'].items():
+                        clock[device] = max(clock.get(device,0),counter)
+                try:
+                    if self._apply(heads[0],clock):
+                        applied += 1
+                    else:
+                        blocked += 1
+                except (OSError,PeerError,ValueError,RuntimeError) as error:
+                    blocked += 1
+                    self._errors['apply'] = type(error).__name__
+                    if self.platform and isinstance(error,getattr(self.platform,'StaleFile',())):
+                        self._observe(collection,path)
+            return {'applied':applied,'conflicts':conflicts,'blocked':blocked,'relay':False}
+
+    def set_paused(self, collection, paused):
+        with self.lock:
+            self._collection(collection)
+            if type(paused) is not bool:
+                raise PeerError('Pause state must be boolean')
+            with self.store.db:
+                self.store.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',('paused:'+collection,json.dumps(paused)))
+            self.paused[collection]=paused
+            self.progress[collection]['phase']='paused' if paused else 'idle'
+            return {'collection':collection,'paused':paused}
+
+    def _guard_deletions(self, paths):
+        policy = self.config.get('deletion_guard',{})
+        maximum,fraction = policy.get('max_count',100),policy.get('max_fraction',0.1)
+        if type(maximum) is not int or maximum < 0 or not isinstance(fraction,(int,float)) or not 0 <= fraction <= 1:
+            raise PeerError('Invalid deletion guard thresholds')
+        held = set()
+        for collection in self.collections:
+            if self.paused[collection]:
+                continue
+            candidates = []
+            for name,path in paths:
+                if name != collection:
+                    continue
+                heads = self.store.heads(name,path)
+                baseline = self.store.installed(name,path)
+                if not baseline or baseline['kind']=='deleted' or any(v['kind']!='deleted' for v in heads):
+                    continue
+                unapproved = [v for v in heads if not self.store.db.execute('SELECT 1 FROM deletion_approvals WHERE id=?',(v['id'],)).fetchone()]
+                if unapproved:
+                    current=self._entry(collection,path)
+                    if current['kind']!=baseline['kind'] or current['stat']!=baseline.get('stat'):
+                        self._observe(collection,path)
+                        continue
+                    current['digest']=baseline.get('digest')
+                    candidates.append({'collection':collection,'path':path,'ids':sorted(v['id'] for v in heads),
+                        'expected':current})
+            if not candidates:
+                continue
+            total=self.store.db.execute('''SELECT count(*) FROM installed WHERE collection=?
+                AND instr(value,'"kind":"deleted"')=0''',(collection,)).fetchone()[0]
+            if len(candidates)>maximum or len(candidates)>total*fraction:
+                value = {'collection':collection,'deletions':candidates,'total_entries':total,'created_at':int(time.time())}
+                identity = hashlib.sha256(canonical([collection,[(v['path'],v['ids']) for v in candidates]])).hexdigest()
+                with self.store.db:
+                    self.store.db.execute('INSERT OR REPLACE INTO held_deletions VALUES(?,?,?)',(identity,canonical(value).decode(),'held'))
+                    for deletion in candidates:
+                        for version_id in deletion['ids']:
+                            self.store.db.execute('INSERT OR REPLACE INTO held_versions VALUES(?,?,?,?)',
+                                (version_id,identity,collection,deletion['path']))
+                held.update(identity for item in candidates for identity in item['ids'])
+        return held
+
+    def approve_deletions(self, batch_id):
+        with self.lock:
+            row = self.store.db.execute("SELECT value FROM held_deletions WHERE id=? AND status='held'",(batch_id,)).fetchone()
+            if not row:
+                raise PeerError('Unknown held deletion batch')
+            value = json.loads(row[0])
+            for deletion in value['deletions']:
+                if sorted(v['id'] for v in self.store.heads(deletion['collection'],deletion['path'])) != deletion['ids']:
+                    raise PeerError('Deletion versions changed; review a new batch')
+                if self._entry(deletion['collection'],deletion['path'],hash_content=True) != deletion['expected']:
+                    self._observe(deletion['collection'],deletion['path'])
+                    with self.store.db:
+                        self.store.db.execute("UPDATE held_deletions SET status='obsolete' WHERE id=?",(batch_id,))
+                        self.store.db.execute('DELETE FROM held_versions WHERE batch=?',(batch_id,))
+                    raise PeerError('Deletion target changed; preserving the new local edit')
+            with self.store.db:
+                for deletion in value['deletions']:
+                    for identity in deletion['ids']:
+                        self.store.db.execute('INSERT OR REPLACE INTO deletion_approvals VALUES(?,?)',(identity,canonical(deletion).decode()))
+                self.store.db.execute("UPDATE held_deletions SET status='approved' WHERE id=?",(batch_id,))
+                self.store.db.execute('DELETE FROM held_versions WHERE batch=?',(batch_id,))
+            return self.apply_pending()
+
+    def offer(self, peer, versions):
+        with self.lock:
+            for version in versions:
+                self.store.validate_version(version)
+                if version['collection'] not in self.collections or self._excluded(version['collection'],version['path']):
+                    raise PeerError('Unpaired or excluded collection path')
+                self._register_path(version['collection'],version['path'])
+            return self.store.offer(peer,versions,set(self.collections))
+
+    def accept(self, peer, ids):
+        with self.lock:
+            receipts = self.store.accept(peer,ids)
+            return {'received':receipts,'applied':self.store.applied_ids(peer)}
+
+    def sync_once(self, peer_id):
+        from peer_transport import PeerClient
+        if peer_id not in self.store.peers:
+            raise PeerError('Unknown paired peer')
+        client = PeerClient(self,peer_id)
+        try:
+            result = client.exchange()
+            self._errors.pop(peer_id,None)
+            self._retry[peer_id] = {'failures':0,'retry_at':0}
+        except (OSError,PeerError,ValueError) as error:
+            previous = self._retry.get(peer_id,{'failures':0})['failures']+1
+            retry_at = time.time()+min(300,2**min(previous,8))
+            self._retry[peer_id] = {'failures':previous,'retry_at':retry_at}
+            self._errors[peer_id] = type(error).__name__
+            result = {'received':0,'receipts':0,'applied':0,'waiting':True,'error':type(error).__name__,'retry_at':retry_at}
+        return result
+
+    def cancel_transfers(self):
+        """Stop between bounded HTTP requests/chunks; current request <= timeout."""
+        self._cancel.set()
+
+    def resume_transfers(self):
+        if self._closed:
+            raise PeerError('Engine is closed')
+        self._cancel.clear()
+
+    pull_push = sync_once
+
+    def serve(self, host='127.0.0.1', port=0):
+        from peer_transport import PeerServer
+        server = PeerServer(self,host,port)
+        self._servers.append(server)
+        server.start()
+        return server
+
+    def resolve_conflict(self, collection, path, version_id=None, *, deleted=False):
+        with self.lock:
+            relative_path(path)
+            heads = self.store.heads(collection,path)
+            if not heads:
+                raise PeerError('No versions exist for this path')
+            chosen = next((v for v in heads if v['id'] == version_id),None)
+            if not deleted and chosen is None:
+                raise PeerError('Choose one of the current preserved conflict versions')
+            version = self.store.local_version(collection,path,'deleted' if deleted else chosen['kind'],
+                None if deleted else chosen['digest'],0 if deleted else chosen['size'],resolve=True)
+            # A resolution is a pending filesystem mutation, not an installed
+            # edit. Restore the old baseline for stale-target protection.
+            previous = self._entry(collection,path,hash_content=True)
+            with self.store.db:
+                baseline = {'kind':previous['kind'],'digest':previous['digest'],'size':previous['size'],'stat':previous['stat'],
+                            'id':version['id'],'clock':version['clock']}
+                self.store.set_installed(collection,path,baseline)
+                self.store.db.execute("UPDATE applications SET status='received' WHERE id=?",(version['id'],))
+                self.store.refresh_path(collection,path)
+            result = self.apply_pending()
+            return {'version':version['id'],**result}
+
+    def restore_trash(self, record_id, target=None):
+        with self.lock:
+            record = next((r for r in self.store.trash_records() if r['id']==record_id),None)
+            if not record:
+                raise PeerError('Unknown retained trash record')
+            collection = record['collection']
+            path = relative_path(target or record['path'])
+            current = self._entry(collection,path,hash_content=True)
+            if current['kind'] != 'deleted':
+                raise PeerError('Restore target already exists; choose a new path')
+            source = self.store.trash / record['payload']
+            if source.is_symlink() or digest_file(source) != record['digest']:
+                raise PeerError('Trash content changed; preserving it for review')
+            digest,size,identity = self.store.capture(source)
+            version = self.store.local_version(collection,path,'file',digest,size,resolve=True)
+            with self.store.db:
+                self.store.set_installed(collection,path,{'kind':'deleted','digest':None,'size':0,'stat':None,
+                    'id':version['id'],'clock':version['clock']})
+                self.store.db.execute("UPDATE applications SET status='received' WHERE id=?",(version['id'],))
+                self.store.refresh_path(collection,path)
+            result = self.apply_pending()
+            if self._entry(collection,path,hash_content=True)['digest'] != digest:
+                raise PeerError('Restore remains pending; target changed')
+            return {'restored':path,'version':version['id'],**result}
+
+    def purge_trash(self, now=None, expired_only=True, record_ids=None):
+        with self.lock:
+            result=self.store.purge_trash(now=now,expired_only=expired_only,record_ids=record_ids)
+            result['garbage_collection']=self.store.collect_garbage(now=now)
+            return result
+
+    def collect_garbage(self, now=None):
+        with self.lock:
+            return self.store.collect_garbage(now=now)
+
+    def list_conflicts(self, *, limit=100, offset=0):
+        self._pagination(limit,offset)
+        with self.lock:
+            return [{'collection':collection,'path':path,'versions':self.store.heads(collection,path)}
+                    for collection,path in self.store.db.execute('''SELECT collection,path FROM path_status
+                    WHERE conflict=1 ORDER BY collection,path LIMIT ? OFFSET ?''',(limit,offset))]
+
+    def list_trash(self, *, limit=100, offset=0):
+        self._pagination(limit,offset)
+        with self.lock:
+            return self.store.trash_records(limit=limit,offset=offset)
+
+    @staticmethod
+    def _pagination(limit, offset):
+        if type(limit) is not int or not 1<=limit<=1000 or type(offset) is not int or offset<0:
+            raise PeerError('Invalid pagination')
+
+    def status(self, include_records=True, *, limit=100, offset=0):
+        self._pagination(limit,offset)
+        with self.lock:
+            conflict_count,pending_apply=self.store.db.execute('SELECT coalesce(sum(conflict),0),coalesce(sum(pending),0) FROM path_status').fetchone()
+            trash_count=self.store.db.execute("SELECT count(*) FROM trash WHERE state='retained'").fetchone()[0]
+            held_count=self.store.db.execute("SELECT count(*) FROM held_deletions WHERE status='held'").fetchone()[0]
+            conflicts=self.list_conflicts(limit=limit,offset=offset) if include_records else []
+            peers = {}
+            for peer in self.store.peers:
+                waiting = self.store.pending_count(peer)
+                received = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=?',(peer,)).fetchone()[0]
+                applied = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=? AND applied=1',(peer,)).fetchone()[0]
+                peers[peer] = {'pending':waiting,'received':received,'applied':applied,
+                    'waiting':waiting > 0,'error':self._errors.get(peer),
+                    'unshared_collections':sorted(set(self.collections)-set(self._capabilities.get(peer,{}).get('collections',self.collections))),
+                    **self._retry.get(peer,{})}
+            usage = self.store.storage_usage()
+            return {'device_id':self.device_id,'mode':self.mode,'peers':peers,'pending_apply':pending_apply,
+                'paused':dict(self.paused),
+                'conflicts':conflicts,'conflict_count':conflict_count,
+                'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,
+                'held_deletions':[{'id':row[0],**json.loads(row[1])} for row in self.store.db.execute("SELECT id,value FROM held_deletions WHERE status='held' LIMIT ? OFFSET ?",(limit,offset))] if include_records else [],
+                'held_deletion_count':held_count,'records_limit':limit,'records_offset':offset,
+                'storage_available':shutil.disk_usage(self.store.root).free,'storage_budget_bytes':self.store.storage_budget_bytes,
+                'progress':{k:dict(v) for k,v in self.progress.items()},'errors':dict(self._errors)}

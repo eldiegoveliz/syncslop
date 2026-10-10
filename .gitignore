@@ -25,3 +25,4 @@ queue/
 incoming/
 quarantine/
 .venv/
+vendor/windows/

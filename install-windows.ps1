@@ -1,0 +1,207 @@
+<#
+.SYNOPSIS
+Installs Syncslop as a native per-user Windows application, without UAC.
+.DESCRIPTION
+Run from the extracted public release bundle. Select the folder to sync and
+separate Syncslop bridge/trash storage. Credentials stay in LocalAppData.
+An existing compatible Python may be supplied; otherwise a SHA-256-pinned
+official CPython embedded runtime is installed privately. No pip dependencies.
+The desktop and login shortcuts use a stable launcher with activation rollback.
+#>
+[CmdletBinding()]
+param(
+    [string]$SourceDir = $PSScriptRoot,
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Syncslop'),
+    [string]$CollectionRoot,
+    [string]$SyncslopRoot,
+    [string]$PythonExe,
+    [string]$ShortcutRoot,
+    [switch]$NonInteractive,
+    [switch]$NoStartup,
+    [switch]$NoDesktopShortcut
+)
+$ErrorActionPreference = 'Stop'
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+if ($env:OS -ne 'Windows_NT') { throw 'This installer requires native Windows.' }
+
+function Set-PrivateDirectory([string]$Path) {
+    $ancestor = [System.IO.DirectoryInfo]([System.IO.Path]::GetFullPath($Path))
+    while ($ancestor) {
+        if (Test-Path -LiteralPath $ancestor.FullName) {
+            $item = Get-Item -LiteralPath $ancestor.FullName -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                throw 'Private installation storage cannot contain a junction or symlink.'
+            }
+        }
+        $ancestor = $ancestor.Parent
+    }
+    [void][System.IO.Directory]::CreateDirectory($Path)
+    $security = New-Object System.Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true, $false)
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $systemSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
+    foreach ($identity in @($sid, $systemSid)) {
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            $identity, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $security.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $Path -AclObject $security
+    return (Get-Item -LiteralPath $Path).FullName
+}
+
+function Select-Folder([string]$Description) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dialog.Description = $Description
+    $dialog.ShowNewFolderButton = $true
+    try {
+        if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
+            throw 'Installation canceled before configuration changed.'
+        }
+        return $dialog.SelectedPath
+    } finally { $dialog.Dispose() }
+}
+
+function Invoke-Python([string[]]$Arguments) {
+    & $script:PythonExe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Syncslop setup command failed ($LASTEXITCODE)." }
+}
+
+function Add-Shortcut([string]$Folder, [string]$Name) {
+    [void][System.IO.Directory]::CreateDirectory($Folder)
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $shortcut = $shell.CreateShortcut((Join-Path $Folder ($Name + '.lnk')))
+        $windowless = Join-Path (Split-Path $script:PythonExe) 'pythonw.exe'
+        $shortcut.TargetPath = $(if (Test-Path -LiteralPath $windowless) { $windowless } else { $script:PythonExe })
+        $launcher = Join-Path $script:InstallDir 'peer_windows_launcher.py'
+        # Windows filenames cannot contain quotes. Spaces remain quoted; no cmd
+        # shell is involved in the shortcut argument parsing.
+        $shortcut.Arguments = '"' + $launcher + '" --install-dir "' + $script:InstallDir + '" start'
+        $shortcut.WorkingDirectory = $script:InstallDir
+        $shortcut.Description = 'Open Syncslop and its offline dashboard'
+        $shortcut.WindowStyle = 7
+        $shortcut.Save()
+    } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
+}
+
+$SourceDir = (Get-Item -LiteralPath $SourceDir).FullName
+$InstallDir = Set-PrivateDirectory ([System.IO.Path]::GetFullPath($InstallDir))
+$state = Set-PrivateDirectory (Join-Path $InstallDir 'state')
+$secrets = Set-PrivateDirectory (Join-Path $InstallDir 'secrets')
+$cache = Set-PrivateDirectory (Join-Path $InstallDir 'cache')
+$config = Join-Path $state 'config.json'
+
+# Preserve configured collections/pairing on rerun. Dialogs are only first-use.
+if (-not (Test-Path -LiteralPath $config)) {
+    if (-not $SyncslopRoot) {
+        if ($NonInteractive) { throw '-SyncslopRoot is required for an unattended first install.' }
+        $SyncslopRoot = Select-Folder 'Choose separate Syncslop bridge and recoverable trash storage'
+    }
+    if (-not $CollectionRoot) {
+        $CollectionRoot = Join-Path $SyncslopRoot 'files'
+        if (-not $NonInteractive) {
+            Add-Type -AssemblyName System.Windows.Forms
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                'Syncslop can use its files folder or an existing folder. Choose Yes to select an existing folder.',
+                'Choose synchronized files', [System.Windows.Forms.MessageBoxButtons]::YesNo)
+            if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $CollectionRoot = Select-Folder 'Choose the existing folder to synchronize'
+            }
+        }
+    }
+    [void][System.IO.Directory]::CreateDirectory($CollectionRoot)
+    [void][System.IO.Directory]::CreateDirectory($SyncslopRoot)
+    $CollectionRoot = (Get-Item -LiteralPath $CollectionRoot).FullName
+    $SyncslopRoot = (Get-Item -LiteralPath $SyncslopRoot).FullName
+}
+
+if (-not $PythonExe) {
+    # Fixed architecture/version hashes from the official release page:
+    # https://www.python.org/downloads/release/python-31316/
+    $version = '3.13.16'
+    $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    if ($architecture -eq 'Arm64') {
+        $suffix = 'arm64'
+        $sha256 = '790d097697a2020477549a6764d89d22194c88d6e42caebcb2db63791e004c94'
+    } elseif ($architecture -eq 'X64') {
+        $suffix = 'amd64'
+        $sha256 = '97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297'
+    } else { throw 'The embedded runtime requires 64-bit Windows (x64 or ARM64).' }
+    $runtime = Join-Path $InstallDir ('runtime\python-' + $version + '-' + $suffix)
+    $PythonExe = Join-Path $runtime 'python.exe'
+    if (-not (Test-Path -LiteralPath $PythonExe)) {
+        $archive = Join-Path $cache ('python-' + $version + '-embed-' + $suffix + '.zip')
+        $url = 'https://www.python.org/ftp/python/' + $version + '/python-' + $version + '-embed-' + $suffix + '.zip'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        if (-not (Test-Path -LiteralPath $archive)) { Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing }
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha256) {
+            throw 'The embedded Python archive failed its pinned SHA-256 check.'
+        }
+        [void](Set-PrivateDirectory $runtime)
+        Expand-Archive -LiteralPath $archive -DestinationPath $runtime -Force
+    }
+}
+$PythonExe = (Get-Item -LiteralPath $PythonExe).FullName
+$script:PythonExe = $PythonExe
+$script:InstallDir = $InstallDir
+Invoke-Python -Arguments @('-c', "import sys,sqlite3,ssl,ctypes; assert sys.version_info[:2] in ((3,11),(3,13)); assert sys.platform == 'win32'; sqlite3.connect(':memory:').execute('select 1')")
+
+foreach ($name in @('peer_platform.py', 'peer_windows_launcher.py', 'peer_windows_vendor.py')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $SourceDir $name))) { throw "Missing public release file: $name" }
+    # The stable bootstrap is outside immutable app versions. This replacement
+    # does not stop or alter the existing worker until source staging succeeds.
+    $staged = Join-Path $InstallDir ($name + '.' + [Guid]::NewGuid().ToString('N') + '.new')
+    Copy-Item -LiteralPath (Join-Path $SourceDir $name) -Destination $staged -Force
+    $file = [System.IO.File]::Open($staged, 'Open', 'ReadWrite', 'None')
+    try { $file.Flush($true) } finally { $file.Dispose() }
+    $target = Join-Path $InstallDir $name
+    if (Test-Path -LiteralPath $target) { [System.IO.File]::Replace($staged, $target, $null) }
+    else { [System.IO.File]::Move($staged, $target) }
+}
+$launcher = Join-Path $InstallDir 'peer_windows_launcher.py'
+
+if (-not (Test-Path -LiteralPath $config)) {
+    $configValue = @{
+        version = 1; private_dir = $state; secrets_dir = $secrets; syncslop_root = $SyncslopRoot
+        collections = @(@{id = 'files'; root = $CollectionRoot; excludes = @()})
+        peers = @(); mode = 'device'; open_browser = (-not $NonInteractive)
+    }
+    $configJson = $configValue | ConvertTo-Json -Depth 10 -Compress
+    # Python validates selected drive/UNC roots and overlap before creating the
+    # durable configuration. Config JSON passes stdin, never a secret argument.
+    $bootstrap = Join-Path $cache 'configure.py'
+    @'
+import json,sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from peer_platform import validate_root,durable_write_json
+value=json.load(sys.stdin)
+roots=[validate_root(value['private_dir']),validate_root(value['syncslop_root']),validate_root(value['collections'][0]['root'])]
+private,data,collection=roots
+for other in (data,collection):
+    if private == other or private in other.parents or other in private.parents:
+        raise ValueError('Private state must be outside synchronized and Syncslop storage')
+if data == collection or collection in data.parents:
+    raise ValueError('The synchronized folder cannot contain Syncslop storage')
+if data in collection.parents and collection != data/'files':
+    raise ValueError('Only the files child is a synchronized folder inside Syncslop storage')
+durable_write_json(sys.argv[2],value)
+'@ | Set-Content -LiteralPath $bootstrap -Encoding UTF8
+    $configJson | & $PythonExe $bootstrap $InstallDir $config
+    if ($LASTEXITCODE -ne 0) { throw 'Selected folders could not be safely configured.' }
+    Remove-Item -LiteralPath $bootstrap -Force
+}
+
+# No source tree, queue, or credentials from another installation are imported.
+Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'install', '--source', $SourceDir,
+    '--python', $PythonExe, '--config', $config)
+if (-not $NoStartup) {
+    $startupFolder = $(if ($ShortcutRoot) { Join-Path $ShortcutRoot 'Startup' } else { [Environment]::GetFolderPath('Startup') })
+    Add-Shortcut $startupFolder 'Syncslop'
+}
+if (-not $NoDesktopShortcut) {
+    $desktopFolder = $(if ($ShortcutRoot) { Join-Path $ShortcutRoot 'Desktop' } else { [Environment]::GetFolderPath('Desktop') })
+    Add-Shortcut $desktopFolder 'Syncslop'
+}
+Write-Output 'Syncslop is installed and running. Open the Syncslop desktop shortcut for its local dashboard.'

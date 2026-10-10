@@ -2,289 +2,53 @@
   "files": [
     {
       "changes": [
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "crash-safe-event-delivery"
+        "device-peer-runtime-and-native-platform-proof"
       ],
-      "export_sha256": "caaff647256babe0cd0a6b1c8c69864cb3aaa8a55dfbd4dc4c81b118b312b04d",
-      "origin": "reviewed-source",
-      "path": "automation.py",
-      "source_sha256": "77458c6c92427c5534bcff9fcf0439bffbac6651a60cbea193d562367d68718b"
+      "export_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860",
+      "origin": "reviewed-new-source",
+      "path": ".github/workflows/check.yml",
+      "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
     },
     {
       "changes": [
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
+        "device-peer-runtime-and-native-platform-proof"
       ],
-      "export_sha256": "1a78e37fcc4b782526cad19c569ac2f457a60492ce82a05166c47c2565e5beed",
-      "origin": "reviewed-source",
-      "path": "bridge_client.py",
-      "source_sha256": "b08cbd52c607a2d4a6b1ed7d1d278b783639b225cf18cdb70716c018621f856c"
-    },
-    {
-      "changes": [],
-      "export_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c",
-      "origin": "reviewed-source",
-      "path": "cloud.py",
-      "source_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c"
+      "export_sha256": "1083341816c9ea4d9f606065433802fccf6570f2bc1b2ccb351d915212968bf0",
+      "origin": "reviewed-new-source",
+      "path": ".github/workflows/release.yml",
+      "source_sha256": "1083341816c9ea4d9f606065433802fccf6570f2bc1b2ccb351d915212968bf0"
     },
     {
       "changes": [
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation"
+        "device-peer-runtime-and-native-platform-proof"
       ],
-      "export_sha256": "335a65c5d2f51cd18dc721abf93ff78ca0fe4f0f30b7763ec13e17cfb6f9a5f0",
-      "origin": "reviewed-source",
-      "path": "device_agent.py",
-      "source_sha256": "c949ca0eb7c381e51eb95c5de27c3fabd99e40831b9efe7a5096625eac10181f"
+      "export_sha256": "f975b8e95ef54c4023b42040d8b3467a68197b3124437212fe275187b354c455",
+      "origin": "public-portability-recipe",
+      "path": ".gitignore"
+    },
+    {
+      "export_sha256": "d2ee50cc490e64e7dd4315b35e1125d99f35df84249ab6ab5aaf8183f2d460ee",
+      "origin": "public-portability-recipe",
+      "path": "LICENSE"
+    },
+    {
+      "export_sha256": "7aba7e0446c98a76caad6df1998838807584b00f8e641de9a4671291b3cfe544",
+      "origin": "public-portability-recipe",
+      "path": "NOTICE"
     },
     {
       "changes": [
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
+        "device-peer-runtime-and-native-platform-proof"
       ],
-      "export_sha256": "fa461bf7dbd1a9b8cb61ff3ce286f39bb6ea68d064f701f71aeac6346eace509",
-      "origin": "reviewed-source",
-      "path": "device_manager.py",
-      "source_sha256": "4b7b3042f42cdcbdf1942a30c1c3f37f7ef4bd3495ef621f6a2f5c7be3f4efb1"
+      "export_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f",
+      "origin": "reviewed-new-source",
+      "path": "README.md",
+      "source_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f"
     },
     {
-      "changes": [
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "7641733b8b401fecdd60e240ab957a8b0a728f15ce5d3205caa29f521e692e3c",
-      "origin": "reviewed-source",
-      "path": "device_reports.py",
-      "source_sha256": "c35c3a4a89d5172f9d3efafd9403538b590c4533062e93a53e0f3cc6855e1cf1"
-    },
-    {
-      "changes": [],
-      "export_sha256": "571d59dea52df8f1c15bf8135fd033d74cf9451ff77e87fa0d6ff26d2d00ce55",
-      "origin": "reviewed-source",
-      "path": "local_trash.py",
-      "source_sha256": "571d59dea52df8f1c15bf8135fd033d74cf9451ff77e87fa0d6ff26d2d00ce55"
-    },
-    {
-      "changes": [],
-      "export_sha256": "cbe7afa6e1413e0a0b3e26faf72f66ac3a9612ff608c4755d8f36ce49b4da0fb",
-      "origin": "reviewed-source",
-      "path": "management.py",
-      "source_sha256": "cbe7afa6e1413e0a0b3e26faf72f66ac3a9612ff608c4755d8f36ce49b4da0fb"
-    },
-    {
-      "changes": [
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "dfd46b2704b5f5b8579f80799379452a229e7a3e3efc206b5ed0bf3f1c061f5a",
-      "origin": "reviewed-source",
-      "path": "monitor.py",
-      "source_sha256": "0c301684f301931fb69f3883d226bcb5ef1f33066625de01e4de8b59461c45dc"
-    },
-    {
-      "changes": [
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "754c6a2df8b50c9c15fe675d25285e62531d0bf3abbdc77d3a4c05e3f8e5f4a5",
-      "origin": "reviewed-source",
-      "path": "queue_worker.py",
-      "source_sha256": "ae8a6314f1c7b10c9a6013019b5d0db12687b645f8fcedb6a954d5c4464ad2a5"
-    },
-    {
-      "changes": [
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "e70ef472bbef338356983f920e4734a6ecb915dbb103bbbc3cdbe211ee76c911",
-      "origin": "reviewed-source",
-      "path": "reporter.py",
-      "source_sha256": "816f2c91cea9cd9d9af71288afd905959b16bdee1b9e3b15ea7b1deda4bb77ad"
-    },
-    {
-      "changes": [],
-      "export_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c",
-      "origin": "reviewed-source",
-      "path": "resource_report.py",
-      "source_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c"
-    },
-    {
-      "changes": [
-        "transient-copy-retry-five-seconds",
-        "crash-safe-event-delivery"
-      ],
-      "export_sha256": "16ced4aac3bb89c45083f042ac55f02723f692cbec84d1607e571ae9ff5d8ac4",
-      "origin": "reviewed-source",
-      "path": "scheduler.py",
-      "source_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c"
-    },
-    {
-      "changes": [
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "f5d4f9b023931649ea149bd99546be44020e698ef70b457c7e43a62b9cb9a59c",
-      "origin": "reviewed-source",
-      "path": "settings_changes.py",
-      "source_sha256": "7e8be12774b3ad1e4a6b84e475e75272372ea7371ccd3baad986c3e7a621600b"
-    },
-    {
-      "changes": [],
-      "export_sha256": "d39268f1c7b7d54702e4d899d57a1a4c3341af084db840898d23ddce53ca2896",
-      "origin": "reviewed-source",
-      "path": "web_sessions.py",
-      "source_sha256": "d39268f1c7b7d54702e4d899d57a1a4c3341af084db840898d23ddce53ca2896"
-    },
-    {
-      "changes": [
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "47ec26420b9c011998d5c5a24924cbf67ec51a7fc6c206c1ff2fac57917f1c32",
-      "origin": "reviewed-source",
-      "path": "management_ui.js",
-      "source_sha256": "dce6012336a223da3caa62316f689249865d182eab95131b4d3973297c25ac79"
-    },
-    {
-      "changes": [
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "8c9c8a9fcd835ee084a03bc79202e52cd552d0a27187a64502cee7a0a03fb229",
-      "origin": "reviewed-source",
-      "path": "monitor.html",
-      "source_sha256": "0f7972d3077bed124cbdf91c5927d542f07497f586b51937e923cbd85be62fff"
-    },
-    {
-      "changes": [
-        "crash-safe-event-delivery"
-      ],
-      "export_sha256": "fc791a56b7d2b40c56238d5caa6e3942c373fce94806df2a8e3b6f1c2cb29f62",
-      "origin": "reviewed-source",
-      "path": "test_automation.py",
-      "source_sha256": "fa0e6c3b8dde9ea71cb0645cbe11c0af8eb3de5c18015ea11b5fff83fb34f9f6"
-    },
-    {
-      "changes": [],
-      "export_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e",
-      "origin": "reviewed-source",
-      "path": "test_cloud.py",
-      "source_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e"
-    },
-    {
-      "changes": [
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust"
-      ],
-      "export_sha256": "c3f9a88ddde7294d09290d4e4be6ef7d10fd2013b5b16ed609032299ec5aa64b",
-      "origin": "reviewed-source",
-      "path": "test_device_reports.py",
-      "source_sha256": "76449cc417d6f4d28aea6d8ffcc37a1567f7e5dee0e76e9006e8f9e1ebf5d3a7"
-    },
-    {
-      "changes": [],
-      "export_sha256": "99d12089c6fac114560353c6eafadb48c820d4d0edf67748019198851649d3cc",
-      "origin": "reviewed-source",
-      "path": "test_local_trash.py",
-      "source_sha256": "99d12089c6fac114560353c6eafadb48c820d4d0edf67748019198851649d3cc"
-    },
-    {
-      "changes": [
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "d0728e0cec24a014b6c17995441e5946dba8b783ac3bfd38803f440bc72c9119",
-      "origin": "reviewed-source",
-      "path": "test_management.py",
-      "source_sha256": "01fdd1da80fece173781b397138e3dbbd26ae117aa5b674c792d5b44fe19948d"
-    },
-    {
-      "changes": [],
-      "export_sha256": "f3f0ff1b2dce58b21e71ede60be15cedf93a50d14a64d467c468f53a957ea24b",
-      "origin": "reviewed-source",
-      "path": "test_monitor.py",
-      "source_sha256": "f3f0ff1b2dce58b21e71ede60be15cedf93a50d14a64d467c468f53a957ea24b"
-    },
-    {
-      "changes": [],
-      "export_sha256": "1d41447c6f2c17dce987b03edd9814f05cb6af520529bbeae681afd5947f3120",
-      "origin": "reviewed-source",
-      "path": "test_local_updates.py",
-      "source_sha256": "1d41447c6f2c17dce987b03edd9814f05cb6af520529bbeae681afd5947f3120"
-    },
-    {
-      "changes": [
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
-      ],
-      "export_sha256": "011824bfe8f2ce9047420ac62bf44c3940df8c707840fc96dd1a3628bbe00e89",
-      "origin": "reviewed-source",
-      "path": "test_queue_worker.py",
-      "source_sha256": "b276e58143e47d2ab90588f5ee5e0ebd2f7fe47c2a172089669fac94665a7360"
-    },
-    {
-      "changes": [
-        "portable-configuration-and-release-trust"
-      ],
-      "export_sha256": "1cd91f002af5fc879f14b28c05dd632ebd1f64725e616f484709fd1818e46243",
-      "origin": "reviewed-source",
-      "path": "test_reporter_updates.py",
-      "source_sha256": "d54df92c4dbcbdd415a04c60397e052c4962c1dffb4a039ee2868d359f97639f"
-    },
-    {
-      "changes": [
-        "transient-copy-retry-five-seconds",
-        "crash-safe-event-delivery"
-      ],
-      "export_sha256": "38bdaeb2182481bffc349a0364a2447378f0b6935df125a890d7c340d2ceea85",
-      "origin": "reviewed-source",
-      "path": "test_scheduler.py",
-      "source_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65"
-    },
-    {
-      "changes": [],
-      "export_sha256": "3a1367e2f57d0f760548b5942ad1cc08fc214957f3b9325610bd3b434378e31a",
-      "origin": "reviewed-source",
-      "path": "test_settings_changes.py",
-      "source_sha256": "3a1367e2f57d0f760548b5942ad1cc08fc214957f3b9325610bd3b434378e31a"
+      "export_sha256": "d2565646a42a8a687c4c9e950234619f7a13d4fd53da996f549e20783bcff320",
+      "origin": "public-portability-recipe",
+      "path": "_test_releases.py"
     },
     {
       "changes": [],
@@ -366,6 +130,632 @@
       "source_sha256": "febd8c66fc03284cc58ae76031ce1b01812a19cfde39cfea1d2a5925ca615108"
     },
     {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "crash-safe-event-delivery"
+      ],
+      "export_sha256": "caaff647256babe0cd0a6b1c8c69864cb3aaa8a55dfbd4dc4c81b118b312b04d",
+      "origin": "reviewed-source",
+      "path": "automation.py",
+      "source_sha256": "77458c6c92427c5534bcff9fcf0439bffbac6651a60cbea193d562367d68718b"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "1a78e37fcc4b782526cad19c569ac2f457a60492ce82a05166c47c2565e5beed",
+      "origin": "reviewed-source",
+      "path": "bridge_client.py",
+      "source_sha256": "b08cbd52c607a2d4a6b1ed7d1d278b783639b225cf18cdb70716c018621f856c"
+    },
+    {
+      "changes": [],
+      "export_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c",
+      "origin": "reviewed-source",
+      "path": "cloud.py",
+      "source_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "bd91eb5de1e5d7283f4962b5a8debc8273774c21fa22de760dad5943f4ca7fe0",
+      "origin": "reviewed-new-source",
+      "path": "deploy/sshd-syncslop.conf.example",
+      "source_sha256": "bd91eb5de1e5d7283f4962b5a8debc8273774c21fa22de760dad5943f4ca7fe0"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "335a65c5d2f51cd18dc721abf93ff78ca0fe4f0f30b7763ec13e17cfb6f9a5f0",
+      "origin": "reviewed-source",
+      "path": "device_agent.py",
+      "source_sha256": "c949ca0eb7c381e51eb95c5de27c3fabd99e40831b9efe7a5096625eac10181f"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "fa461bf7dbd1a9b8cb61ff3ce286f39bb6ea68d064f701f71aeac6346eace509",
+      "origin": "reviewed-source",
+      "path": "device_manager.py",
+      "source_sha256": "4b7b3042f42cdcbdf1942a30c1c3f37f7ef4bd3495ef621f6a2f5c7be3f4efb1"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "7641733b8b401fecdd60e240ab957a8b0a728f15ce5d3205caa29f521e692e3c",
+      "origin": "reviewed-source",
+      "path": "device_reports.py",
+      "source_sha256": "c35c3a4a89d5172f9d3efafd9403538b590c4533062e93a53e0f3cc6855e1cf1"
+    },
+    {
+      "export_sha256": "5e325aa8cedc190925429f2488e9f5754d6a6f6097e4e36a8b421fbdda7cdb89",
+      "origin": "public-portability-recipe",
+      "path": "docs/build.md"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4",
+      "origin": "reviewed-new-source",
+      "path": "docs/device-peer-setup.md",
+      "source_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "bba041d5aec18bcb72338f105c2a78becd2623977e925e2b415c00f5d77fbf3a",
+      "origin": "reviewed-new-source",
+      "path": "docs/network-setup.md",
+      "source_sha256": "bba041d5aec18bcb72338f105c2a78becd2623977e925e2b415c00f5d77fbf3a"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "ac377afe4857fe732c5cc3a0e4679e5df03a91ff1c2823308df6dab758a81fcf",
+      "origin": "reviewed-new-source",
+      "path": "docs/roadmap.md",
+      "source_sha256": "ac377afe4857fe732c5cc3a0e4679e5df03a91ff1c2823308df6dab758a81fcf"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "5dd8d27824b975a933d7f7c010167cc07bd6f3c7db3cb0bf8334db41a122e6a1",
+      "origin": "reviewed-new-source",
+      "path": "docs/setup.md",
+      "source_sha256": "5dd8d27824b975a933d7f7c010167cc07bd6f3c7db3cb0bf8334db41a122e6a1"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "bcee65766b416498337bc29e34a71a0e316d509824f9ee99b31eee84b76dc8c8",
+      "origin": "reviewed-new-source",
+      "path": "docs/testing.md",
+      "source_sha256": "bcee65766b416498337bc29e34a71a0e316d509824f9ee99b31eee84b76dc8c8"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "682048e54cadbe13e7d210c880062bf182d78c1d4f8bbfd3d6d357b056077706",
+      "origin": "reviewed-new-source",
+      "path": "examples/devices.example.json",
+      "source_sha256": "682048e54cadbe13e7d210c880062bf182d78c1d4f8bbfd3d6d357b056077706"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "49b00a1537d1c2688c6a7e8449a2361bf90d52d9627f09fc81c9a576b75fece4",
+      "origin": "reviewed-new-source",
+      "path": "examples/laptop.example.json",
+      "source_sha256": "49b00a1537d1c2688c6a7e8449a2361bf90d52d9627f09fc81c9a576b75fece4"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "6ca6c9a5f6e9d8887fe2b244283de76c8965b8548ab3458fb65728501714ade5",
+      "origin": "reviewed-new-source",
+      "path": "examples/phone.example.json",
+      "source_sha256": "6ca6c9a5f6e9d8887fe2b244283de76c8965b8548ab3458fb65728501714ade5"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "15481efde6b3937e424591293714dcdd589682460a5f0711d84ea0d51c3b45a8",
+      "origin": "reviewed-new-source",
+      "path": "install-peer.sh",
+      "source_sha256": "15481efde6b3937e424591293714dcdd589682460a5f0711d84ea0d51c3b45a8"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795",
+      "origin": "reviewed-new-source",
+      "path": "install-windows.ps1",
+      "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "a3b6eeacb30a84bd80bcb72d0e2d8c1d4a0140249538660d669025cb73114ea1",
+      "origin": "reviewed-new-source",
+      "path": "install.sh",
+      "source_sha256": "a3b6eeacb30a84bd80bcb72d0e2d8c1d4a0140249538660d669025cb73114ea1"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "85bfb6f59bd92f12df49a2d72b72634cc62c376803ebb11f5b84a0d58c5963f1",
+      "origin": "reviewed-new-source",
+      "path": "installer.py",
+      "source_sha256": "85bfb6f59bd92f12df49a2d72b72634cc62c376803ebb11f5b84a0d58c5963f1"
+    },
+    {
+      "changes": [],
+      "export_sha256": "571d59dea52df8f1c15bf8135fd033d74cf9451ff77e87fa0d6ff26d2d00ce55",
+      "origin": "reviewed-source",
+      "path": "local_trash.py",
+      "source_sha256": "571d59dea52df8f1c15bf8135fd033d74cf9451ff77e87fa0d6ff26d2d00ce55"
+    },
+    {
+      "changes": [],
+      "export_sha256": "cbe7afa6e1413e0a0b3e26faf72f66ac3a9612ff608c4755d8f36ce49b4da0fb",
+      "origin": "reviewed-source",
+      "path": "management.py",
+      "source_sha256": "cbe7afa6e1413e0a0b3e26faf72f66ac3a9612ff608c4755d8f36ce49b4da0fb"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "47ec26420b9c011998d5c5a24924cbf67ec51a7fc6c206c1ff2fac57917f1c32",
+      "origin": "reviewed-source",
+      "path": "management_ui.js",
+      "source_sha256": "dce6012336a223da3caa62316f689249865d182eab95131b4d3973297c25ac79"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "8c9c8a9fcd835ee084a03bc79202e52cd552d0a27187a64502cee7a0a03fb229",
+      "origin": "reviewed-source",
+      "path": "monitor.html",
+      "source_sha256": "0f7972d3077bed124cbdf91c5927d542f07497f586b51937e923cbd85be62fff"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "dfd46b2704b5f5b8579f80799379452a229e7a3e3efc206b5ed0bf3f1c061f5a",
+      "origin": "reviewed-source",
+      "path": "monitor.py",
+      "source_sha256": "0c301684f301931fb69f3883d226bcb5ef1f33066625de01e4de8b59461c45dc"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "6f5c6993e697b68ccdc9781ca2e729d8b77f2add12e15cdac82b6cfea67e480e",
+      "origin": "reviewed-new-source",
+      "path": "network_setup.py",
+      "source_sha256": "6f5c6993e697b68ccdc9781ca2e729d8b77f2add12e15cdac82b6cfea67e480e"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51",
+      "origin": "reviewed-new-source",
+      "path": "peer_app.py",
+      "source_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "56fdf6642107556eb21c3673f577701704ca631b205b7d035c65c6ad4c3e6aa2",
+      "origin": "reviewed-new-source",
+      "path": "peer_dashboard.css",
+      "source_sha256": "56fdf6642107556eb21c3673f577701704ca631b205b7d035c65c6ad4c3e6aa2"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "cebde24450358338080392564acd80d521c325281574c3ca25825a4f9cf069ef",
+      "origin": "reviewed-new-source",
+      "path": "peer_dashboard.html",
+      "source_sha256": "cebde24450358338080392564acd80d521c325281574c3ca25825a4f9cf069ef"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "cd9b3d8f633321abf0aa0a004b855712d9084a14da8b40d1423814fb279cb1c6",
+      "origin": "reviewed-new-source",
+      "path": "peer_dashboard.js",
+      "source_sha256": "cd9b3d8f633321abf0aa0a004b855712d9084a14da8b40d1423814fb279cb1c6"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "637a3bdbcedcded87bc4609e4a4c74795e4a4aff200bd400939a7f608b75e645",
+      "origin": "reviewed-new-source",
+      "path": "peer_engine.py",
+      "source_sha256": "637a3bdbcedcded87bc4609e4a4c74795e4a4aff200bd400939a7f608b75e645"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof",
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "a3642c7b0c2e13e1c95119394dd700634297c97aaa28011aa9b404a7a489937c",
+      "origin": "reviewed-new-source",
+      "path": "peer_installer.py",
+      "source_sha256": "3008618911642a7ad277bacaf4abfd59e9816dd8f33cf37bd213a8abead632bb"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "760c75df53b9ba604b8079b2966923dabd5bf04027fd942232eaf04ce372cec6",
+      "origin": "reviewed-new-source",
+      "path": "peer_platform.py",
+      "source_sha256": "760c75df53b9ba604b8079b2966923dabd5bf04027fd942232eaf04ce372cec6"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "1282b3f567ef09c30f76ff2276ff96bd51e61b6b4421eed9e64975ab0555a900",
+      "origin": "reviewed-new-source",
+      "path": "peer_setup.py",
+      "source_sha256": "1282b3f567ef09c30f76ff2276ff96bd51e61b6b4421eed9e64975ab0555a900"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89",
+      "origin": "reviewed-new-source",
+      "path": "peer_store.py",
+      "source_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "d0bdf9cf3017143eae1f8ddbcdfffa4433a3fb2f120d46698411a7f7789decd9",
+      "origin": "reviewed-new-source",
+      "path": "peer_tls.py",
+      "source_sha256": "d0bdf9cf3017143eae1f8ddbcdfffa4433a3fb2f120d46698411a7f7789decd9"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "1688f54da030ed3a98ffdf43d879f65290fbff5442be731fbe915d33abe10e7b",
+      "origin": "reviewed-new-source",
+      "path": "peer_transport.py",
+      "source_sha256": "1688f54da030ed3a98ffdf43d879f65290fbff5442be731fbe915d33abe10e7b"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof",
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "4444dcb78db91089d4d5ced3950bb906ebf40f46811eba19bc059d9eae99a0b7",
+      "origin": "reviewed-new-source",
+      "path": "peer_windows_launcher.py",
+      "source_sha256": "6644536e890bad05817d01a8d51427b5bdde5efb59b82d98382e5e6fea26eb84"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "ae26b96af24eb98a1e93068f15471d73bed6e8bb8f4ffd42683a6397e8fa323c",
+      "origin": "reviewed-new-source",
+      "path": "peer_windows_vendor.py",
+      "source_sha256": "ae26b96af24eb98a1e93068f15471d73bed6e8bb8f4ffd42683a6397e8fa323c"
+    },
+    {
+      "export_sha256": "abf4700c76bb5ba2033444ec55f1301ab9be31c411ca3cd27ca2d80f37e5bac1",
+      "origin": "public-portability-recipe",
+      "path": "pyproject.toml"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "754c6a2df8b50c9c15fe675d25285e62531d0bf3abbdc77d3a4c05e3f8e5f4a5",
+      "origin": "reviewed-source",
+      "path": "queue_worker.py",
+      "source_sha256": "ae8a6314f1c7b10c9a6013019b5d0db12687b645f8fcedb6a954d5c4464ad2a5"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "e70ef472bbef338356983f920e4734a6ecb915dbb103bbbc3cdbe211ee76c911",
+      "origin": "reviewed-source",
+      "path": "reporter.py",
+      "source_sha256": "816f2c91cea9cd9d9af71288afd905959b16bdee1b9e3b15ea7b1deda4bb77ad"
+    },
+    {
+      "changes": [],
+      "export_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c",
+      "origin": "reviewed-source",
+      "path": "resource_report.py",
+      "source_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c"
+    },
+    {
+      "changes": [
+        "transient-copy-retry-five-seconds",
+        "crash-safe-event-delivery"
+      ],
+      "export_sha256": "16ced4aac3bb89c45083f042ac55f02723f692cbec84d1607e571ae9ff5d8ac4",
+      "origin": "reviewed-source",
+      "path": "scheduler.py",
+      "source_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "f5d4f9b023931649ea149bd99546be44020e698ef70b457c7e43a62b9cb9a59c",
+      "origin": "reviewed-source",
+      "path": "settings_changes.py",
+      "source_sha256": "7e8be12774b3ad1e4a6b84e475e75272372ea7371ccd3baad986c3e7a621600b"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "d5ec6a805d2402d6c42c398aca26408ffbd37e0b592c440476d23973e43e7ae5",
+      "origin": "reviewed-new-source",
+      "path": "templates/peer-android-integration.patch",
+      "source_sha256": "d5ec6a805d2402d6c42c398aca26408ffbd37e0b592c440476d23973e43e7ae5"
+    },
+    {
+      "changes": [
+        "crash-safe-event-delivery"
+      ],
+      "export_sha256": "fc791a56b7d2b40c56238d5caa6e3942c373fce94806df2a8e3b6f1c2cb29f62",
+      "origin": "reviewed-source",
+      "path": "test_automation.py",
+      "source_sha256": "fa0e6c3b8dde9ea71cb0645cbe11c0af8eb3de5c18015ea11b5fff83fb34f9f6"
+    },
+    {
+      "changes": [],
+      "export_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e",
+      "origin": "reviewed-source",
+      "path": "test_cloud.py",
+      "source_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "c3f9a88ddde7294d09290d4e4be6ef7d10fd2013b5b16ed609032299ec5aa64b",
+      "origin": "reviewed-source",
+      "path": "test_device_reports.py",
+      "source_sha256": "76449cc417d6f4d28aea6d8ffcc37a1567f7e5dee0e76e9006e8f9e1ebf5d3a7"
+    },
+    {
+      "export_sha256": "09c43cf216ebbf3da87093d6f8fac23ba43a010862648d23954460ca63d56026",
+      "origin": "public-portability-recipe",
+      "path": "test_initial_sync.py"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "7b6ba8dc4299f12dacaea990dce40ac64d7949a48b61cedaa5261e4b7dacc100",
+      "origin": "reviewed-new-source",
+      "path": "test_installer.py",
+      "source_sha256": "7b6ba8dc4299f12dacaea990dce40ac64d7949a48b61cedaa5261e4b7dacc100"
+    },
+    {
+      "changes": [],
+      "export_sha256": "99d12089c6fac114560353c6eafadb48c820d4d0edf67748019198851649d3cc",
+      "origin": "reviewed-source",
+      "path": "test_local_trash.py",
+      "source_sha256": "99d12089c6fac114560353c6eafadb48c820d4d0edf67748019198851649d3cc"
+    },
+    {
+      "changes": [],
+      "export_sha256": "1d41447c6f2c17dce987b03edd9814f05cb6af520529bbeae681afd5947f3120",
+      "origin": "reviewed-source",
+      "path": "test_local_updates.py",
+      "source_sha256": "1d41447c6f2c17dce987b03edd9814f05cb6af520529bbeae681afd5947f3120"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "d0728e0cec24a014b6c17995441e5946dba8b783ac3bfd38803f440bc72c9119",
+      "origin": "reviewed-source",
+      "path": "test_management.py",
+      "source_sha256": "01fdd1da80fece173781b397138e3dbbd26ae117aa5b674c792d5b44fe19948d"
+    },
+    {
+      "changes": [],
+      "export_sha256": "f3f0ff1b2dce58b21e71ede60be15cedf93a50d14a64d467c468f53a957ea24b",
+      "origin": "reviewed-source",
+      "path": "test_monitor.py",
+      "source_sha256": "f3f0ff1b2dce58b21e71ede60be15cedf93a50d14a64d467c468f53a957ea24b"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof",
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "5e35d27fbcbf65cde61a79df1e719e6f01fc80b22ab6e6e4e4d663c47cb15d58",
+      "origin": "reviewed-new-source",
+      "path": "test_network_setup.py",
+      "source_sha256": "0d68dcc38819c213be416667af64061714dc0f32cc60ed17fd3308c8a05efe75"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "f6278c5aa1280197a7fe3e6b98297e5346b599efb489834380afcefb16cc8fb6",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_app.py",
+      "source_sha256": "f6278c5aa1280197a7fe3e6b98297e5346b599efb489834380afcefb16cc8fb6"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "c3ffde3b595f7f5e1bcbe3da588dc75f281890b96626d3bdbf6210b223c0823f",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_engine.py",
+      "source_sha256": "c3ffde3b595f7f5e1bcbe3da588dc75f281890b96626d3bdbf6210b223c0823f"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "313ed6cd9911c33082cb4131e951b83a9d2bf9ffa00edf9cb8eb9a421400da21",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_platform.py",
+      "source_sha256": "313ed6cd9911c33082cb4131e951b83a9d2bf9ffa00edf9cb8eb9a421400da21"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "937f0b0758460eecd19e6269108163d02568c195593d649d0bf38d8b3e45abbe",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_retention.py",
+      "source_sha256": "937f0b0758460eecd19e6269108163d02568c195593d649d0bf38d8b3e45abbe"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "5bca8cf10b90236f1a7f54a1e5f151b7d89a6a5d3cac5f6dd64f15b115dc9462",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_transport.py",
+      "source_sha256": "5bca8cf10b90236f1a7f54a1e5f151b7d89a6a5d3cac5f6dd64f15b115dc9462"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "b408c10e981db0df5912eb5ec0c6ac78bf55544c2616af6f31033e3972e68c1d",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_watch.py",
+      "source_sha256": "b408c10e981db0df5912eb5ec0c6ac78bf55544c2616af6f31033e3972e68c1d"
+    },
+    {
+      "export_sha256": "0eb1154e2b4740775e1ee2303d7ea4f33c2fbec91b12caefa17106d5b5672e9d",
+      "origin": "public-portability-recipe",
+      "path": "test_public_config.py"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "011824bfe8f2ce9047420ac62bf44c3940df8c707840fc96dd1a3628bbe00e89",
+      "origin": "reviewed-source",
+      "path": "test_queue_worker.py",
+      "source_sha256": "b276e58143e47d2ab90588f5ee5e0ebd2f7fe47c2a172089669fac94665a7360"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "1cd91f002af5fc879f14b28c05dd632ebd1f64725e616f484709fd1818e46243",
+      "origin": "reviewed-source",
+      "path": "test_reporter_updates.py",
+      "source_sha256": "d54df92c4dbcbdd415a04c60397e052c4962c1dffb4a039ee2868d359f97639f"
+    },
+    {
+      "changes": [
+        "transient-copy-retry-five-seconds",
+        "crash-safe-event-delivery"
+      ],
+      "export_sha256": "38bdaeb2182481bffc349a0364a2447378f0b6935df125a890d7c340d2ceea85",
+      "origin": "reviewed-source",
+      "path": "test_scheduler.py",
+      "source_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65"
+    },
+    {
+      "changes": [],
+      "export_sha256": "3a1367e2f57d0f760548b5942ad1cc08fc214957f3b9325610bd3b434378e31a",
+      "origin": "reviewed-source",
+      "path": "test_settings_changes.py",
+      "source_sha256": "3a1367e2f57d0f760548b5942ad1cc08fc214957f3b9325610bd3b434378e31a"
+    },
+    {
       "changes": [],
       "export_sha256": "928d1660a8092e37cd83228fc8469fe4c47a6821e150c0dcb41dd9be6ffcad5b",
       "origin": "reviewed-source",
@@ -380,6 +770,72 @@
       "source_sha256": "69dea888d563e394f70bf133775e19ee6e9e798111116044bde07b88ecf98670"
     },
     {
+      "export_sha256": "346c6feeb9eb16449b62785988c1210bb4591d31ff1b2063003c696da5897d73",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_agent_release.py"
+    },
+    {
+      "export_sha256": "2025938f38742256f559ca386fcf1944fac6121b09b2634c7b54d69f566f992b",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_laptop_launcher.py"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "fa50c60987a586ba348f0f91a36c34c16007d35a8538278c7699809a1c941558",
+      "origin": "reviewed-new-source",
+      "path": "tools/build_peer_release.py",
+      "source_sha256": "fa50c60987a586ba348f0f91a36c34c16007d35a8538278c7699809a1c941558"
+    },
+    {
+      "export_sha256": "c3bf61470e154e13e1469fbfd280ca0877f3174beca664e693300317871f26c5",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_reporter_apk.py"
+    },
+    {
+      "export_sha256": "352e44cde17ff2e57be31bacbe2538fc1e0d69d5e51d2c04f25851e5e6ef2053",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_web_release.py"
+    },
+    {
+      "export_sha256": "637927399c069e7985c39aca6168c3cd1082af4611449dbe8b80a378b8053eed",
+      "origin": "public-portability-recipe",
+      "path": "tools/check_android_policy.py"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "bc0a0f60b5c6a31a30067060fc3e7d6b04719c9f6d2ed31ed4d31eb6333e355e",
+      "origin": "reviewed-new-source",
+      "path": "tools/compare_peer_protocols.py",
+      "source_sha256": "bc0a0f60b5c6a31a30067060fc3e7d6b04719c9f6d2ed31ed4d31eb6333e355e"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "acbcd58187721e573d039f92fc74c49465f7f24d261f4cc676509bb0becbff2e",
+      "origin": "reviewed-new-source",
+      "path": "tools/fetch_windows_tls.py",
+      "source_sha256": "acbcd58187721e573d039f92fc74c49465f7f24d261f4cc676509bb0becbff2e"
+    },
+    {
+      "export_sha256": "5f6f828601afa96630745219e135cedd3562815ee2c4623faee31c77190e5595",
+      "origin": "public-portability-recipe",
+      "path": "tools/generate_release_key.py"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "337f071a29de558cca07f3c026dd07ff85c0481f770903f06f3157bc86070b1a",
+      "origin": "reviewed-source",
+      "path": "tools/laptop_launcher.c",
+      "source_sha256": "ce107be251213007eb9c33757fa1b97533e17e3d4efb9900b0f14417f56b3e49"
+    },
+    {
       "changes": [
         "reviewed-public-alpha-adaptation"
       ],
@@ -390,12 +846,95 @@
     },
     {
       "changes": [
-        "reviewed-public-alpha-adaptation"
+        "device-peer-runtime-and-native-platform-proof"
       ],
-      "export_sha256": "337f071a29de558cca07f3c026dd07ff85c0481f770903f06f3157bc86070b1a",
+      "export_sha256": "7cde238f229bd555a5ebc15229ae0713e51111eb332289276144c16f5ce55d3a",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_file_lifecycle.py",
+      "source_sha256": "7cde238f229bd555a5ebc15229ae0713e51111eb332289276144c16f5ce55d3a"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "f5c6d23028005b6bf79e3dc3cff0af31645a1d91760a71ebc293249e2a22e6c3",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_first_sync_dashboard.py",
+      "source_sha256": "f5c6d23028005b6bf79e3dc3cff0af31645a1d91760a71ebc293249e2a22e6c3"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "34b5170b12c1a408d75362f408ff6bd1991267a9d348ca9c9acb02197380dbe7",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_installed_peer_runtime.py",
+      "source_sha256": "34b5170b12c1a408d75362f408ff6bd1991267a9d348ca9c9acb02197380dbe7"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "17661b7dfae9d6471ff39252f1e04fb349704f7103f6b66f8d92ae6f942fa4f8",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_peer_app.py",
+      "source_sha256": "17661b7dfae9d6471ff39252f1e04fb349704f7103f6b66f8d92ae6f942fa4f8"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "95d66abbeb20376314538391b1a91f00c713ad00d67c8c72196f3c7ecb13a7b0",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_peer_installation.py",
+      "source_sha256": "95d66abbeb20376314538391b1a91f00c713ad00d67c8c72196f3c7ecb13a7b0"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "f43f859be8b2ec5a3f80d712c7cf806e4b7aae51e3f84fe08ec037d27547144d",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_peer_lifecycle.py",
+      "source_sha256": "f43f859be8b2ec5a3f80d712c7cf806e4b7aae51e3f84fe08ec037d27547144d"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "10417cc3701ec6cce0839eb614939494f8f6a0e90d6a92d8d6fea2ef48cd5d42",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_public_candidate.py",
+      "source_sha256": "10417cc3701ec6cce0839eb614939494f8f6a0e90d6a92d8d6fea2ef48cd5d42"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "531a4fbd96ee74326456476a7ffed4fc34682f7d157b755b71efa14991f5f8ca",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_release_artifacts.py",
+      "source_sha256": "531a4fbd96ee74326456476a7ffed4fc34682f7d157b755b71efa14991f5f8ca"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "1965f332d640db0dbf3ee8856f361235d307db1eb2b0d2af9d4a7c1243dfb7a1",
       "origin": "reviewed-source",
-      "path": "tools/laptop_launcher.c",
-      "source_sha256": "ce107be251213007eb9c33757fa1b97533e17e3d4efb9900b0f14417f56b3e49"
+      "path": "tools/verify_reporter_launcher.py",
+      "source_sha256": "21dddae16c2cf575693c5644959c93735ba45c4e8a7c88a5da90e3d086cc1546"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "acc562b45f6430aeada3d8ebfa3bb1e31e7751b8da372ba9263275ed90d1bde9",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_sftp_transfer.py",
+      "source_sha256": "acc562b45f6430aeada3d8ebfa3bb1e31e7751b8da372ba9263275ed90d1bde9"
     },
     {
       "changes": [
@@ -421,92 +960,11 @@
       "source_sha256": "0b8fa331454ec04ea717552c9f5f0872d452d89d03e4cd20045a3948c68de3b2"
     },
     {
-      "changes": [
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust"
-      ],
-      "export_sha256": "1965f332d640db0dbf3ee8856f361235d307db1eb2b0d2af9d4a7c1243dfb7a1",
-      "origin": "reviewed-source",
-      "path": "tools/verify_reporter_launcher.py",
-      "source_sha256": "21dddae16c2cf575693c5644959c93735ba45c4e8a7c88a5da90e3d086cc1546"
-    },
-    {
       "changes": [],
       "export_sha256": "951e77a807e016968cc1c80755e43f5fb4c50d333251218b84d6dcac1ba64bf3",
       "origin": "reviewed-source",
       "path": "tools/verify_trash_locks.py",
       "source_sha256": "951e77a807e016968cc1c80755e43f5fb4c50d333251218b84d6dcac1ba64bf3"
-    },
-    {
-      "export_sha256": "036c8e1273659e1b1f8d28b8500a86dd7a2f5dbe62ca78b87c787d247d57a1f1",
-      "origin": "public-portability-recipe",
-      "path": ".gitignore"
-    },
-    {
-      "export_sha256": "abf4700c76bb5ba2033444ec55f1301ab9be31c411ca3cd27ca2d80f37e5bac1",
-      "origin": "public-portability-recipe",
-      "path": "pyproject.toml"
-    },
-    {
-      "export_sha256": "d2565646a42a8a687c4c9e950234619f7a13d4fd53da996f549e20783bcff320",
-      "origin": "public-portability-recipe",
-      "path": "_test_releases.py"
-    },
-    {
-      "export_sha256": "0eb1154e2b4740775e1ee2303d7ea4f33c2fbec91b12caefa17106d5b5672e9d",
-      "origin": "public-portability-recipe",
-      "path": "test_public_config.py"
-    },
-    {
-      "export_sha256": "09c43cf216ebbf3da87093d6f8fac23ba43a010862648d23954460ca63d56026",
-      "origin": "public-portability-recipe",
-      "path": "test_initial_sync.py"
-    },
-    {
-      "export_sha256": "d2ee50cc490e64e7dd4315b35e1125d99f35df84249ab6ab5aaf8183f2d460ee",
-      "origin": "public-portability-recipe",
-      "path": "LICENSE"
-    },
-    {
-      "export_sha256": "7aba7e0446c98a76caad6df1998838807584b00f8e641de9a4671291b3cfe544",
-      "origin": "public-portability-recipe",
-      "path": "NOTICE"
-    },
-    {
-      "export_sha256": "346c6feeb9eb16449b62785988c1210bb4591d31ff1b2063003c696da5897d73",
-      "origin": "public-portability-recipe",
-      "path": "tools/build_agent_release.py"
-    },
-    {
-      "export_sha256": "c3bf61470e154e13e1469fbfd280ca0877f3174beca664e693300317871f26c5",
-      "origin": "public-portability-recipe",
-      "path": "tools/build_reporter_apk.py"
-    },
-    {
-      "export_sha256": "2025938f38742256f559ca386fcf1944fac6121b09b2634c7b54d69f566f992b",
-      "origin": "public-portability-recipe",
-      "path": "tools/build_laptop_launcher.py"
-    },
-    {
-      "export_sha256": "5f6f828601afa96630745219e135cedd3562815ee2c4623faee31c77190e5595",
-      "origin": "public-portability-recipe",
-      "path": "tools/generate_release_key.py"
-    },
-    {
-      "export_sha256": "352e44cde17ff2e57be31bacbe2538fc1e0d69d5e51d2c04f25851e5e6ef2053",
-      "origin": "public-portability-recipe",
-      "path": "tools/build_web_release.py"
-    },
-    {
-      "export_sha256": "637927399c069e7985c39aca6168c3cd1082af4611449dbe8b80a378b8053eed",
-      "origin": "public-portability-recipe",
-      "path": "tools/check_android_policy.py"
-    },
-    {
-      "export_sha256": "5e325aa8cedc190925429f2488e9f5754d6a6f6097e4e36a8b421fbdda7cdb89",
-      "origin": "public-portability-recipe",
-      "path": "docs/build.md"
     },
     {
       "changes": [
@@ -517,6 +975,31 @@
       "origin": "reviewed-source",
       "path": "tools/verify_watch_startup.py",
       "source_sha256": "5cf1fac146d23eeaa98854b282f5da02011cc5c49356b361da373e0b0f216e3f"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "f6c4bc02d7ec9956fccb9663338d614d0130c3b3d473ffdf38c47a4cdbdc09fe",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_windows_network.py",
+      "source_sha256": "f6c4bc02d7ec9956fccb9663338d614d0130c3b3d473ffdf38c47a4cdbdc09fe"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof"
+      ],
+      "export_sha256": "4de71a004d0d09279b3c6247dcf76b3001997d3b2e910cc3c928eb39188b3be7",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_windows_peer.py",
+      "source_sha256": "4de71a004d0d09279b3c6247dcf76b3001997d3b2e910cc3c928eb39188b3be7"
+    },
+    {
+      "changes": [],
+      "export_sha256": "d39268f1c7b7d54702e4d899d57a1a4c3341af084db840898d23ddce53ca2896",
+      "origin": "reviewed-source",
+      "path": "web_sessions.py",
+      "source_sha256": "d39268f1c7b7d54702e4d899d57a1a4c3341af084db840898d23ddce53ca2896"
     }
   ],
   "history_exported": false,
@@ -527,7 +1010,8 @@
       "code": 10,
       "name": "0.2.6"
     },
-    "companion": 21
+    "companion": 21,
+    "peer": 1
   },
   "schema_version": 1,
   "scope": "Reviewed extraction baseline at the source revision with maintained public adaptations; export hashes reflect the listed files at this checkpoint. Explicit source allowlist and public portability recipes; no complete secret or third-party provenance audit claim.",

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Syncslop · This device</title><link rel="stylesheet" href="/peer_dashboard.css"><script src="/peer_dashboard.js" defer></script></head>
+<body>
+<header><a class="brand" href="/" aria-label="Syncslop home"><span class="mark">s</span>syncslop</a><span class="private-label">On this device</span></header>
+<div class="shell">
+<nav aria-label="Syncslop pages"><button class="active" data-page="overview">Overview</button><button data-page="folders">Folders</button><button data-page="recovery">Trash &amp; conflicts</button><button data-page="setup">Connect devices</button></nav>
+<main>
+<div id="notice" role="status" hidden></div>
+<div id="signed-out" class="card" hidden><h1>Open Syncslop on this device</h1><p>Use its installed shortcut or the phone app to sign in to these local controls.</p></div>
+<section data-panel="overview">
+<div class="title-row"><div><p class="eyebrow">YOUR FILES, BETWEEN DEVICES</p><h1 id="device-name">This device</h1></div><button id="pause-all" class="secondary" disabled>Pause sync</button></div>
+<div class="status-card"><span id="state-dot" class="state-dot"></span><div><h2 id="sync-state">Opening Syncslop…</h2><p id="sync-detail">Your local controls work without a server.</p><progress id="scan-progress" hidden aria-label="Preparing folders"></progress></div></div>
+<button id="retry-storage" class="secondary" hidden>Retry connected storage</button>
+<div class="metrics"><div class="card"><span class="label">Waiting changes</span><strong id="pending-count">—</strong><p>Kept here until the other device receives them.</p></div><div class="card"><span class="label">Bridge storage</span><strong id="bridge-size">—</strong><p>Local copies used for transfer and recovery.</p></div><div class="card"><span class="label">Recoverable files</span><strong id="trash-count">—</strong><p>Trash expires 30 days after deletion.</p></div></div>
+<div class="section-row"><h2>Other devices</h2><button class="text-button" data-go="setup">Connect a device →</button></div><div id="peers" class="card"><p>No other devices paired yet.</p></div>
+<div class="note"><strong>When devices take turns being offline</strong><p>Each keeps its changes. They transfer when both are reachable, or through a third device that has received a copy. With no overlap and no third device, the files wait safely.</p></div>
+<div class="section-row"><h2>Updates</h2><button id="check-updates" class="secondary">Check for an update</button></div><div id="update-status" class="card"><p>Updates are verified before installation. Your files, pairing, and pending work stay outside the app version.</p></div>
+<details class="card"><summary>Choose a signed release</summary><form id="upload-update"><label>Release information (.json)<input name="metadata" type="file" accept=".json,application/json" required></label><label>Matching app bundle (.zip)<input name="bundle" type="file" accept=".zip,application/zip" required></label><button>Verify selected release</button></form><form id="update-channel"><label>Signed release information address<input name="url" type="url" placeholder="https://example.net/syncslop-peer.json" required></label><button class="secondary">Check this address</button></form></details>
+</section>
+<section data-panel="folders" hidden>
+<p class="eyebrow">THIS DEVICE</p><h1>Folders</h1><p class="intro">Each folder has a shared name across your devices. Its actual location can be different on each device.</p><div id="folders"></div>
+<details class="card"><summary>Add an existing folder</summary><form id="add-folder"><label>Shared folder name<input name="id" required pattern="[A-Za-z0-9_-]+" maxlength="64" placeholder="photos"></label><label>Folder on this device<input name="root" required placeholder="Full folder path"></label><button>Add folder</button><p class="muted">Use the same shared name on the other device. First setup merges existing files and preserves conflicting versions.</p></form></details>
+<div class="note"><strong id="storage-root">Syncslop storage</strong><p>The bridge and trash stay in this dedicated directory. They are excluded from synchronization. Private pairing keys stay in the app's private storage.</p></div>
+</section>
+<section data-panel="recovery" hidden>
+<p class="eyebrow">RECOVERY</p><h1>Trash &amp; conflicts</h1><p class="intro">Files you delete manually are recoverable after Syncslop has saved a local copy. The app keeps both versions when devices change the same file independently.</p>
+<h2>Deletions awaiting approval</h2><div id="deletion-approvals" class="card"><p>No deletion batches awaiting approval.</p></div>
+<h2>Choose a version</h2><div id="conflicts" class="card"><p>No conflicting files.</p></div>
+<div class="section-row"><h2>Local trash</h2><button id="purge-expired" class="secondary">Clean expired trash</button></div><div id="trash" class="card"><p>No retained files.</p></div><div class="pagination"><button id="trash-prev" class="secondary" disabled>Previous</button><span id="trash-page"></span><button id="trash-next" class="secondary" disabled>Next</button></div>
+</section>
+<section data-panel="setup" hidden>
+<p class="eyebrow">SET UP ONCE</p><h1>Connect your devices</h1><p class="intro">Pick how your devices can reach each other, then pair them. A VPS is optional.</p>
+<div class="card"><h2>1. Choose your network</h2><form id="network-form">
+<div class="choices"><label><input type="radio" name="choice" value="existing" checked><span><strong>I already have a network</strong><small>Use your current VPN, or connect directly over Wi-Fi.</small></span></label><label><input type="radio" name="choice" value="connect"><span><strong>Connect with Headscale</strong><small>Install the client and join your Headscale server.</small></span></label><label><input type="radio" name="choice" value="host"><span><strong>Set up Headscale here</strong><small>A Linux laptop or server can host the network.</small></span></label><label><input type="radio" name="choice" value="manual"><span><strong>I'll set up networking myself</strong><small>Keep your settings and return when the network is ready.</small></span></label></div>
+<div id="existing-network"><label class="checkbox"><input type="checkbox" name="local_network">Use this Wi-Fi or Ethernet network directly</label><label>Device address <span class="muted">optional; detected automatically for Wi-Fi</span><input name="device_address" placeholder="192.168.1.20"></label></div>
+<div id="headscale-options" hidden><label>Headscale address<input type="url" name="server_url" placeholder="https://headscale.example.net"></label><p class="muted">Connecting may open your operating system's installer, login, or VPN permission screen.</p></div>
+<div id="host-options" hidden><label>Public IP address<input name="public_ip" placeholder="Public address for the Headscale hostname"></label><label class="checkbox"><input type="checkbox" name="public_ports_confirmed">This host is reachable on public ports 80 and 443</label><p class="muted">Headscale hosting needs a Linux host, a hostname pointing at it, and reachable HTTPS. Existing Wi-Fi works when those are unavailable.</p></div>
+<button>Review setup</button></form><div id="network-plan" hidden></div><button id="apply-network" hidden>Apply this setup</button><div id="network-result" aria-live="polite"></div></div>
+<div class="card"><h2>2. Pair another device</h2><p>Create an invitation here. On the other device, open this same page and paste it under Join a device. Then bring its reply back here.</p><button id="create-pairing">Create invitation</button><div id="invitation" hidden><label>Invitation code<textarea id="invite-code" readonly rows="4" spellcheck="false"></textarea></label><button id="copy-invite" class="secondary">Copy invitation</button><p class="muted">Valid for ten minutes. Share only with the device you want to pair.</p></div><form id="confirm-pairing"><label>Reply from the other device<textarea name="code" rows="3" required spellcheck="false"></textarea></label><button>Finish pairing</button></form></div>
+<details class="card"><summary>Join a device</summary><form id="join-pairing"><label>Invitation from the first device<textarea name="code" rows="4" required spellcheck="false"></textarea></label><button>Join and create reply</button></form><div id="reply" hidden><label>Reply code<textarea id="reply-code" readonly rows="4" spellcheck="false"></textarea></label><button id="copy-reply" class="secondary">Copy reply</button><p class="muted">Paste this reply on the first device to finish pairing.</p></div></details>
+</section>
+</main></div><footer>Syncslop · Local files. Local recovery. Optional server.</footer>
+</body></html>

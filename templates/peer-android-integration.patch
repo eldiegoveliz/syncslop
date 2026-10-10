@@ -1,0 +1,300 @@
+diff --git a/android/AndroidManifest.xml b/android/AndroidManifest.xml
+index f8abd98..ae84c34 100644
+--- a/android/AndroidManifest.xml
++++ b/android/AndroidManifest.xml
+@@ -18,6 +18,7 @@
+   <service android:name=".ReportService" android:exported="false" android:foregroundServiceType="specialUse">
+    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled resource monitoring of this device and its local synchronization worker, reporting small snapshots to the user's private server." />
+   </service>
++  <receiver android:name=".PeerTermuxResult" android:exported="false" />
+   <receiver android:name=".TermuxResult" android:exported="false" />
+   <receiver android:name=".BootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter></receiver>
+   <receiver android:name=".UpdateResult" android:exported="false" />
+diff --git a/android/src/dev/syncslop/reporter/BootReceiver.java b/android/src/dev/syncslop/reporter/BootReceiver.java
+index 1bbc3bf..180466f 100644
+--- a/android/src/dev/syncslop/reporter/BootReceiver.java
++++ b/android/src/dev/syncslop/reporter/BootReceiver.java
+@@ -2,7 +2,12 @@ package dev.syncslop.reporter;
+ import android.content.*;
+ public class BootReceiver extends BroadcastReceiver {
+  @Override public void onReceive(Context context,Intent intent){
+-  if((Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()))&&ReportService.prefs(context).getBoolean("enabled",false)){
++  if((Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()))){
++   if(ReportService.prefs(context).getBoolean("peer_enabled",false)){
++    try{PeerTermuxAccess.send(context,"start");}catch(Exception error){ReportService.prefs(context).edit().putString("peer_status","Open Syncslop to resume the standalone peer after reboot.").apply();}
++    return;
++   }
++   if(!ReportService.prefs(context).getBoolean("enabled",false))return;
+    try{context.startForegroundService(new Intent(context,ReportService.class));}
+    catch(RuntimeException error){ReportService.prefs(context).edit().putString("status","Open the reporter to resume after reboot.").apply();}
+   }
+diff --git a/android/src/dev/syncslop/reporter/MainActivity.java b/android/src/dev/syncslop/reporter/MainActivity.java
+index dae3c8a..78babb0 100644
+--- a/android/src/dev/syncslop/reporter/MainActivity.java
++++ b/android/src/dev/syncslop/reporter/MainActivity.java
+@@ -13,7 +13,7 @@ import java.io.*;
+ import java.nio.charset.StandardCharsets;
+ 
+ public class MainActivity extends Activity {
+- private EditText server,code;
++ private EditText server,code,peerMetadata;
+  private TextView status;
+  private Switch automaticUpdates;
+  private boolean refreshingUpdates;
+@@ -23,7 +23,7 @@ public class MainActivity extends Activity {
+   SharedPreferences preferences=ReportService.prefs(MainActivity.this);
+   boolean enabled=preferences.getBoolean("auto_updates",false)&&getPackageManager().canRequestPackageInstalls();
+   if(automaticUpdates.isChecked()!=enabled){refreshingUpdates=true;try{automaticUpdates.setChecked(enabled);}finally{refreshingUpdates=false;}}
+-  status.setText(preferences.getString("status","Ready to connect")+"\n"+preferences.getString("termux_status","Phone memory, battery, storage, and this app's process. Termux access is optional.")+"\n"+preferences.getString("update_status","Automatic updates are "+(enabled?"enabled":"off")+"."));
++  status.setText(preferences.getString("peer_status","Standalone peer is not installed")+"\n"+preferences.getString("status","Ready to connect")+"\n"+preferences.getString("termux_status","Phone memory, battery, storage, and this app's process. Termux access is optional.")+"\n"+preferences.getString("update_status","Automatic updates are "+(enabled?"enabled":"off")+"."));
+   handler.postDelayed(this,2000);
+  }};
+  @Override public void onCreate(Bundle state){
+@@ -33,6 +33,26 @@ public class MainActivity extends Activity {
+   TextView title=new TextView(this);title.setText("Syncslop Reporter");title.setTextSize(26);title.setTextColor(Color.rgb(23,50,77));layout.addView(title);
+   try{installedVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(PackageManager.NameNotFoundException ignored){}
+   TextView version=new TextView(this);version.setText("Version "+installedVersion);version.setTextSize(14);layout.addView(version);
++  TextView peerTitle=new TextView(this);peerTitle.setText("Standalone device sync");peerTitle.setTextSize(21);layout.addView(peerTitle);
++  TextView peerInfo=new TextView(this);peerInfo.setText("Install the signed peer included in this app. Its local page works without a server. Start in a new empty Syncslop folder; existing worker folders require an explicit migration.");layout.addView(peerInfo);
++  peerMetadata=new EditText(this);peerMetadata.setSingleLine(true);peerMetadata.setHint("Signed peer update channel (optional HTTPS)");peerMetadata.setText(ReportService.prefs(this).getString("peer_metadata_url",""));layout.addView(peerMetadata);
++  button(layout,"Enable standalone Termux access",()->{
++   savePeerOptions();ReportService.prefs(this).edit().putBoolean("peer_access_pending",true).apply();
++   try{getPackageManager().getPackageInfo("com.termux",0);
++    if(checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"},12);
++    else chooseHome();
++   }catch(Exception e){message("Install Termux 0.109 or newer from its official source, then return here.");}
++  });
++  button(layout,"Install Python and OpenSSL",()->new AlertDialog.Builder(this).setMessage("Install Python and OpenSSL from Termux's configured package repositories?").setPositiveButton("Install",(d,w)->peerAction("prerequisites")).setNegativeButton("Cancel",null).show());
++  button(layout,"Choose peer data folder",()->{Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(picker,13);});
++  button(layout,"Install standalone peer",()->peerAction("bootstrap"));
++  button(layout,"Open local Syncslop page",()->peerAction("open"));
++  button(layout,"Start standalone peer",()->peerAction("start"));
++  button(layout,"Stop standalone peer",()->peerAction("stop"));
++  button(layout,"Peer status",()->peerAction("status"));
++  button(layout,"Check signed peer update",()->peerAction("check_update"));
++  button(layout,"Install signed peer update",()->new AlertDialog.Builder(this).setMessage("Install a verified peer update and restart this device's peer? Device state and held approvals stay in place.").setPositiveButton("Update",(d,w)->peerAction("update")).setNegativeButton("Cancel",null).show());
++  button(layout,"Restore previous peer release",()->new AlertDialog.Builder(this).setMessage("Restore the previous peer source release while keeping current device state?").setPositiveButton("Restore",(d,w)->peerAction("rollback")).setNegativeButton("Cancel",null).show());
+   TextView intro=new TextView(this);intro.setText("Connect once. See your phone in your private dashboard. Reports are sent once a minute.");intro.setTextSize(16);intro.setPadding(0,12,0,20);layout.addView(intro);
+   server=new EditText(this);server.setSingleLine(true);server.setHint("Dashboard address");server.setText(ReportService.prefs(this).getString("server",""));layout.addView(server);
+   code=new EditText(this);code.setSingleLine(true);code.setHint("Setup code from the dashboard");layout.addView(code);
+@@ -67,6 +87,9 @@ public class MainActivity extends Activity {
+   status=new TextView(this);status.setTextSize(14);status.setPadding(0,24,0,0);layout.addView(status);
+   if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
+  }
++ private void savePeerOptions(){ReportService.prefs(this).edit().putString("peer_metadata_url",peerMetadata.getText().toString().trim()).apply();}
++ private void peerAction(String action){savePeerOptions();new Thread(()->{try{PeerTermuxAccess.send(this,action);}catch(Exception e){runOnUiThread(()->message("Peer action could not start. Enable Termux access and install Python/OpenSSL first."));}}).start();}
++ void openPeerPage(String url){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
+  private void openDashboard(){
+   final String address=ReportService.prefs(this).contains("token")?ReportService.prefs(this).getString("server",""):server.getText().toString();
+   new Thread(()->{try{
+@@ -100,6 +123,7 @@ public class MainActivity extends Activity {
+  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] granted){
+   super.onRequestPermissionsResult(request,permissions,granted);
+   if(request==1&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)startReporting();
++  if(request==12&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)chooseHome();
+   if(request==2&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)chooseHome();
+  }
+  private void chooseHome(){Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri("com.termux.documents","/data/data/com.termux/files/home"));startActivityForResult(picker,3);}
+@@ -112,6 +136,17 @@ public class MainActivity extends Activity {
+  @Override protected void onActivityResult(int request,int result,Intent data){
+   super.onActivityResult(request,result,data);
+   if(request==8){if(getPackageManager().canRequestPackageInstalls())automaticUpdates.setChecked(true);else message("Updates remain off. You can enable them later.");return;}
++  if(request==13&&result==RESULT_OK&&data!=null){
++   Uri selected=data.getData();if(selected==null)return;
++   String path="",id=DocumentsContract.getTreeDocumentId(selected);
++   if("com.termux.documents".equals(selected.getAuthority())&&id.startsWith("/"))path=id;
++   else if("com.android.externalstorage.documents".equals(selected.getAuthority())){
++    String[] parts=id.split(":",2);
++    if(parts.length==2&&parts[0].matches("[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}"))path="/storage/"+parts[0]+"/"+parts[1];
++   }
++   if(path.isEmpty()||path.contains("/../")){message("Choose an SD-card folder exposed by Android or Termux. Termux must also have write access; the installer checks it.");return;}
++   ReportService.prefs(this).edit().putString("peer_data_root",path).apply();message("Selected peer data folder. Install checks Termux write access and requires an empty destination.");return;
++  }
+   if(request!=3||result!=RESULT_OK||data==null)return;
+   final Uri tree=data.getData();
+   if(tree==null||!"com.termux.documents".equals(tree.getAuthority())||!"/data/data/com.termux/files/home".equals(DocumentsContract.getTreeDocumentId(tree))){message("Choose the home folder under Termux in the folder picker.");return;}
+@@ -127,7 +162,9 @@ public class MainActivity extends Activity {
+     if(!existing.isEmpty()&&child(tree,dot,"termux.properties.before-syncslop")==null){Uri backup=DocumentsContract.createDocument(getContentResolver(),dot,"text/plain","termux.properties.before-syncslop");try(OutputStream out=getContentResolver().openOutputStream(backup,"wt")){out.write(existing.getBytes(StandardCharsets.UTF_8));}}
+     try(OutputStream out=getContentResolver().openOutputStream(properties,"wt")){out.write(updated.getBytes(StandardCharsets.UTF_8));}
+    }
+-   ReportService.prefs(this).edit().putBoolean("termux",true).putString("termux_status","Termux access enabled. Collecting processes…").apply();
++   final boolean peerAccess=ReportService.prefs(this).getBoolean("peer_access_pending",false);
++   if(peerAccess)ReportService.prefs(this).edit().putBoolean("peer_access_pending",false).putString("peer_status","Termux access enabled. Install Python/OpenSSL, then tap Install standalone peer.").apply();
++   else ReportService.prefs(this).edit().putBoolean("termux",true).putString("termux_status","Termux access enabled. Collecting processes…").apply();
+    // Termux caches this property and accepts its reload broadcast only while visible.
+    runOnUiThread(()->{
+     Intent open=getPackageManager().getLaunchIntentForPackage("com.termux");
+@@ -137,11 +174,11 @@ public class MainActivity extends Activity {
+      Thread.sleep(1500);
+      Intent reload=new Intent("com.termux.app.reload_style");reload.setPackage("com.termux");
+      reload.putExtra("com.termux.app.TermuxActivity.EXTRA_RECREATE_ACTIVITY",false);sendBroadcast(reload);
+-     Thread.sleep(500);TermuxAccess.collect(this);
++     Thread.sleep(500);if(!peerAccess)TermuxAccess.collect(this);
+     }catch(Exception e){ReportService.prefs(this).edit().putString("termux_status",e.getMessage()).apply();}}).start();
+    });
+   }catch(Exception e){runOnUiThread(()->message(e.getMessage()));}}).start();
+  }
+- @Override protected void onResume(){super.onResume();handler.post(update);}
+- @Override protected void onPause(){handler.removeCallbacks(update);super.onPause();}
++ @Override protected void onResume(){super.onResume();PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);handler.post(update);}
++ @Override protected void onPause(){PeerTermuxResult.foreground.clear();handler.removeCallbacks(update);super.onPause();}
+ }
+diff --git a/android/src/dev/syncslop/reporter/PeerTermuxAccess.java b/android/src/dev/syncslop/reporter/PeerTermuxAccess.java
+new file mode 100644
+index 0000000..b9adac6
+--- /dev/null
++++ b/android/src/dev/syncslop/reporter/PeerTermuxAccess.java
+@@ -0,0 +1,55 @@
++package dev.syncslop.reporter;
++import android.app.PendingIntent;
++import android.content.*;
++import android.content.pm.PackageManager;
++import org.json.JSONObject;
++import java.io.*;
++import java.util.Base64;
++
++/** Only fixed, typed peer operations cross the Termux boundary. */
++final class PeerTermuxAccess {
++ static final String PROGRAM = "import base64,importlib.util,json,os,sys,tempfile\nfrom pathlib import Path\npayload=json.load(sys.stdin)\ntry:\n source=base64.b64decode(payload['installer'],validate=True)\n home=Path.home()\n cache=home/'.cache';cache.mkdir(exist_ok=True,mode=0o700)\n with tempfile.TemporaryDirectory(prefix='syncslop-apk-',dir=cache) as temporary:\n  work=Path(temporary);module_path=work/'peer_installer.py';module_path.write_bytes(source)\n  spec=importlib.util.spec_from_file_location('syncslop_apk_installer',module_path)\n  module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)\n  arguments={'trusted_public_key':payload['public_key']}\n  if 'bundle' in payload:\n   bundle=work/'peer.zip';bundle.write_bytes(base64.b64decode(payload['bundle'],validate=True))\n   metadata=work/'peer.json';metadata.write_text(json.dumps(payload['metadata']))\n   arguments.update(bundle_path=bundle,metadata_path=metadata)\n  result=module.android_action(payload['request'],**arguments)\n  print(json.dumps({'peer_result':result,'action':payload['request']['action']}))\nexcept Exception as error:\n print(json.dumps({'peer_error':type(error).__name__}))\n";
++ private static byte[] asset(Context context,String name) throws Exception {
++  try(InputStream input=context.getAssets().open(name);ByteArrayOutputStream output=new ByteArrayOutputStream()){
++   byte[] b=new byte[4096];int n;while((n=input.read(b))!=-1){output.write(b,0,n);if(output.size()>512*1024)throw new IOException("Peer asset too large");}
++   return output.toByteArray();
++  }
++ }
++ static boolean supported(String version) {
++  java.util.regex.Matcher m=java.util.regex.Pattern.compile("^(\\d+)\\.(\\d+)").matcher(version==null?"":version);
++  return m.find()&&(Integer.parseInt(m.group(1))>0||Integer.parseInt(m.group(2))>=109);
++ }
++ static void send(Context context,String action) throws Exception {
++  if(!action.matches("bootstrap|start|stop|status|open|check_update|update|rollback|prerequisites"))throw new IOException("Unsupported peer action");
++  if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)throw new IOException("Enable Termux access first");
++  if(!supported(context.getPackageManager().getPackageInfo("com.termux",0).versionName))throw new IOException("Install Termux 0.109 or newer");
++  JSONObject request=new JSONObject();request.put("action",action);
++  SharedPreferences prefs=ReportService.prefs(context);
++  String metadata=prefs.getString("peer_metadata_url","").trim(),data=prefs.getString("peer_data_root","").trim();
++  if(!metadata.isEmpty())request.put("metadata_url",metadata);
++  if(action.equals("bootstrap")&&!data.isEmpty())request.put("data_root",data);
++  JSONObject payload=new JSONObject();payload.put("request",request);
++  Intent command=new Intent("com.termux.RUN_COMMAND");command.setClassName("com.termux","com.termux.app.RunCommandService");
++  if(action.equals("prerequisites")){
++   command.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/pkg");
++   command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"install","-y","python","openssl"});
++  }else{
++   payload.put("installer",Base64.getEncoder().encodeToString(asset(context,"peer_installer.py")));
++   payload.put("public_key",new JSONObject(new String(asset(context,"peer_release_key.json"),"UTF-8")));
++   if(action.equals("bootstrap")){
++    payload.put("bundle",Base64.getEncoder().encodeToString(asset(context,"peer_bundle.zip")));
++    payload.put("metadata",new JSONObject(new String(asset(context,"peer_bundle.json"),"UTF-8")));
++   }
++   String stdin=payload.toString();if(stdin.getBytes("UTF-8").length>700*1024)throw new IOException("Peer package exceeds Android IPC limit");
++   command.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/python");
++   command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-B","-c",PROGRAM});
++   command.putExtra("com.termux.RUN_COMMAND_STDIN",stdin);
++  }
++  Intent resultIntent=new Intent(context,PeerTermuxResult.class);resultIntent.putExtra("peer_action",action);
++  PendingIntent result=PendingIntent.getBroadcast(context,73,resultIntent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
++  command.putExtra("com.termux.RUN_COMMAND_BACKGROUND",true);
++  command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT",result);
++  prefs.edit().putString("peer_status","Peer "+action+" requested").apply();
++  context.startService(command);
++ }
++}
+diff --git a/android/src/dev/syncslop/reporter/PeerTermuxResult.java b/android/src/dev/syncslop/reporter/PeerTermuxResult.java
+new file mode 100644
+index 0000000..1aa0bd1
+--- /dev/null
++++ b/android/src/dev/syncslop/reporter/PeerTermuxResult.java
+@@ -0,0 +1,42 @@
++package dev.syncslop.reporter;
++import android.content.*;
++import android.os.Bundle;
++import org.json.JSONObject;
++import java.lang.ref.WeakReference;
++
++public class PeerTermuxResult extends BroadcastReceiver {
++ static WeakReference<MainActivity> foreground=new WeakReference<>(null);
++ @Override public void onReceive(Context context,Intent intent){
++  Bundle value=intent.getBundleExtra("result");if(value==null)return;
++  SharedPreferences prefs=ReportService.prefs(context);
++  try{
++   if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){prefs.edit().putString("peer_status",TermuxResult.commandFailure(value)).apply();return;}
++   if("prerequisites".equals(intent.getStringExtra("peer_action"))){prefs.edit().putString("peer_status","Python and OpenSSL installed. Tap Install standalone peer.").apply();return;}
++   String stdout=value.getString("stdout","");if(stdout.length()>256*1024)throw new IllegalArgumentException();
++   JSONObject report=new JSONObject(stdout);
++   String error=report.optString("peer_error","");
++   if(!error.isEmpty()){
++    if(!error.matches("[A-Za-z]{1,50}"))error="Exception";
++    prefs.edit().putString("peer_status","Peer operation failed ("+error+"). Check Termux/storage permissions and selected empty folder.").apply();return;
++   }
++   JSONObject result=report.getJSONObject("peer_result");
++   if("bootstrap".equals(report.optString("action"))){
++    prefs.edit().putBoolean("peer_enabled",true).putBoolean("enabled",false).putBoolean("termux",false).apply();
++    context.stopService(new Intent(context,ReportService.class));
++   }
++   if("open_local_page".equals(result.optString("action"))){
++    String url=result.getString("url");
++    if(!url.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/?#ticket=[a-f0-9]{64}"))throw new IllegalArgumentException();
++    MainActivity activity=foreground.get();
++    if(activity!=null)activity.runOnUiThread(()->activity.openPeerPage(url));
++    else prefs.edit().putString("peer_status","Return to Syncslop and tap Open local Syncslop page.").apply();
++    return; // Browser tickets are never saved in preferences or logs.
++   }
++   String status="Peer operation finished";
++   if(result.has("running"))status=result.optBoolean("running")?"Standalone peer running":"Standalone peer stopped";
++   if(result.optBoolean("accepted"))status="Signed peer update accepted. Open the local page after restart.";
++   if(result.has("update_available"))status=result.optBoolean("update_available")?"Verified peer update available":"No newer signed peer update";
++   prefs.edit().putString("peer_status",status).apply();
++  }catch(Exception ignored){prefs.edit().putString("peer_status","Peer helper returned an invalid result").apply();}
++ }
++}
+diff --git a/android/src/dev/syncslop/reporter/TermuxAccess.java b/android/src/dev/syncslop/reporter/TermuxAccess.java
+index d9f8435..52b0e27 100644
+--- a/android/src/dev/syncslop/reporter/TermuxAccess.java
++++ b/android/src/dev/syncslop/reporter/TermuxAccess.java
+@@ -55,6 +55,7 @@ final class TermuxAccess {
+   return program;
+  }
+  static void collect(Context context,String operation) throws Exception {
++  if(ReportService.prefs(context).getBoolean("peer_enabled",false))return;
+   if(System.currentTimeMillis()<ReportService.prefs(context).getLong("termux_running_until",0))return;
+   if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)
+    throw new IOException("Enable Termux access in the reporter app.");
+diff --git a/tools/build_reporter_apk.py b/tools/build_reporter_apk.py
+index e050185..5e1acc9 100755
+--- a/tools/build_reporter_apk.py
++++ b/tools/build_reporter_apk.py
+@@ -16,6 +16,9 @@ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument('--sdk', type=Path, required=True, help='Android SDK containing the selected platform and build tools')
+     parser.add_argument('--public-key', type=Path, required=True, help='External JSON RSA agent-release public key')
++    parser.add_argument('--peer-bundle', type=Path, required=True, help='Complete externally signed portable peer ZIP')
++    parser.add_argument('--peer-metadata', type=Path, required=True)
++    parser.add_argument('--peer-public-key', type=Path, required=True)
+     parser.add_argument('--build-tools', default='35.0.0')
+     parser.add_argument('--platform', default='android-35')
+     parser.add_argument('--keystore', type=Path, help='Existing external APK signing keystore; omit for an unsigned build')
+@@ -32,6 +35,12 @@ def main():
+     key = json.loads(args.public_key.read_bytes())
+     if not isinstance(key, dict) or type(key.get('e')) is not int or not re.fullmatch('[0-9a-fA-F]{512,}', str(key.get('n'))):
+         parser.error('Expected a JSON RSA public key with n and e')
++    import sys
++    sys.path.insert(0, str(source))
++    import peer_installer
++    peer_key = peer_installer._key(args.peer_public_key)
++    peer_release = peer_installer.verify_metadata(args.peer_metadata, peer_key)
++    peer_installer._bundle(args.peer_bundle, peer_release, peer_key)
+     build_tools = args.sdk / 'build-tools' / args.build_tools
+     android = args.sdk / 'platforms' / args.platform / 'android.jar'
+     for path in (android, *(build_tools / name for name in ('aapt2', 'd8', 'zipalign', 'apksigner'))):
+@@ -46,6 +55,10 @@ def main():
+         assets.mkdir()
+         for name in ('resource_report.py', 'device_manager.py'):
+             shutil.copy2(source / name, assets / name)
++        shutil.copy2(source / 'peer_installer.py', assets / 'peer_installer.py')
++        shutil.copy2(args.peer_bundle, assets / 'peer_bundle.zip')
++        shutil.copy2(args.peer_metadata, assets / 'peer_bundle.json')
++        (assets / 'peer_release_key.json').write_text(json.dumps(peer_key))
+         (assets / 'release_key.json').write_text(json.dumps(key))
+         shutil.copy2(source / 'LICENSE', assets / 'LICENSE')
+         run(build_tools / 'aapt2', 'compile', '--dir', source / 'android/res', '-o', work / 'resources.zip')

@@ -1,11 +1,35 @@
 # Syncslop
 
-Syncslop is an alpha for syncing folders between one Linux laptop and one
-Android device running Termux, through a reachable Linux coordinator and SFTP
-queue. The private dashboard pairs devices, starts the first merge, controls
-workers, edits existing folders, and reviews held deletion batches.
+Syncslop keeps a copy of pending file changes on each device and transfers them
+when another paired device is reachable. A VPS is optional. Local browser
+controls handle pairing, folder rules, pause/resume, deletion approvals, trash,
+and signed updates.
 
-Extract a reviewed source bundle and run one setup entry on each device:
+The standalone peer has Linux and Termux installers and a native Windows
+installer. Windows verification runs on actual Windows CI hosts; Android
+permissions, storage, reboot, and screen-off behavior still need device checks.
+Read [device setup](docs/device-peer-setup.md) for the current installation flow.
+
+Each device has a dedicated `Syncslop/files`, `Syncslop/bridge`, and
+`Syncslop/trash` directory. Private keys and state live separately. Existing
+folders can be added through local controls. First setup preserves independent
+versions; large transfers resume within files, and receipts acknowledge durable
+local bytes. A receipt is separate from applying a change to a paused folder.
+
+If two devices never overlap online and no third device has received their
+bytes, delivery waits. A Headscale server provides networking and does not store
+file content. Network setup offers an existing VPN or local network, joining
+Headscale, hosting it on Linux, or manual setup.
+
+Files deleted after they have been captured locally are recoverable in local
+trash for 30 days. This includes manual deletions. Independent edits become
+conflicts for review. Large deletion batches wait for approval.
+
+The earlier coordinator/SFTP alpha remains available for existing installations.
+Keep its folders and state separate while testing the standalone peer.
+
+For the earlier coordinator alpha, extract a reviewed source bundle and run its
+setup entry on each device:
 
 ```sh
 ./install.sh

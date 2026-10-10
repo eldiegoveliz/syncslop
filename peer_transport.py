@@ -1,0 +1,384 @@
+"""Authenticated bounded HTTP/TLS transfer with persistent object checkpoints.
+
+HTTP is allowed on loopback and explicitly configured VPN overlay addresses.
+LAN transport requires HTTPS with normal CA validation or an explicit SHA256
+certificate pin. HMAC authentication signs requests and responses independently
+of transport encryption; replay nonces survive engine restarts.
+"""
+import hashlib
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
+import json
+import socket
+import ssl
+import threading
+import time
+from urllib.parse import parse_qs, urlencode, urlsplit
+import uuid
+
+from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, SHA, canonical, identifier
+
+
+def request_signature(key, method, path, device, timestamp, nonce, body):
+    message = canonical([method,path,device,str(timestamp),nonce,hashlib.sha256(body).hexdigest()])
+    return hmac.new(key,message,hashlib.sha256).hexdigest()
+
+
+def response_signature(key, nonce, status, body):
+    return hmac.new(key,canonical([nonce,status,hashlib.sha256(body).hexdigest()]),hashlib.sha256).hexdigest()
+
+
+def _overlay_address(host):
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address in ipaddress.ip_network('100.64.0.0/10') or address in ipaddress.ip_network('fd7a:115c:a1e0::/48')
+
+
+def _loopback(host):
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == 'localhost'
+
+
+def _json(body):
+    try:
+        value = json.loads(body)
+    except (ValueError,UnicodeError) as error:
+        raise PeerError('Invalid protocol JSON') from error
+    if not isinstance(value,dict):
+        raise PeerError('Protocol request must be an object')
+    return value
+
+
+class PeerClient:
+    def __init__(self, engine, peer_id):
+        self.engine, self.peer_id = engine,peer_id
+        self.peer = engine.store.peers[peer_id]
+        self.key = self.peer['key']
+        self.url = urlsplit(self.peer.get('url',''))
+        if self.url.scheme not in ('http','https') or not self.url.hostname or self.url.username or self.url.password or self.url.path not in ('','/') or self.url.query or self.url.fragment:
+            raise PeerError('Invalid peer URL')
+        if self.url.scheme == 'http' and not _loopback(self.url.hostname):
+            if self.peer.get('transport') != 'vpn' or not _overlay_address(self.url.hostname):
+                raise PeerError('LAN peers require HTTPS; HTTP requires an explicit VPN overlay address')
+        self.pin = self.peer.get('tls_fingerprint')
+        if self.pin is not None and (self.url.scheme != 'https' or not isinstance(self.pin,str) or not SHA.fullmatch(self.pin)):
+            raise PeerError('Invalid TLS certificate pin')
+        self.timeout = min(15,max(1,float(self.peer.get('timeout',15))))
+
+    def request(self, method, path, body=b'', *, json_result=True):
+        if self.engine._cancel.is_set():
+            raise PeerError('Transfer cancelled; durable work remains pending')
+        timestamp,nonce = int(time.time()),uuid.uuid4().hex
+        headers = {'Content-Length':str(len(body)),'Content-Type':'application/octet-stream',
+            'X-Syncslop-Device':self.engine.device_id,'X-Syncslop-Time':str(timestamp),'X-Syncslop-Nonce':nonce,
+            'X-Syncslop-Signature':request_signature(self.key,method,path,self.engine.device_id,timestamp,nonce,body)}
+        if self.url.scheme == 'https':
+            context = ssl.create_default_context()
+            if self.pin:
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+            connection = http.client.HTTPSConnection(self.url.hostname,self.url.port or 443,timeout=self.timeout,context=context)
+        else:
+            connection = http.client.HTTPConnection(self.url.hostname,self.url.port or 80,timeout=self.timeout)
+        try:
+            connection.connect()
+            if self.pin:
+                certificate = connection.sock.getpeercert(binary_form=True)
+                if not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(),self.pin):
+                    raise PeerError('Peer TLS certificate pin does not match')
+            connection.request(method,path,body=body,headers=headers)
+            response = connection.getresponse()
+            limit = MAX_METADATA_BYTES if json_result else CHUNK_BYTES
+            value = response.read(limit+1)
+            if len(value) > limit or not hmac.compare_digest(response.getheader('X-Syncslop-Response',''),response_signature(self.key,nonce,response.status,value)):
+                raise PeerError('Unauthenticated or oversized peer response')
+            if response.status != 200:
+                raise PeerError('Peer rejected request')
+            return _json(value) if json_result else value
+        except (http.client.HTTPException,ssl.SSLError) as error:
+            raise PeerError('Peer transfer interrupted') from error
+        finally:
+            connection.close()
+
+    def _push(self, collections):
+        with self.engine.lock:
+            versions = self.engine.store.pending(self.peer_id,collections=collections)
+        if not versions:
+            return 0
+        result = self.request('POST','/v1/offer',canonical({'versions':versions}))
+        objects = {v['digest']:v for v in versions if v['kind']=='file'}
+        for wanted in result['missing']:
+            digest,size,offset = wanted['digest'],wanted['size'],wanted['offset']
+            if digest not in objects or objects[digest]['size'] != size or type(offset) is not int or not 0 <= offset <= size:
+                raise PeerError('Peer requested an unoffered object')
+            with self.engine.lock:
+                if not self.engine.store.object_valid(digest,size):
+                    raise PeerError('Outgoing immutable content is missing or corrupt')
+                path = self.engine.store.object_path(digest)
+            with open(path,'rb') as source:
+                # Empty immutable files still need a verified complete object.
+                first = True
+                while offset < size or first and size == 0:
+                    first = False
+                    source.seek(offset)
+                    chunk = source.read(min(CHUNK_BYTES,size-offset))
+                    endpoint = '/v1/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
+                    response = self.request('PUT',endpoint,chunk)
+                    next_offset = response['offset']
+                    if type(next_offset) is not int or not 0 <= next_offset <= size or next_offset == offset and len(chunk):
+                        raise PeerError('Peer upload made no progress')
+                    offset = next_offset
+                    self.engine.store.fault('transfer_chunk_sent')
+        identities = [v['id'] for v in versions]
+        with self.engine.lock:
+            source_applied=self.engine.store.source_applied(versions)
+        response = self.request('POST','/v1/commit',canonical({'ids':identities,'source_applied':source_applied}))
+        if set(response['received']) != set(identities):
+            raise PeerError('Peer receipt differs from sent versions')
+        with self.engine.lock:
+            self.engine.store.mark_receipts(self.peer_id,response['received'])
+            if response.get('applied'):
+                self.engine.store.mark_receipts(self.peer_id,response['applied'],True)
+        if response.get('applied'):
+            self.request('POST','/v1/notices',canonical({'ids':response['applied']}))
+        return len(identities)
+
+    def _pull(self, collections):
+        response = self.request('POST','/v1/changes',canonical({'collections':sorted(collections)}))
+        versions = response['versions']
+        if not isinstance(versions,list) or len(versions) > MAX_VERSIONS:
+            raise PeerError('Peer version batch exceeds bounds')
+        if response.get('applied'):
+            with self.engine.lock:
+                self.engine.store.mark_receipts(self.peer_id,response['applied'],True)
+            self.request('POST','/v1/notices',canonical({'ids':response['applied']}))
+        if not versions:
+            return 0
+        missing = self.engine.offer(self.peer_id,versions)
+        for wanted in missing:
+            digest,size,offset = wanted['digest'],wanted['size'],wanted['offset']
+            first = True
+            while offset < size or first and size == 0:
+                first = False
+                endpoint = '/v1/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
+                chunk = self.request('GET',endpoint,json_result=False)
+                if not chunk and offset < size:
+                    raise PeerError('Peer object ended before expected size')
+                with self.engine.lock:
+                    result = self.engine.store.upload(self.peer_id,digest,size,offset,chunk)
+                offset = result['offset']
+                self.engine.store.fault('transfer_chunk_received')
+        identities = [v['id'] for v in versions]
+        received = self.engine.accept(self.peer_id,identities)
+        with self.engine.lock:
+            source_applied=response.get('source_applied',[])
+            if not set(source_applied)<=set(identities):
+                raise PeerError('Applied source IDs differ from offered versions')
+            self.engine.store.mark_receipts(self.peer_id,source_applied,True)
+        response = self.request('POST','/v1/receipts',canonical({'ids':received['received'],'applied':False}))
+        if response.get('recorded') != len(identities):
+            raise PeerError('Peer failed to record durable receipts')
+        return len(identities)
+
+    def exchange(self):
+        hello=self.request('GET','/v1/hello')
+        offered=hello.get('collections')
+        if hello.get('device_id')!=self.peer_id or hello.get('version')!=1 or not isinstance(offered,list) or len(offered)>1024:
+            raise PeerError('Peer identity or capabilities do not match pairing')
+        for collection in offered:
+            identifier(collection,'remote collection ID')
+        shared=set(self.engine.collections)&set(offered)
+        with self.engine.lock,self.engine.store.db:
+            capability={'collections':offered,'sampled_at':int(time.time())}
+            self.engine._capabilities[self.peer_id]=capability
+            self.engine.store.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',('capabilities:'+self.peer_id,canonical(capability).decode()))
+        receipts = self._push(shared)
+        received = self._pull(shared)
+        result = self.engine.apply_pending()
+        with self.engine.lock:
+            applied_ids = self.engine.store.applied_ids(self.peer_id)
+        if applied_ids:
+            self.request('POST','/v1/receipts',canonical({'ids':applied_ids,'applied':True}))
+            with self.engine.lock:
+                self.engine.store.mark_notices(self.peer_id,applied_ids)
+        with self.engine.lock:
+            waiting = bool(self.engine.store.pending(self.peer_id,1))
+        return {'received':received,'receipts':receipts,'applied':result['applied'],'waiting':waiting,
+                'conflicts':result['conflicts'],'blocked':result['blocked'],
+                'unshared_collections':sorted(set(self.engine.collections)-shared)}
+
+
+class _HTTPServer(ThreadingHTTPServer):
+    # Close joins in-flight requests before the engine closes its one SQLite
+    # connection. Each request has a bounded socket deadline.
+    daemon_threads = False
+
+
+class PeerServer:
+    def __init__(self, engine, host, port):
+        self.engine,self.thread,self._closed = engine,None,False
+        tls = engine.config.get('server_tls')
+        if not _loopback(host) and not tls and not (engine.config.get('network_mode')=='vpn' and _overlay_address(host)):
+            raise PeerError('Non-loopback server requires VPN overlay binding or TLS')
+        if ':' in host:
+            class IPv6Server(_HTTPServer):
+                address_family = socket.AF_INET6
+            server_type = IPv6Server
+        else:
+            server_type = _HTTPServer
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self,*args):
+                pass
+
+            def _handle(self):
+                key,nonce = None,''
+                try:
+                    self.connection.settimeout(15)
+                    if self.headers.get('Transfer-Encoding'):
+                        raise PeerError('Unbounded transfer encoding is not supported')
+                    length = int(self.headers.get('Content-Length','0'))
+                    maximum = CHUNK_BYTES if self.command=='PUT' else MAX_METADATA_BYTES
+                    if not 0 <= length <= maximum:
+                        raise PeerError('Request exceeds protocol bounds')
+                    body = self.rfile.read(length)
+                    if len(body) != length:
+                        raise PeerError('Request body was interrupted')
+                    peer = self.headers.get('X-Syncslop-Device','')
+                    nonce = self.headers.get('X-Syncslop-Nonce','')
+                    timestamp = int(self.headers.get('X-Syncslop-Time','0'))
+                    with engine.lock:
+                        if peer not in engine.store.peers:
+                            raise PeerError('Unknown paired peer')
+                        key = engine.store.peers[peer]['key']
+                        signature = request_signature(key,self.command,self.path,peer,timestamp,nonce,body)
+                        if not hmac.compare_digest(signature,self.headers.get('X-Syncslop-Signature','')):
+                            raise PeerError('Authentication failed')
+                        engine.store.nonce(peer,nonce,timestamp)
+                    payload,content_type = owner.dispatch(peer,self.command,self.path,body)
+                    self._reply(200,payload,content_type,key,nonce)
+                except (PeerError,OSError,ValueError,KeyError,TypeError) as error:
+                    # Bounded error identity excludes paths, keys and exception
+                    # text while preserving a concrete rejected status.
+                    self._reply(400,canonical({'error':type(error).__name__}),'application/json',key,nonce)
+
+            def _reply(self, status, payload, content_type, key, nonce):
+                try:
+                    self.send_response(status)
+                    self.send_header('Content-Type',content_type)
+                    self.send_header('Content-Length',str(len(payload)))
+                    self.send_header('Connection','close')
+                    if key:
+                        self.send_header('X-Syncslop-Response',response_signature(key,nonce,status,payload))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    self.close_connection = True
+                except (BrokenPipeError,ConnectionResetError):
+                    pass
+
+            do_GET = _handle
+            do_POST = _handle
+            do_PUT = _handle
+
+        self.http = server_type((host,port),Handler)
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(tls['cert_file'],tls['key_file'])
+            self.http.socket = context.wrap_socket(self.http.socket,server_side=True)
+        address = self.http.server_address
+        display = '['+host+']' if ':' in host else host
+        self.url = ('https' if tls else 'http')+'://'+display+':'+str(address[1])
+
+    def start(self):
+        if not self.thread:
+            self.thread = threading.Thread(target=self.http.serve_forever,name='syncslop-peer-http',daemon=True)
+            self.thread.start()
+        return self
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self,*args):
+        self.close()
+
+    def close(self):
+        if self._closed:
+            return
+        if self.thread:
+            self.http.shutdown()
+            self.thread.join(timeout=30)
+        self.http.server_close()
+        self._closed = True
+
+    def dispatch(self, peer, method, endpoint, body):
+        parsed = urlsplit(endpoint)
+        path, query = parsed.path,parse_qs(parsed.query,strict_parsing=True)
+        with self.engine.lock:
+            store = self.engine.store
+            if method=='GET' and path=='/v1/hello' and not query:
+                return canonical({'version':1,'device_id':self.engine.device_id,'collections':sorted(self.engine.collections),
+                    'mode':self.engine.mode}),'application/json'
+            if method=='GET' and path=='/v1/changes' and not query:
+                versions=store.pending(peer)
+                return canonical({'versions':versions,'applied':store.applied_ids(peer),
+                    'source_applied':store.source_applied(versions)}),'application/json'
+            if method=='POST' and path=='/v1/changes' and not query:
+                collections=_json(body)['collections']
+                if not isinstance(collections,list) or len(collections)>1024:
+                    raise PeerError('Invalid collection capabilities')
+                for collection in collections:
+                    identifier(collection,'requested collection ID')
+                versions=store.pending(peer,collections=set(collections)&set(self.engine.collections))
+                return canonical({'versions':versions,'applied':store.applied_ids(peer),
+                    'source_applied':store.source_applied(versions)}),'application/json'
+            if method=='POST' and path=='/v1/offer' and not query:
+                return canonical({'missing':self.engine.offer(peer,_json(body)['versions'])}),'application/json'
+            if method=='POST' and path=='/v1/commit' and not query:
+                value=_json(body)
+                result = self.engine.accept(peer,value['ids'])
+                source_applied=value.get('source_applied',[])
+                if not set(source_applied)<=set(value['ids']):
+                    raise PeerError('Applied source IDs differ from offered versions')
+                store.mark_receipts(peer,source_applied,True)
+                # Filesystem apply can fail independently; durable receipt must
+                # still be returned and its state remains explicitly pending.
+                self.engine.apply_pending()
+                result['applied'] = store.applied_ids(peer)
+                return canonical(result),'application/json'
+            if method=='POST' and path=='/v1/receipts' and not query:
+                value = _json(body)
+                if type(value.get('applied')) is not bool:
+                    raise PeerError('Receipt application flag must be boolean')
+                store.mark_receipts(peer,value['ids'],value['applied'])
+                return canonical({'recorded':len(value['ids'])}),'application/json'
+            if method=='POST' and path=='/v1/notices' and not query:
+                value=_json(body)
+                store.mark_notices(peer,value['ids'])
+                return canonical({'recorded':len(value['ids'])}),'application/json'
+            if path.startswith('/v1/object/') and method in ('GET','PUT') and set(query)=={'size','offset'} and all(len(v)==1 for v in query.values()):
+                digest = path[len('/v1/object/'):]
+                size,offset = int(query['size'][0]),int(query['offset'][0])
+                if not SHA.fullmatch(digest) or size < 0 or offset < 0 or offset > size or size > store.max_object_bytes:
+                    raise PeerError('Invalid object request')
+                if method=='PUT':
+                    return canonical(store.upload(peer,digest,size,offset,body)),'application/json'
+                # An authenticated peer can only read immutable objects from
+                # paired collections, never arbitrary bridge paths or commands.
+                authorized = any(v['digest']==digest and v['size']==size and v['collection'] in self.engine.collections
+                    for (raw,) in store.db.execute('SELECT value FROM versions') for v in [json.loads(raw)])
+                if not authorized or not store.object_valid(digest,size):
+                    raise PeerError('Object is unavailable or unpaired')
+                with open(store.object_path(digest),'rb') as source:
+                    source.seek(offset)
+                    return source.read(CHUNK_BYTES),'application/octet-stream'
+        raise PeerError('Unknown protocol endpoint')

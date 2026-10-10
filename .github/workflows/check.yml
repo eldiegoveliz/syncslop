@@ -49,6 +49,12 @@ jobs:
           mkdir -p dist
           python tools/verify_file_lifecycle.py > dist/file-lifecycle.json
           cat dist/file-lifecycle.json
+      - name: Exercise durable device peers and signed installation
+        if: matrix.python == '3.11'
+        run: |
+          python tools/verify_peer_lifecycle.py --artifacts dist/peer-lifecycle
+          python tools/verify_peer_installation.py
+          python tools/verify_installed_peer_runtime.py
       - name: Exercise the real SSH and SFTP queue in an isolated chroot
         if: matrix.python == '3.11'
         shell: bash
@@ -68,6 +74,7 @@ jobs:
           python -m pip install playwright==1.63.0
           python -m playwright install --with-deps chromium
           python tools/verify_first_sync_dashboard.py
+          python tools/verify_peer_app.py --browser-only
       - name: Build source, web, and disposable signed agent bundles
         shell: bash
         run: |
@@ -75,6 +82,7 @@ jobs:
           python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/test-agent.pem" --public-key "$RUNNER_TEMP/test-public.json" --output dist/syncslop-agent-test.zip
           python tools/build_web_release.py
           python tools/build_laptop_launcher.py
+          python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/test-agent.pem" --public-key "$RUNNER_TEMP/test-public.json" --output dist/syncslop-peer-test.zip
           git archive --format=tar.gz --prefix=syncslop/ --output=dist/syncslop-source.tar.gz HEAD
           python tools/verify_release_artifacts.py --agent dist/syncslop-agent-test.zip --metadata dist/syncslop-agent-test.json --public-key "$RUNNER_TEMP/test-public.json" --web dist/syncslop-web.zip --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -123,3 +131,34 @@ jobs:
           name: android-unsigned-smoke
           path: dist/
           if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Fetch the pinned offline Windows TLS dependencies
+        run: |
+          python tools/fetch_windows_tls.py --output vendor/windows
+          python -m pip install --no-index --find-links vendor/windows cryptography==50.0.2 cffi==2.0.0 pycparser==2.23
+      - name: Run the device engine on native Windows
+        run: python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup -v
+      - name: Exercise the installed app, pairing, restart, trash, and recovery
+        run: python tools/verify_peer_app.py --native-windows
+      - name: Verify the installer, shortcuts, and pinned embedded runtime
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'python-3.13.16-embed-amd64.zip'
+          Invoke-WebRequest 'https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297') { throw 'Embedded runtime digest mismatch' }
+          python tools/verify_windows_peer.py --embedded-archive $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
