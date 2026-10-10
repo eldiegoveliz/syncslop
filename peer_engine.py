@@ -8,6 +8,7 @@ import fnmatch
 import hashlib
 import json
 import os
+from peer_platform import stat_path, stat_read
 from pathlib import Path
 import re
 import shutil
@@ -117,7 +118,7 @@ class PeerEngine:
                 raise PeerError('Collection location changed; use a new collection ID or explicitly rebind the original folder')
             if root and binding and not moved:
                 try:
-                    identity=stat_key(root.lstat())[:2]
+                    identity=stat_key(stat_path(root))[:2]
                 except OSError as error:
                     raise PeerError('Previously bound collection root is unavailable; reconnect the original folder') from error
                 if identity!=binding['identity'] or root.is_symlink():
@@ -127,7 +128,7 @@ class PeerEngine:
                 for existing in self.collections.values():
                     previous=existing['root']
                     if previous and (root==previous or root in previous.parents or previous in root.parents
-                            or stat_key(root.stat())[:2]==existing['identity']):
+                            or stat_key(stat_path(root))[:2]==existing['identity']):
                         raise PeerError('Collection roots overlap; select separate folders')
             if root and root == self.store.root:
                 raise PeerError('Select a user files subfolder rather than the entire Syncslop directory')
@@ -143,7 +144,7 @@ class PeerEngine:
                 raise PeerError('Invalid collection excludes')
             internal = self.store.root.relative_to(root).as_posix() if root and root in self.store.root.parents else None
             self.collections[collection] = {'id':collection,'root':root,'excludes':tuple(excludes),
-                'internal':internal,'identity':stat_key(root.stat())[:2] if root else None,
+                'internal':internal,'identity':stat_key(stat_path(root))[:2] if root else None,
                 'secure':self.platform.SecureRoot(root) if root and self.platform and hasattr(self.platform,'SecureRoot') else None}
             if moved:
                 rebinds.append(collection)
@@ -177,6 +178,14 @@ class PeerEngine:
     def __exit__(self,*args):
         self.close()
 
+    def _close_scan(self, name):
+        scan = self._scans.pop(name, None)
+        if scan:
+            for kind in ('iterator', 'sweep'):
+                closer = getattr(scan.get(kind), 'close', None)
+                if closer:
+                    closer()
+
     def close(self):
         if self._closed:
             return
@@ -186,6 +195,8 @@ class PeerEngine:
         if self._watcher:
             self._watcher.close()
         with self.lock:
+            for name in list(self._scans):
+                self._close_scan(name)
             self.store.close()
             self._closed = True
 
@@ -194,7 +205,7 @@ class PeerEngine:
             raise PeerError('Unknown collection')
         result = self.collections[collection]
         root = result['root']
-        if root and (root.is_symlink() or stat_key(root.stat())[:2] != result['identity']):
+        if root and (root.is_symlink() or stat_key(stat_path(root))[:2] != result['identity']):
             raise PeerError('Collection root was replaced')
         return result
 
@@ -225,7 +236,7 @@ class PeerEngine:
         for part in parts[:-1]:
             current /= part
             try:
-                item = current.lstat()
+                item = stat_path(current)
             except FileNotFoundError:
                 if create_parents:
                     current.mkdir()
@@ -242,7 +253,7 @@ class PeerEngine:
     def _entry(self, collection, relative, *, hash_content=False):
         target = self._path(collection,relative)
         try:
-            item = target.lstat()
+            item = stat_path(target)
         except FileNotFoundError:
             return {'kind':'deleted','digest':None,'size':0,'stat':None}
         if getattr(item,'st_file_attributes',0) & 0x400 or stat.S_ISLNK(item.st_mode):
@@ -257,18 +268,18 @@ class PeerEngine:
             if secure:
                 value = hashlib.sha256()
                 with secure.open_read(relative) as stream:
-                    if stat_key(os.fstat(stream.fileno())) != stat_key(item):
+                    if stat_key(stat_read(stream)) != stat_key(item):
                         raise PeerError('File changed before checking precondition')
                     for chunk in iter(lambda:stream.read(CHUNK_BYTES),b''):
                         if self._cancel.is_set():
                             raise PeerError('Operation cancelled; saved work remains pending')
                         value.update(chunk)
-                    if stat_key(os.fstat(stream.fileno())) != stat_key(item):
+                    if stat_key(stat_read(stream)) != stat_key(item):
                         raise PeerError('File changed while checking precondition')
                 digest = value.hexdigest()
             else:
                 digest = digest_file(target,self._cancel)
-        if hash_content and stat_key(target.lstat()) != stat_key(item):
+        if hash_content and stat_key(stat_path(target)) != stat_key(item):
             raise PeerError('File changed while checking precondition')
         return {'kind':'file','digest':digest,'size':item.st_size,'stat':stat_key(item)}
 
@@ -279,14 +290,14 @@ class PeerEngine:
         starts = sorted(set(paths or ['']))
         starts = [p for p in starts if not any(p != q and p.startswith(q+'/') for q in starts)]
         queue=deque((p,True) for p in starts)
-        root_device=value['root'].stat().st_dev
+        root_device=stat_path(value['root']).st_dev
         while queue:
             relative,emit=queue.popleft()
             if relative and self._excluded(collection,relative):
                 continue
             target = value['root'] if not relative else self._path(collection,relative)
             try:
-                item = target.lstat()
+                item = stat_path(target)
             except FileNotFoundError:
                 continue
             if stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0) & 0x400:
@@ -306,7 +317,7 @@ class PeerEngine:
                             continue
                         child_target=self._path(collection,child)
                         try:
-                            child_item=child_target.lstat()
+                            child_item=stat_path(child_target)
                         except FileNotFoundError:
                             continue
                         if stat.S_ISLNK(child_item.st_mode) or getattr(child_item,'st_file_attributes',0)&0x400 or child_item.st_dev!=root_device:
@@ -395,7 +406,7 @@ class PeerEngine:
                             with self.store.db:
                                 for path,epoch in scan.get('dirty_snapshot',[]):
                                     self.store.db.execute('DELETE FROM dirty_paths WHERE collection=? AND path=? AND epoch=?',(name,path,epoch))
-                            self._scans.pop(name)
+                            self._close_scan(name)
                             break
                         remaining-=1
                         if relative in scan['seen'] or self._excluded(name,relative):
@@ -443,6 +454,7 @@ class PeerEngine:
                 self._collection(name)
                 if self.mode=='relay' or self.paused[name]:
                     continue
+                self._close_scan(name)
                 self._scans[name]={'iterator':iter(self._walk(name)),'seen':set(),'folded':{},'prefixes':None}
                 self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
         while True:

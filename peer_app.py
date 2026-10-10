@@ -30,6 +30,7 @@ MAX_BODY = 64 * 1024
 HERE = Path(__file__).resolve().parent
 ACTIONS = {'sync.pause', 'sync.resume', 'trash.restore', 'trash.purge',
            'conflict.resolve', 'deletions.approve', 'network.plan', 'network.apply',
+           'network.invite', 'network.join', 'network.approve',
            'pairing.create', 'pairing.import', 'pairing.confirm', 'settings.save'}
 ACTIONS.update({'updates.check', 'updates.install', 'updates.stage'})
 ACTIONS.add('sync.retry')
@@ -171,7 +172,7 @@ class PeerApplication:
         self.control = _token(self.config)
         self.stop = threading.Event()
         self.journal = CommandJournal(self.private)
-        self.sessions, self.tickets = {}, {}
+        self.tickets = {}
         self.auth_lock = threading.Lock()
         self.status_lock = threading.Lock()
         self.snapshot = {}
@@ -183,6 +184,27 @@ class PeerApplication:
         self.error = None
         self.next_purge = 0
         self.open_backend()
+
+    def create_session(self):
+        # A signed, expiring cookie survives the app's own update/restart.
+        # Browser tickets remain one-use and are never stored in this cookie.
+        payload = secrets.token_hex(32) + '.' + str(int(time.time()) + 8 * 3600)
+        signature = hmac.new(self.control.encode('ascii'), payload.encode('ascii'), hashlib.sha256).hexdigest()
+        return payload + '.' + signature
+
+    def valid_session(self, token):
+        try:
+            nonce, expiry, signature = token.split('.')
+            if (len(nonce) != 64 or len(signature) != 64 or not expiry.isascii()
+                    or not expiry.isdecimal() or len(expiry) > 10
+                    or any(c not in '0123456789abcdef' for c in nonce + signature)
+                    or int(expiry) <= time.time()):
+                return False
+            payload = nonce + '.' + expiry
+            expected = hmac.new(self.control.encode('ascii'), payload.encode('ascii'), hashlib.sha256).hexdigest()
+            return hmac.compare_digest(signature, expected)
+        except (ValueError, TypeError):
+            return False
 
     def release_accepted_updates(self):
         state = self.config.get('installer_state_dir')
@@ -270,8 +292,7 @@ class PeerApplication:
                     token = cookie['syncslop_session'].value if 'syncslop_session' in cookie else ''
                 except Exception:
                     return False
-                with application.auth_lock:
-                    return application.sessions.get(token, 0) > time.time()
+                return application.valid_session(token)
 
             def do_GET(self):
                 if not self._host():
@@ -343,8 +364,7 @@ class PeerApplication:
                             expiry = application.tickets.pop(value.get('ticket', ''), 0)
                             if expiry < time.time():
                                 return self._reply(401, {'error': 'Reopen Syncslop to sign in locally'})
-                            token = secrets.token_hex(32)
-                            application.sessions[token] = time.time() + 8 * 3600
+                            token = application.create_session()
                         return self._reply(200, {'signed_in': True}, cookie='syncslop_session=' + token + '; Path=/; HttpOnly; SameSite=Strict')
                     if not self._auth():
                         return self._reply(401, {'error': 'Reopen Syncslop to sign in locally'})
@@ -364,6 +384,10 @@ class PeerApplication:
                     return self._reply(400, {'error': 'Local control could not be accepted'})
 
         self.http = ThreadingHTTPServer(('127.0.0.1', self.config.get('dashboard_port', 8472)), Handler)
+        if self.config.get('dashboard_port') == 0:
+            from peer_platform import durable_write_json
+            self.config['dashboard_port'] = self.http.server_address[1]
+            durable_write_json(self.config_file, self.config)
         self.http.daemon_threads = True
         self.http_thread = threading.Thread(target=self.http.serve_forever, name='syncslop-local-ui', daemon=True)
         self.http_thread.start()
@@ -380,7 +404,6 @@ class PeerApplication:
         with self.auth_lock:
             now = time.time()
             self.tickets = {k: v for k, v in self.tickets.items() if v > now}
-            self.sessions = {k: v for k, v in self.sessions.items() if v > now}
             ticket = secrets.token_hex(32)
             self.tickets[ticket] = now + 120
         return self.dashboard_url + '#ticket=' + ticket

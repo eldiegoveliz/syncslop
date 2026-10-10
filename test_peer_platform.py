@@ -2,6 +2,7 @@
 import json
 import multiprocessing
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -119,7 +120,7 @@ class PlatformTests(TemporaryRootTests):
         root = platform.SecureRoot(self.root)
         target = self.root / "file"
         target.write_bytes(b"old")
-        before = target.stat()
+        before = platform.stat_path(target)
         target.write_bytes(b"a newer local edit")
         with self.assertRaises(platform.StaleFile):
             root.atomic_write("file", b"remote old edit", expected_stat=before)
@@ -131,11 +132,11 @@ class PlatformTests(TemporaryRootTests):
         target = secure.atomic_write("nested/deep/file", b"new", expected_stat=False)
         with self.assertRaises(platform.StaleFile):
             secure.atomic_write("nested/deep/file", b"overwrite", expected_stat=False)
-        before = target.stat()
+        before = platform.stat_path(target)
         target.write_bytes(b"changed")
         with self.assertRaises(platform.StaleFile):
             secure.remove("nested/deep/file", expected_stat=before)
-        self.assertTrue(secure.remove("nested/deep/file", expected_stat=target.stat()))
+        self.assertTrue(secure.remove("nested/deep/file", expected_stat=platform.stat_path(target)))
         self.assertTrue(secure.remove("nested/deep", directory=True))
         self.assertFalse(secure.remove("nested/deep/file", expected_stat=False))
 
@@ -147,6 +148,69 @@ class PlatformTests(TemporaryRootTests):
                 platform.validate_relative(value)
         self.assertEqual(platform.validate_relative("notes/COM10.txt"), "notes/COM10.txt")
         self.assertEqual(platform.validate_relative("日本語/file.txt"), "日本語/file.txt")
+
+    def test_path_snapshot_before_open_matches_file_handle_after_edits(self):
+        target = self.root / "metadata.txt"
+        target.write_bytes(b"initial bytes")
+        original = platform.stat_path(target)
+
+        def assert_stable_snapshot():
+            # Path snapshot MUST precede the open. Opening first can hide the
+            # CPython Windows lazy-metadata/creation-vs-change-time mismatch.
+            before = platform.stat_path(target)
+            with platform.SecureRoot(self.root).open_read(target.name) as stream:
+                opened = platform.stat_read(stream)
+                self.assertEqual(platform.stat_identity(before), platform.stat_identity(opened))
+                self.assertEqual(platform.stat_identity(opened), platform.stat_identity(platform.stat_path(target)))
+                self.assertEqual(opened.st_mode, before.st_mode)
+                self.assertEqual(getattr(opened, "st_file_attributes", 0), getattr(before, "st_file_attributes", 0))
+                self.assertEqual(stream.read(), target.read_bytes())
+            self.assertEqual((before.st_dev, before.st_ino), (original.st_dev, original.st_ino))
+            return before
+
+        assert_stable_snapshot()
+        time.sleep(0.02)
+        target.write_bytes(b"changed bytes of the same length"[:len(b"initial bytes")])
+        os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+        edited = assert_stable_snapshot()
+        self.assertEqual(edited.st_mtime_ns, original.st_mtime_ns)
+        self.assertNotEqual(edited.st_ctime_ns, original.st_ctime_ns)
+        with self.assertRaises(platform.StaleFile):
+            platform.SecureRoot(self.root).atomic_write(target.name, b"stale replacement", expected_stat=original)
+        try:
+            os.chmod(target, 0o400)
+            assert_stable_snapshot()
+        finally:
+            os.chmod(target, 0o600)
+        assert_stable_snapshot()
+        # An atomic replacement may preserve the name/size/mtime, but must
+        # change the durable file identity used by destination preconditions.
+        other = self.root / "replacement.txt"
+        other.write_bytes(target.read_bytes())
+        os.utime(other, ns=(original.st_atime_ns, original.st_mtime_ns))
+        os.replace(other, target)
+        replaced = platform.stat_path(target)
+        self.assertNotEqual((replaced.st_dev, replaced.st_ino), (original.st_dev, original.st_ino))
+
+    @unittest.skipUnless(platform.WINDOWS, "native Windows ChangeTime/128-bit identity")
+    def test_windows_native_metadata_layout_and_creation_time_are_distinct(self):
+        self.assertEqual(platform.ctypes.sizeof(platform._FileBasicInfo), 40)
+        self.assertEqual(platform.ctypes.sizeof(platform._FileStandardInfo), 24)
+        self.assertEqual(platform.ctypes.sizeof(platform._FileIdInfo), 24)
+        target = self.root / "timestamps.txt"
+        target.write_bytes(b"birth")
+        before = platform.stat_path(target)
+        time.sleep(0.02)
+        target.write_bytes(b"edit!")
+        after = platform.stat_path(target)
+        self.assertEqual(after.st_birthtime_ns, before.st_birthtime_ns)
+        self.assertGreater(after.st_ctime_ns, before.st_ctime_ns)
+        self.assertNotEqual(after.st_ctime_ns, after.st_birthtime_ns)
+        with target.open("rb") as stream:
+            opened = platform.stat_read(stream)
+            self.assertEqual(platform.stat_identity(after), platform.stat_identity(opened))
+            self.assertEqual(after.st_birthtime_ns, opened.st_birthtime_ns)
+            self.assertEqual(after.st_file_attributes, opened.st_file_attributes)
 
     def test_secure_root_creation_and_read(self):
         secure = platform.SecureRoot(self.root)
@@ -191,12 +255,39 @@ class PlatformTests(TemporaryRootTests):
         self.assertNotEqual(paths.state, paths.secrets)
         self.assertNotIn(self.root, paths.root.parents)
         if platform.WINDOWS:
-            program = "$a=Get-Acl -LiteralPath '" + str(paths.secrets).replace("'", "''") + "'; [pscustomobject]@{Protected=$a.AreAccessRulesProtected;Sids=@($a.Access | ForEach-Object {$_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value})}|ConvertTo-Json -Compress"
-            value = json.loads(subprocess.check_output(["powershell.exe", "-NoProfile", "-Command", program,
-                                                       ], text=True))
-            self.assertTrue(value["Protected"])
-            self.assertIn("S-1-5-18", value["Sids"])
-            self.assertEqual(len(set(value["Sids"])), 2)
+            # Read the actual descriptor independently of the setter. PowerShell
+            # module autoload is not evidence of filesystem ACL protection.
+            import csv
+            from ctypes import wintypes
+            ctypes = platform.ctypes
+            advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+            get = advapi.GetNamedSecurityInfoW
+            get.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD] + [ctypes.c_void_p] * 5
+            get.restype = wintypes.DWORD
+            control = advapi.GetSecurityDescriptorControl
+            control.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD)]
+            control.restype = wintypes.BOOL
+            convert = advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW
+            convert.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p]
+            convert.restype = wintypes.BOOL
+            descriptor, rendered = ctypes.c_void_p(), wintypes.LPWSTR()
+            error = get(platform._win_path(paths.secrets), 1, 4, None, None, None, None, ctypes.byref(descriptor))
+            self.assertEqual(error, 0, "Native DACL read failed")
+            try:
+                bits, revision = wintypes.WORD(), wintypes.DWORD()
+                self.assertTrue(control(descriptor, ctypes.byref(bits), ctypes.byref(revision)))
+                self.assertTrue(bits.value & 0x1000, "Private DACL must be protected from inheritance")
+                self.assertTrue(convert(descriptor, 1, 4, ctypes.byref(rendered), None))
+                rules = re.findall(r"\(([^)]+)\)", rendered.value)
+                own_sid = next(csv.reader([subprocess.check_output(
+                    ["whoami", "/user", "/fo", "csv", "/nh"], text=True).strip()]))[1]
+                self.assertEqual(set(rules), {"A;OICI;FA;;;SY", "A;OICI;FA;;;" + own_sid})
+            finally:
+                if rendered:
+                    platform._kernel.LocalFree(ctypes.cast(rendered, ctypes.c_void_p))
+                if descriptor:
+                    platform._kernel.LocalFree(descriptor)
         else:
             self.assertEqual(paths.secrets.stat().st_mode & 0o777, 0o700)
 

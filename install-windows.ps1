@@ -45,7 +45,13 @@ function Set-PrivateDirectory([string]$Path) {
             $identity, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $security.AddAccessRule($rule)
     }
-    Set-Acl -LiteralPath $Path -AclObject $security
+    # Use the host runtime directly: Windows PowerShell 5 can otherwise load
+    # the incompatible Security module inherited from a parent pwsh 7 process.
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.DirectoryInfo]$Path, $security)
+    } else {
+        [System.IO.Directory]::SetAccessControl($Path, $security)
+    }
     return (Get-Item -LiteralPath $Path).FullName
 }
 

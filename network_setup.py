@@ -651,7 +651,12 @@ def _private_dir(path, runner=None):
     else:
         owner = _private_owner()
         if created and os.geteuid() == 0 and owner != 0:
-            os.chown(path, owner, -1)
+            import pwd
+            try:
+                group = pwd.getpwuid(owner).pw_gid
+            except KeyError:
+                group = -1
+            os.chown(path, owner, group)
         if path.stat().st_uid not in (os.geteuid(), owner):
             raise NetworkSetupError('Private network state must belong to the current user.')
         path.chmod(0o700)
@@ -661,6 +666,13 @@ def _private_dir(path, runner=None):
 def _private_owner():
     # An explicitly elevated Linux invocation may resume the original user's
     # private state. No other users' credential files are accepted.
+    polkit_uid = os.environ.get('PKEXEC_UID', '')
+    if os.name != 'nt' and os.geteuid() == 0 and re.fullmatch(r'[0-9]+', polkit_uid):
+        import pwd
+        try:
+            return pwd.getpwuid(int(polkit_uid)).pw_uid
+        except KeyError:
+            raise NetworkSetupError('The permission dialog did not identify a local account.') from None
     sudo_uid = os.environ.get('SUDO_UID', '')
     if os.name != 'nt' and os.geteuid() == 0 and re.fullmatch(r'[0-9]+', sudo_uid):
         return int(sudo_uid)
@@ -686,7 +698,7 @@ def _windows_private(path, runner, directory=False):
               "foreach($id in @('" + user_sid + "','S-1-5-18','S-1-5-32-544')) { "
               "$s=New-Object System.Security.Principal.SecurityIdentifier($id); "
               "$r=New-Object System.Security.AccessControl.FileSystemAccessRule($s,'FullControl','" + inheritance + "','None','Allow'); "
-              "$a.AddAccessRule($r) }; Set-Acl -LiteralPath $p -AclObject $a")
+              "$a.AddAccessRule($r) }; [System.IO." + ("Directory" if directory else "File") + "]::SetAccessControl($p,$a)")
     _run(runner, _powershell_argv(script),
          'Windows could not restrict the private network file ACL.')
 
@@ -716,7 +728,7 @@ def _atomic(path, data, mode=0o600, runner=None):
             if os.name != 'nt':
                 os.fchmod(stream.fileno(), mode)
                 if mode == 0o600 and os.geteuid() == 0:
-                    os.fchown(stream.fileno(), path.parent.stat().st_uid, -1)
+                    os.fchown(stream.fileno(), path.parent.stat().st_uid, path.parent.stat().st_gid)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -777,7 +789,7 @@ def read_secret_file(path):
         raise NetworkSetupError('Credential files must belong to the current user and have mode 0600.')
     if os.name == 'nt':
         # Supplied files allow only this account, SYSTEM, and Administrators.
-        script = "$ErrorActionPreference='Stop'; $p=" + _ps_path(path) + "; $u=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $a=Get-Acl -LiteralPath $p; $bad=$a.Access | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -notin @($u,'S-1-5-18','S-1-5-32-544') }; if($bad){exit 1}"
+        script = "$ErrorActionPreference='Stop'; $p=" + _ps_path(path) + "; $u=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $a=[System.IO.File]::GetAccessControl($p); $bad=$a.Access | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -notin @($u,'S-1-5-18','S-1-5-32-544') }; if($bad){exit 1}"
         _run(CommandRunner(), _powershell_argv(script),
              'Remove broad read permissions from the Windows credential file.')
     value = path.read_text().strip()

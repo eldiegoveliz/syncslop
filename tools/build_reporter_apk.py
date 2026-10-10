@@ -16,6 +16,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, required=True, help='Android SDK containing the selected platform and build tools')
     parser.add_argument('--public-key', type=Path, required=True, help='External JSON RSA agent-release public key')
+    parser.add_argument('--peer-bundle', type=Path, help='Complete externally signed portable peer ZIP')
+    parser.add_argument('--peer-metadata', type=Path)
+    parser.add_argument('--peer-public-key', type=Path)
     parser.add_argument('--build-tools', default='35.0.0')
     parser.add_argument('--platform', default='android-35')
     parser.add_argument('--keystore', type=Path, help='Existing external APK signing keystore; omit for an unsigned build')
@@ -32,6 +35,16 @@ def main():
     key = json.loads(args.public_key.read_bytes())
     if not isinstance(key, dict) or type(key.get('e')) is not int or not re.fullmatch('[0-9a-fA-F]{512,}', str(key.get('n'))):
         parser.error('Expected a JSON RSA public key with n and e')
+    peer_inputs = (args.peer_bundle, args.peer_metadata, args.peer_public_key)
+    if any(peer_inputs) and not all(peer_inputs):
+        parser.error('Pass all three peer bundle, metadata, and public-key inputs, or omit all three')
+    if all(peer_inputs):
+        import sys
+        sys.path.insert(0, str(source))
+        import peer_installer
+        peer_key = peer_installer._key(args.peer_public_key)
+        peer_release = peer_installer.verify_metadata(args.peer_metadata, peer_key)
+        peer_installer._bundle(args.peer_bundle, peer_release, peer_key)
     build_tools = args.sdk / 'build-tools' / args.build_tools
     android = args.sdk / 'platforms' / args.platform / 'android.jar'
     for path in (android, *(build_tools / name for name in ('aapt2', 'd8', 'zipalign', 'apksigner'))):
@@ -46,6 +59,11 @@ def main():
         assets.mkdir()
         for name in ('resource_report.py', 'device_manager.py'):
             shutil.copy2(source / name, assets / name)
+        if all(peer_inputs):
+            shutil.copy2(source / 'peer_installer.py', assets / 'peer_installer.py')
+            shutil.copy2(args.peer_bundle, assets / 'peer_bundle.zip')
+            shutil.copy2(args.peer_metadata, assets / 'peer_bundle.json')
+            (assets / 'peer_release_key.json').write_text(json.dumps(peer_key))
         (assets / 'release_key.json').write_text(json.dumps(key))
         shutil.copy2(source / 'LICENSE', assets / 'LICENSE')
         run(build_tools / 'aapt2', 'compile', '--dir', source / 'android/res', '-o', work / 'resources.zip')

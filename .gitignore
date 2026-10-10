@@ -11,6 +11,7 @@ __pycache__/
 *.jks
 *.keystore
 release_key.json
+peer_release_key.json
 .env
 .env.*
 .pytest_cache/

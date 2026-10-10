@@ -110,19 +110,16 @@ def fail(action):
 
 
 def verify_android(root, args, bundle, metadata, public):
-    """Build the real proposed APK and exercise its typed Python installer API."""
+    """Build the actual APK and exercise its typed Python installer API."""
     apk_source = root / 'apk-source'
     apk_source.mkdir()
     shutil.copytree(args.source / 'android', apk_source / 'android')
     (apk_source / 'tools').mkdir()
     shutil.copy2(args.source / 'tools/build_reporter_apk.py', apk_source / 'tools/build_reporter_apk.py')
-    patch = HERE / 'templates/peer-android-integration.patch'
-    for action in ('--check', None):
-        command = ['git', 'apply'] + ([action] if action else []) + [str(patch)]
-        subprocess.run(command, cwd=apk_source, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     for name in ('resource_report.py', 'device_manager.py', 'LICENSE'):
         shutil.copy2(args.source / name, apk_source / name)
-    shutil.copy2(HERE / 'peer_installer.py', apk_source / 'peer_installer.py')
+    for name in installer.REQUIRED - {'peer_release_key.json', 'LICENSE'}:
+        shutil.copy2(args.source / name, apk_source / name)
     password = root / 'apk-password.txt'
     password.write_text('fixture-only-' + os.urandom(8).hex())
     password.chmod(0o600)

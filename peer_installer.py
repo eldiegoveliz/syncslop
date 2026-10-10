@@ -29,6 +29,7 @@ import zipfile
 PACKAGE = 'syncslop-peer'
 REQUIRED = frozenset(('peer_app.py', 'peer_setup.py', 'peer_tls.py', 'peer_engine.py',
     'peer_store.py', 'peer_transport.py', 'peer_platform.py', 'network_setup.py',
+    'peer_network.py', 'peer_network_admin.py',
     'peer_installer.py', 'install-peer.sh', 'peer_dashboard.html', 'peer_dashboard.js',
     'peer_dashboard.css', 'peer_release_key.json', 'LICENSE'))
 ALLOWED = REQUIRED | {'NOTICE'}

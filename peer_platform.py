@@ -59,6 +59,22 @@ if WINDOWS:
             ("dwReserved0", wintypes.DWORD), ("dwReserved1", wintypes.DWORD),
             ("cFileName", wintypes.WCHAR * 260), ("cAlternateFileName", wintypes.WCHAR * 14)]
 
+    class _FileBasicInfo(ctypes.Structure):
+        _fields_ = [("CreationTime", ctypes.c_int64), ("LastAccessTime", ctypes.c_int64),
+                    ("LastWriteTime", ctypes.c_int64), ("ChangeTime", ctypes.c_int64),
+                    ("FileAttributes", wintypes.DWORD)]
+
+    class _FileStandardInfo(ctypes.Structure):
+        _fields_ = [("AllocationSize", ctypes.c_int64), ("EndOfFile", ctypes.c_int64),
+                    ("NumberOfLinks", wintypes.DWORD), ("DeletePending", ctypes.c_ubyte),
+                    ("Directory", ctypes.c_ubyte)]
+
+    class _FileIdInfo(ctypes.Structure):
+        _fields_ = [("VolumeSerialNumber", ctypes.c_uint64), ("FileId", ctypes.c_ubyte * 16)]
+
+    class _FileAttributeTagInfo(ctypes.Structure):
+        _fields_ = [("FileAttributes", wintypes.DWORD), ("ReparseTag", wintypes.DWORD)]
+
     _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     _kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
         ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
@@ -75,6 +91,9 @@ if WINDOWS:
     _kernel.MoveFileExW.restype = wintypes.BOOL
     _kernel.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
     _kernel.GetFileAttributesW.restype = wintypes.DWORD
+    _kernel.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                   ctypes.c_void_p, wintypes.DWORD]
+    _kernel.GetFileInformationByHandleEx.restype = wintypes.BOOL
     _kernel.FindFirstFileW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(_FindData)]
     _kernel.FindFirstFileW.restype = wintypes.HANDLE
     _kernel.FindClose.argtypes = [wintypes.HANDLE]
@@ -100,9 +119,17 @@ if WINDOWS:
     _INVALID_HANDLE = ctypes.c_void_p(-1).value
 
     def _win_path(path):
-        value = os.path.abspath(os.fspath(path))
+        # GetFullPathNameW (used by abspath) strips a trailing dot/space before
+        # the extended prefix can preserve it. Normalize separators/components
+        # lexically so native unsafe-name fixtures and checks refer to one name.
+        value = os.fspath(path).replace("/", "\\")
         if value.startswith("\\\\?\\"):
             return value
+        if not os.path.isabs(value):
+            if os.path.splitdrive(value)[0]:
+                raise UnsafePath("Drive-relative paths cannot be opened safely")
+            value = os.path.join(os.getcwd(), value)
+        value = os.path.normpath(value)
         if value.startswith("\\\\"):
             return "\\\\?\\UNC\\" + value[2:]
         return "\\\\?\\" + value
@@ -125,6 +152,87 @@ if WINDOWS:
             return value.cFileName
         finally:
             _kernel.FindClose(handle)
+
+    @dataclass(frozen=True)
+    class _NativeStat:
+        st_mode: int
+        st_dev: int
+        st_ino: int
+        st_nlink: int
+        st_size: int
+        st_atime_ns: int
+        st_mtime_ns: int
+        st_ctime_ns: int
+        st_birthtime_ns: int
+        st_file_attributes: int
+        st_reparse_tag: int
+        st_uid: int = 0
+        st_gid: int = 0
+
+        @property
+        def st_atime(self):
+            return self.st_atime_ns / 1_000_000_000
+
+        @property
+        def st_mtime(self):
+            return self.st_mtime_ns / 1_000_000_000
+
+        @property
+        def st_ctime(self):
+            return self.st_ctime_ns / 1_000_000_000
+
+        @property
+        def st_birthtime(self):
+            return self.st_birthtime_ns / 1_000_000_000
+
+    def _win_stat(handle):
+        # CPython 3.13 path stat and fd stat disagree about creation/change time
+        # (python/cpython#157671). Query both through the same native handle API,
+        # retaining ChangeTime and the complete volume + 128-bit file identity.
+        def query(kind, structure):
+            value = structure()
+            if not _kernel.GetFileInformationByHandleEx(handle, kind, ctypes.byref(value), ctypes.sizeof(value)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return value
+
+        basic = query(0, _FileBasicInfo)
+        standard = query(1, _FileStandardInfo)
+        identity = query(18, _FileIdInfo)
+        tag = query(9, _FileAttributeTagInfo).ReparseTag if basic.FileAttributes & REPARSE_POINT else 0
+        mode = (stat.S_IFDIR | 0o111 if standard.Directory else stat.S_IFREG) | 0o444
+        if not basic.FileAttributes & 1:  # FILE_ATTRIBUTE_READONLY
+            mode |= 0o222
+        if tag == 0xA000000C:  # IO_REPARSE_TAG_SYMLINK; other tags still fail _linked.
+            mode = stat.S_IFLNK | (mode & 0o777)
+        epoch = 116444736000000000
+        return _NativeStat(mode, identity.VolumeSerialNumber, int.from_bytes(bytes(identity.FileId), "little"),
+            standard.NumberOfLinks, standard.EndOfFile, (basic.LastAccessTime - epoch) * 100,
+            (basic.LastWriteTime - epoch) * 100, (basic.ChangeTime - epoch) * 100,
+            (basic.CreationTime - epoch) * 100, basic.FileAttributes, tag)
+
+
+def stat_path(path):
+    """Take a no-follow snapshot with the same identity/time semantics as stat_read.
+
+    Windows queries real handles: full 128-bit file ID, volume serial, native
+    metadata ChangeTime, and reparse attributes. Unsupported providers fail
+    closed rather than substituting a weaker identity or creation timestamp.
+    """
+    if not WINDOWS:
+        return os.stat(path, follow_symlinks=False)
+    handle = _win_open(path, access=0x80, share=7)
+    try:
+        return _win_stat(handle)
+    finally:
+        _kernel.CloseHandle(handle)
+
+
+def stat_read(stream):
+    """Snapshot an already-open file (or descriptor) without reopening its path."""
+    descriptor = stream if isinstance(stream, int) else stream.fileno()
+    if not WINDOWS:
+        return os.fstat(descriptor)
+    return _win_stat(msvcrt.get_osfhandle(descriptor))
 
 
 def validate_relative(value: str) -> str:
@@ -159,7 +267,7 @@ def validate_root(root) -> Path:
     path = Path(root).absolute()
     # Do not resolve first: that would silently follow a junction or symlink.
     for ancestor in reversed((path, *path.parents)):
-        info = ancestor.lstat()
+        info = stat_path(ancestor)
         if _linked(info):
             raise UnsafePath("A selected root or its ancestors is a link/reparse point")
         if not stat.S_ISDIR(info.st_mode):
@@ -180,11 +288,11 @@ def check_real_path(root, relative: str, *, create_parents=False) -> Path:
                 raise UnsafePath("Path aliases an existing name by case or short name")
         current = current / part
         try:
-            info = current.lstat()
+            info = stat_path(current)
         except FileNotFoundError:
             if index < len(parts) - 1 and create_parents:
                 current.mkdir()
-                info = current.lstat()
+                info = stat_path(current)
             else:
                 # Missing parents cannot redirect a path. Operations that create
                 # them use a pinned directory descriptor/Windows handle below.
@@ -210,13 +318,11 @@ def _parent_guard(path, *, create_parents=False):
             for parent in reversed((path.parent, *path.parent.parents)):
                 if not parent.exists() and create_parents:
                     parent.mkdir()
-                handle = _win_open(parent)
+                handle = _win_open(parent, access=0x80)
                 handles.append(handle)
                 # The open reparse handle pins the directory object before its
                 # attributes are checked. Its no-delete sharing pins the name.
-                attributes = _kernel.GetFileAttributesW(_win_path(parent))
-                if attributes == 0xFFFFFFFF:
-                    raise ctypes.WinError(ctypes.get_last_error())
+                attributes = _win_stat(handle).st_file_attributes
                 if attributes & REPARSE_POINT or not attributes & 0x10:
                     raise UnsafePath("Parent is a reparse point or not a directory")
             yield None
@@ -273,10 +379,11 @@ def atomic_replace(staged, target):
     """Durably replace a file on the same filesystem, never delete first."""
     staged, target = Path(staged).absolute(), Path(target).absolute()
     with _parent_guard(staged) as source_fd, _parent_guard(target) as target_fd:
-        if _linked(staged.lstat()) or not staged.is_file():
+        staged_info = stat_path(staged)
+        if _linked(staged_info) or not stat.S_ISREG(staged_info.st_mode):
             raise UnsafePath("Staged file must be a regular file")
         try:
-            if _linked(target.lstat()):
+            if _linked(stat_path(target)):
                 raise UnsafePath("Destination is a link or reparse point")
         except FileNotFoundError:
             pass
@@ -311,7 +418,8 @@ def _read_regular(path, parent_fd=None):
     else:
         fd = os.open(Path(path).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
     with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or _linked(os.fstat(stream.fileno())):
+        info = stat_read(stream)
+        if not stat.S_ISREG(info.st_mode) or _linked(info):
             raise UnsafePath("Only regular files can be read")
         yield stream
 
@@ -331,7 +439,7 @@ def _atomic_stream(target, writer, *, expected_stat=None):
                 stream.flush()
                 os.fsync(stream.fileno())
             try:
-                existing = (target.lstat() if WINDOWS else
+                existing = (stat_path(target) if WINDOWS else
                             os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False))
             except FileNotFoundError:
                 existing = None
@@ -357,7 +465,7 @@ def atomic_copy(source, destination, *, expected_stat=None, cancellation=None):
     """
     source = Path(source).absolute()
     with _parent_guard(source) as source_fd, _read_regular(source, source_fd) as stream:
-        before = stat_identity(os.fstat(stream.fileno()))
+        before = stat_identity(stat_read(stream))
 
         def copy(output):
             while True:
@@ -369,7 +477,7 @@ def atomic_copy(source, destination, *, expected_stat=None, cancellation=None):
                 output.write(chunk)
             if cancellation is not None and cancellation.is_set():
                 raise InterruptedError("File copy was cancelled")
-            if stat_identity(os.fstat(stream.fileno())) != before:
+            if stat_identity(stat_read(stream)) != before:
                 raise StaleFile("Source changed during copying")
         _atomic_stream(destination, copy, expected_stat=expected_stat)
 
@@ -407,7 +515,7 @@ class SecureRoot:
         target = self.path(relative)
         with _parent_guard(target) as parent_fd:
             try:
-                existing = (target.lstat() if WINDOWS else
+                existing = (stat_path(target) if WINDOWS else
                             os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False))
             except FileNotFoundError:
                 existing = None
@@ -443,7 +551,7 @@ class SecureRoot:
                 else:
                     os.mkdir(target.name, 0o755, dir_fd=parent_fd)
             except FileExistsError:
-                existing = target.lstat() if WINDOWS else os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+                existing = stat_path(target) if WINDOWS else os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
                 if _linked(existing) or not stat.S_ISDIR(existing.st_mode):
                     raise UnsafePath("Destination is a reparse point or not a directory")
             if not WINDOWS:
@@ -481,7 +589,7 @@ class InstanceLock:
                 fd = os.open(self.path.name, flags, 0o600, dir_fd=parent_fd)
         stream = os.fdopen(fd, "r+b", buffering=0)
         try:
-            info = os.fstat(fd)
+            info = stat_read(fd)
             if _linked(info) or not stat.S_ISREG(info.st_mode):
                 raise UnsafePath("Instance lock must be a regular file")
             if WINDOWS:
@@ -688,6 +796,8 @@ class _WatchBase:
             if path and self._excluded(collection, path):
                 return
         with self.condition:
+            if self.closed:
+                return
             if len(self.events) >= self.max_events:
                 self.events.clear()
                 self.gaps.update(self.roots)
@@ -699,6 +809,10 @@ class _WatchBase:
 
     def _drain(self):
         with self.condition:
+            if self.closed:
+                self.gaps.clear()
+                self.events.clear()
+                return []
             result = [WatchEvent(self.roots[key], "", "gap", True, key) for key in sorted(self.gaps)]
             self.gaps.clear()
             result.extend(self.events)
@@ -944,6 +1058,8 @@ class _WindowsWatcher(_WatchBase):
                 _kernel.CloseHandle(handle)
 
     def poll(self, timeout=0):
+        if self.closed:
+            return []
         if not self.errors.empty():
             raise self.errors.get()
         with self.condition:
@@ -955,7 +1071,11 @@ class _WindowsWatcher(_WatchBase):
 
     def close(self):
         if not self.closed:
-            self.closed = True
+            with self.condition:
+                self.closed = True
+                self.gaps.clear()
+                self.events.clear()
+                self.condition.notify_all()
             self.stop_event.set()
             for handle in list(self.handles.values()):
                 _kernel.CancelIoEx(handle, None)

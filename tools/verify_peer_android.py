@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Verify the real standalone-peer Android intent, callback, bootstrap and APK.
+
+Only Android IPC and the Java activity boundary are substituted. Production
+Java classes, Android JSON, RSA signatures and the installed Python peer run.
+Every device path, signing key and process belongs to a temporary fixture.
+This is not a physical Android permission or screen-off execution test.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+HERE = Path(__file__).resolve().parents[1]
+
+
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    value = importlib.util.module_from_spec(spec)
+    sys.modules[name] = value
+    spec.loader.exec_module(value)
+    return value
+
+
+def run(command, *, timeout=120, **kwargs):
+    result = subprocess.run([str(value) for value in command], capture_output=True,
+                            text=True, timeout=timeout, **kwargs)
+    if result.returncode:
+        # Generated source and response values can include transient tickets.
+        raise RuntimeError('Verification subprocess failed: %s (exit %d)' %
+                           (Path(str(command[0])).name, result.returncode))
+    return result.stdout
+
+
+HARNESS = r'''package dev.syncslop.reporter;
+import android.app.*;import android.content.*;import android.os.*;
+import java.lang.ref.WeakReference;import java.nio.file.*;import org.json.*;
+public final class VerifyPeerTermux {
+ static void require(boolean value,String name){if(!value)throw new AssertionError(name);}
+ static Context context(String assets){Context c=new Context();c.assets=Paths.get(assets);
+  c.values.put("enabled",true);c.values.put("termux",true);c.values.put("token","LEGACY_SECRET_FIXTURE");
+  c.values.put("server","https://legacy.invalid/");return c;}
+ static void legacy(Context c){require(Boolean.TRUE.equals(c.values.get("enabled")),"report preference");
+  require(Boolean.TRUE.equals(c.values.get("termux")),"worker preference");require(c.stopped==0,"report service stopped");}
+ static String[] handoff(Context c,String action)throws Exception{
+  require(c.started!=null&&"com.termux.RUN_COMMAND".equals(c.started.action),"intent");
+  require("com.termux".equals(c.started.packageName)&&"com.termux.app.RunCommandService".equals(c.started.className),"recipient");
+  require(Boolean.TRUE.equals(c.started.extras.get("com.termux.RUN_COMMAND_BACKGROUND")),"background");
+  PendingIntent p=(PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT");
+  require(p!=null&&action.equals(p.intent.getStringExtra("peer_action")),"typed callback");
+  require(p.flags==(PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_UPDATE_CURRENT),"callback flags");
+  require((Long)c.values.get("peer_running_until")>System.currentTimeMillis(),"inflight guard");
+  return (String[])c.started.extras.get("com.termux.RUN_COMMAND_ARGUMENTS");}
+ static void callback(Context c,String action,String stdout){Bundle b=new Bundle();b.putInt("exitCode",0);b.putInt("err",-1);b.putString("stdout",stdout);
+  new PeerTermuxResult().onReceive(c,new Intent("result").putExtra("peer_action",action).putExtra("result",b));}
+ public static void main(String[] args)throws Exception{
+  Context c=context(args[1]);
+  if(args[0].equals("handoff")){
+   String action=args[2];if(args.length>5)c.values.put("peer_data_root",args[5]);
+   PeerTermuxAccess.send(c,action);String[] command=handoff(c,action);
+   if(action.equals("prepare")){
+    require("/data/data/com.termux/files/usr/bin/sh".equals(c.started.extras.get("com.termux.RUN_COMMAND_PATH")),"fixed shell");
+    require(command.length==2&&command[0].equals("-c")&&command[1].equals(PeerTermuxAccess.PREPARE),"fixed packages");
+    require(!c.started.extras.containsKey("com.termux.RUN_COMMAND_STDIN"),"no user script");
+   }else{
+    require("/data/data/com.termux/files/usr/bin/python".equals(c.started.extras.get("com.termux.RUN_COMMAND_PATH")),"fixed python");
+    require(command.length==3&&command[0].equals("-B")&&command[1].equals("-c")&&command[2].equals(PeerTermuxAccess.PROGRAM),"fixed loader");
+    String stdin=(String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN");JSONObject payload=new JSONObject(stdin);
+    require(payload.getJSONObject("request").getString("action").equals(action),"action payload");
+    require(!stdin.contains("LEGACY_SECRET_FIXTURE")&&!stdin.contains("legacy.invalid"),"legacy credentials");
+    require(!command[2].contains("LEGACY_SECRET_FIXTURE"),"argument credential");
+    Files.write(Paths.get(args[3]),command[2].getBytes("UTF-8"));Files.write(Paths.get(args[4]),stdin.getBytes("UTF-8"));
+   }
+   Intent original=c.started;PeerTermuxAccess.send(c,action);require(c.started==original,"duplicate inflight");legacy(c);
+  }else{
+   PeerTermuxAccess.send(c,"prepare");callback(c,"prepare","");handoff(c,"bootstrap");legacy(c);
+   callback(c,"bootstrap","{\"action\":\"bootstrap\",\"peer_result\":{\"running\":true}}");
+   require(Boolean.TRUE.equals(c.values.get("peer_enabled")),"enabled standalone");legacy(c);
+   require(c.values.get("peer_status").toString().contains("Return"),"background return instruction");
+   String ticket="http://127.0.0.1:12345/#ticket="+new String(new char[64]).replace('\0','a');
+   String report=new JSONObject().put("peer_result",new JSONObject().put("action","open_local_page").put("url",ticket)).toString();
+   callback(c,"open",report);require(!new JSONObject(c.values).toString().contains(ticket),"ticket persistence");
+   MainActivity activity=new MainActivity();PeerTermuxResult.foreground=new WeakReference<>(activity);callback(c,"open",report);
+   require(ticket.equals(activity.opened),"foreground local page");PeerTermuxResult.foreground=new WeakReference<>(null);
+   callback(c,"open",report.replace("http://127.0.0.1:12345/","https://external.invalid/"));require(!new JSONObject(c.values).toString().contains("external.invalid"),"external URL");
+   callback(c,"bootstrap","{\"peer_error\":\"PermissionError\",\"peer_reason\":\"storage_permission\"}");
+   require(c.values.get("peer_status").toString().contains("storage permission"),"permission guidance");legacy(c);
+   c.values.put("peer_running_until",0L);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+   handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
+   c.values.put("termux_running_until",0L);TermuxAccess.collect(c);require(c.started.extras.containsKey("com.termux.RUN_COMMAND_ARGUMENTS"),"legacy collection preserved");
+   Context unsupported=context(args[1]);unsupported.version="0.108";
+   try{PeerTermuxAccess.send(unsupported,"bootstrap");throw new AssertionError("unsupported version");}catch(java.io.IOException expected){}
+   Context denied=context(args[1]);denied.permission=1;
+   try{PeerTermuxAccess.send(denied,"bootstrap");throw new AssertionError("permission denied");}catch(java.io.IOException expected){}
+   for(String bad:new String[]{"shell","bootstrap;id","update https://external.invalid"}){
+    try{PeerTermuxAccess.send(context(args[1]),bad);throw new AssertionError("arbitrary command");}catch(java.io.IOException expected){}
+   }
+  }
+  System.out.println("{\"passed\":true}");
+ }
+}'''
+
+
+def stubs(old):
+    values = {name: value for name, value in old.STUBS.items()
+              if not name.endswith('VerifyTermux.java')}
+    values['android/content/SharedPreferences.java'] = '''package android.content;
+public interface SharedPreferences {
+ long getLong(String key,long fallback);String getString(String key,String fallback);
+ boolean getBoolean(String key,boolean fallback);boolean contains(String key);Editor edit();
+ interface Editor {Editor putLong(String key,long value);Editor putString(String key,String value);
+ Editor putBoolean(String key,boolean value);void apply();}
+}'''
+    values['android/content/Context.java'] = '''package android.content;
+import java.nio.file.*;import java.util.*;import android.content.res.*;import android.content.pm.*;
+public class Context {
+ public final Map<String,Object> values=new HashMap<>();public Intent started;public Path assets;
+ public int stopped=0,foregroundStarts=0,permission=0;public String version="0.118.0";
+ private final SharedPreferences prefs=new SharedPreferences(){
+ public long getLong(String k,long f){return values.containsKey(k)?(Long)values.get(k):f;}
+ public String getString(String k,String f){return values.containsKey(k)?(String)values.get(k):f;}
+ public boolean getBoolean(String k,boolean f){return values.containsKey(k)?(Boolean)values.get(k):f;}
+ public boolean contains(String k){return values.containsKey(k);}
+ public Editor edit(){return new Editor(){public Editor putLong(String k,long v){values.put(k,v);return this;}
+ public Editor putString(String k,String v){values.put(k,v);return this;}
+ public Editor putBoolean(String k,boolean v){values.put(k,v);return this;}public void apply(){}};}};
+ public SharedPreferences getSharedPreferences(String n,int m){return prefs;}
+ public AssetManager getAssets(){return new AssetManager(assets);}
+ public int checkSelfPermission(String p){return permission;}
+ public PackageManager getPackageManager(){return new PackageManager(version);}
+ public ComponentName startService(Intent i){started=i;return null;}
+ public ComponentName startForegroundService(Intent i){foregroundStarts++;return null;}
+ public boolean stopService(Intent i){stopped++;return true;}
+}'''
+    values['android/content/pm/PackageManager.java'] = '''package android.content.pm;
+public class PackageManager {public static final int PERMISSION_GRANTED=0;private final String version;
+ public PackageManager(String v){version=v;}public PackageInfo getPackageInfo(String p,int f){return new PackageInfo(version);}}
+'''
+    values['android/content/pm/PackageInfo.java'] = '''package android.content.pm;
+public class PackageInfo {public String versionName;public PackageInfo(String v){versionName=v;}}'''
+    values['android/content/Intent.java'] = values['android/content/Intent.java'].replace(
+        'public class Intent {', 'public class Intent {\n public static final String ACTION_BOOT_COMPLETED="boot",ACTION_MY_PACKAGE_REPLACED="replaced";').replace(
+        'public Bundle getBundleExtra', 'public String getAction(){return action;}\n public String getStringExtra(String key){return (String)extras.get(key);}\n public Bundle getBundleExtra')
+    values['android/app/PendingIntent.java'] = '''package android.app;
+import android.content.*;import android.os.*;
+public class PendingIntent implements Parcelable {
+ public static final int FLAG_UPDATE_CURRENT=134217728,FLAG_MUTABLE=33554432;
+ public Intent intent;public int flags;
+ public static PendingIntent getBroadcast(Context c,int code,Intent i,int f){PendingIntent p=new PendingIntent();p.intent=i;p.flags=f;return p;}
+ public int describeContents(){return 0;}public void writeToParcel(Parcel p,int f){}
+}'''
+    values['dev/syncslop/reporter/MainActivity.java'] = '''package dev.syncslop.reporter;
+final class MainActivity {public String opened;public void runOnUiThread(Runnable r){r.run();}
+ public void openPeerPage(String url){opened=url;}}'''
+    values['dev/syncslop/reporter/VerifyPeerTermux.java'] = HARNESS
+    return values
+
+
+def keypair(root):
+    private, public = root / 'signing.pem', root / 'public.json'
+    run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', private])
+    private.chmod(0o600)
+    pem = root / 'public.pem'
+    run(['openssl', 'pkey', '-in', private, '-pubout', '-out', pem])
+    text = run(['openssl', 'pkey', '-pubin', '-in', pem, '-text', '-noout'])
+    modulus = re.search(r'Modulus:\s*(.*?)Exponent:', text, re.S)[1]
+    public.write_text(json.dumps({'n': re.sub('[^0-9a-fA-F]', '', modulus).lstrip('0'), 'e': 65537}))
+    return private, public
+
+
+def verify(args, root):
+    old = module('termux_boundary_fixture', args.source / 'tools/verify_termux_helper.py')
+    installer = module('android_installer_under_test', args.source / 'peer_installer.py')
+    if not args.json_jar.exists():
+        data = urllib.request.urlopen(old.JSON_URL, timeout=30).read(128 * 1024)
+        if hashlib.sha256(data).hexdigest() != old.JSON_SHA256:
+            raise AssertionError('Android JSON dependency digest differs')
+        args.json_jar.parent.mkdir(parents=True, exist_ok=True)
+        args.json_jar.write_bytes(data)
+    assert hashlib.sha256(args.json_jar.read_bytes()).hexdigest() == old.JSON_SHA256
+    source = root / 'source'
+    source.mkdir()
+    shutil.copytree(args.source / 'android', source / 'android')
+    (source / 'tools').mkdir()
+    shutil.copy2(args.source / 'tools/build_reporter_apk.py', source / 'tools/build_reporter_apk.py')
+    for name in installer.ALLOWED - {'peer_release_key.json'}:
+        path = (args.platform_source if name == 'peer_platform.py' and args.platform_source else args.source) / name
+        if path.is_file():
+            shutil.copy2(path, source / name)
+        elif name in installer.REQUIRED:
+            raise AssertionError('Missing actual portable source: ' + name)
+    for name in ('device_manager.py', 'resource_report.py'):
+        shutil.copy2(args.source / name, source / name)
+    if args.patch:
+        run(['git', 'apply', '--include=android/*', '--include=tools/build_reporter_apk.py', args.patch], cwd=source)
+    private, public = keypair(root)
+    built = installer.build_bundle(source, root / 'peer.zip', private, public, version=1)
+    bundle, metadata = Path(built['bundle_path']), Path(built['metadata_path'])
+    assets = root / 'assets'
+    assets.mkdir()
+    for src, name in ((source / 'peer_installer.py', 'peer_installer.py'), (bundle, 'peer_bundle.zip'),
+                      (metadata, 'peer_bundle.json'), (public, 'peer_release_key.json'),
+                      (public, 'release_key.json'), (source / 'device_manager.py', 'device_manager.py'),
+                      (source / 'resource_report.py', 'resource_report.py')):
+        shutil.copy2(src, assets / name)
+    stubroot, classes = root / 'stubs', root / 'classes'
+    for name, contents in stubs(old).items():
+        target = stubroot / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(contents)
+    classes.mkdir()
+    android = args.sdk / 'platforms/android-35/android.jar'
+    java = source / 'android/src/dev/syncslop/reporter'
+    run(['javac', '-encoding', 'UTF-8', '--release', '8', '-cp', str(args.json_jar) + os.pathsep + str(android),
+         '-d', classes, *sorted(stubroot.rglob('*.java')),
+         *(java / name for name in ('PeerTermuxAccess.java', 'PeerTermuxResult.java', 'TermuxAccess.java',
+                                    'TermuxResult.java', 'BootReceiver.java'))])
+    def invoke(mode, *values):
+        return json.loads(run(['java', '-Xmx128m', '-cp', os.pathsep.join(map(str, (classes, args.json_jar, android))),
+                              'dev.syncslop.reporter.VerifyPeerTermux', mode, assets, *values]))
+    invoke('contract')
+    invoke('handoff', 'prepare')
+    program, stdin = root / 'loader.py', root / 'payload.json'
+    invoke('handoff', 'bootstrap', program, stdin)
+    home = root / 'device-home'
+    home.mkdir()
+    legacy = home / '.local/state/legacy-fixture.json'
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text('{"enabled":true,"held_plan":"fixture-held"}')
+    before = legacy.read_bytes()
+    # Substitute only the process's home boundary, without changing HOME or
+    # touching a real Termux installation. Execute the exact Java loader text.
+    loader = "import sys;from pathlib import Path;Path.home=classmethod(lambda cls:Path(sys.argv[1]));exec(compile(Path(sys.argv[2]).read_text(),'android-peer-loader','exec'))"
+    def execute(device_home=home):
+        return json.loads(run([sys.executable, '-B', '-c', loader, device_home, program], input=stdin.read_text()))
+    state = installer.InstallConfig(home=home, platform='termux').state_dir
+    summary = {'production_java_intent_and_callback': True, 'typed_actions_and_permission_boundary': True,
+               'background_callback_requires_return': True, 'legacy_preferences_boot_and_collection_preserved': True,
+               'transient_ticket_not_persisted': True, 'physical_android_permission_and_screenoff': False}
+    try:
+        report = execute()
+        assert report.get('peer_result', {}).get('running') is True, report.get('peer_error')
+        config = json.loads((state / 'device.json').read_text())
+        assert Path(config['syncslop_root']) == home / 'Syncslop-peer'
+        assert legacy.read_bytes() == before
+        data = b'Android typed bootstrap real watcher fixture\n'
+        (Path(config['collections'][0]['root']) / 'fixture.txt').write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        stored = home / 'Syncslop-peer/bridge/objects' / digest[:2] / digest
+        deadline = time.monotonic() + 25
+        while not stored.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert stored.read_bytes() == data
+        invoke('handoff', 'open', program, stdin)
+        opened = execute()['peer_result']
+        assert opened['action'] == 'open_local_page'
+        assert re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/?#ticket=[0-9a-f]{64}', opened['url'])
+        invoke('handoff', 'stop', program, stdin)
+        assert execute()['peer_result']['running'] is False
+        occupied = root / 'occupied-folder'
+        occupied.mkdir()
+        (occupied / 'preserved.txt').write_text('Do not initial-merge this folder')
+        invoke('handoff', 'bootstrap', program, stdin, occupied)
+        other_home = root / 'another-device-home'
+        other_home.mkdir()
+        assert execute(other_home)['peer_reason'] == 'empty_folder'
+        assert (occupied / 'preserved.txt').read_text() == 'Do not initial-merge this folder'
+        assert legacy.read_bytes() == before
+        summary.update(real_rsa_signed_bootstrap=True, installed_watcher_captures_bytes=True,
+                       typed_open_and_stop=True, populated_folder_refused=True, legacy_state_bytes_preserved=True)
+    finally:
+        if (state / 'installation.json').exists():
+            installer.control(state, 'stop')
+    if args.build_apk:
+        builder = source / 'tools/build_reporter_apk.py'
+        base = [sys.executable, builder, '--sdk', args.sdk, '--public-key', public]
+        incomplete = subprocess.run([*map(str, base), '--peer-bundle', str(bundle), '--output', str(root / 'incomplete.apk')],
+                                    capture_output=True, text=True, timeout=30)
+        assert incomplete.returncode != 0 and 'all three' in incomplete.stderr
+        legacy_apk, peer_apk = root / 'legacy.apk', root / 'standalone.apk'
+        run([*base, '--output', legacy_apk], timeout=240)
+        run([*base, '--peer-bundle', bundle, '--peer-metadata', metadata, '--peer-public-key', public,
+             '--output', peer_apk], timeout=240)
+        for apk in (legacy_apk, peer_apk):
+            info = json.loads(apk.with_suffix('.json').read_text())
+            assert (info['version_code'], info['version_name']) == (11, '0.3.0')
+            with zipfile.ZipFile(apk) as archive:
+                assert 'classes.dex' in archive.namelist()
+                present = {'assets/peer_bundle.zip', 'assets/peer_bundle.json', 'assets/peer_release_key.json'}
+                assert (present <= set(archive.namelist())) == (apk == peer_apk)
+                if apk == peer_apk:
+                    assert archive.read('assets/peer_bundle.zip') == bundle.read_bytes()
+                    assert archive.read('assets/peer_bundle.json') == metadata.read_bytes()
+                    assert archive.read('assets/device_manager.py') == (args.source / 'device_manager.py').read_bytes()
+        summary.update(real_apk_build=True, apk_version_030_code11=True, optional_assets_all_three_or_none=True,
+                       signed_peer_bundle_exact_apk_bytes=True, apk_signed=False)
+    else:
+        summary['real_apk_build'] = False
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, default=HERE)
+    parser.add_argument('--platform-source', type=Path, help='Explicit actual platform source for an unmerged fixture')
+    parser.add_argument('--sdk', type=Path, required=True)
+    parser.add_argument('--json-jar', type=Path, default=Path.home() / '.cache/syncslop/android-json.jar')
+    parser.add_argument('--patch', type=Path, help='Apply finishing patch only inside the temporary source fixture')
+    parser.add_argument('--build-apk', action='store_true', help='Build actual legacy and peer APKs with SDK build tools')
+    parser.add_argument('--keep', type=Path, help='Keep a new fixture directory; it must not already exist')
+    args = parser.parse_args()
+    args.source, args.sdk, args.json_jar = args.source.resolve(), args.sdk.resolve(), args.json_jar.resolve()
+    if args.platform_source:
+        args.platform_source = args.platform_source.resolve()
+    if args.patch:
+        args.patch = args.patch.resolve()
+    if args.keep:
+        args.keep.mkdir(parents=True, exist_ok=False)
+        result = verify(args, args.keep.resolve())
+    else:
+        with tempfile.TemporaryDirectory(prefix='syncslop-peer-android-') as temporary:
+            result = verify(args, Path(temporary))
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

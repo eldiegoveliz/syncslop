@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+from peer_platform import stat_path, stat_read
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -89,7 +90,7 @@ def ensure_directory(path, private=False):
     path = Path(os.path.abspath(path))
     for part in [*reversed(path.parents), path]:
         if part.exists() or part.is_symlink():
-            item = part.lstat()
+            item = stat_path(part)
             if not stat.S_ISDIR(item.st_mode) or stat.S_ISLNK(item.st_mode) or getattr(item, 'st_file_attributes', 0) & 0x400:
                 raise PeerError('Directory must not traverse symlinks or reparse points')
         else:
@@ -208,7 +209,7 @@ class PeerStore:
             if binding['path']!=str(self.root):
                 raise PeerError('Syncslop storage location changed; migrate retained storage before selecting it')
             try:
-                identity=stat_key(self.root.lstat())[:2]
+                identity=stat_key(stat_path(self.root))[:2]
             except OSError as error:
                 raise PeerError('Syncslop storage root is unavailable; reconnect the original disk') from error
             if identity!=binding['identity'] or self.root.is_symlink():
@@ -216,7 +217,7 @@ class PeerStore:
             for relative,expected in binding.get('folders',{}).items():
                 try:
                     folder=self.root/relative
-                    if stat_key(folder.lstat())[:2]!=expected or folder.is_symlink():
+                    if stat_key(stat_path(folder))[:2]!=expected or folder.is_symlink():
                         raise PeerError('Retained Syncslop storage folder was replaced; reconnect the original disk')
                 except OSError as error:
                     raise PeerError('Retained Syncslop storage is unavailable; reconnect the original disk') from error
@@ -245,10 +246,10 @@ class PeerStore:
             if not (self.private in key_file.parents or self.secrets in key_file.parents) or key_file.is_symlink():
                 raise PeerError('Pairing key must be a regular file inside private state')
             for parent in key_file.parents:
-                ancestor=parent.lstat()
+                ancestor=stat_path(parent)
                 if not stat.S_ISDIR(ancestor.st_mode) or stat.S_ISLNK(ancestor.st_mode) or getattr(ancestor,'st_file_attributes',0)&0x400:
                     raise PeerError('Pairing key cannot traverse symlinks or reparse points')
-            item = key_file.lstat()
+            item = stat_path(key_file)
             if not stat.S_ISREG(item.st_mode) or getattr(item, 'st_file_attributes', 0) & 0x400:
                 raise PeerError('Pairing key must be a regular private file')
             if os.name != 'nt' and item.st_mode & 0o077:
@@ -262,8 +263,8 @@ class PeerStore:
             with self.db:
                 joined=self.db.execute('SELECT coalesce(max(seq),0)+1 FROM versions').fetchone()[0]
                 self.db.execute('INSERT OR IGNORE INTO peer_epochs VALUES(?,?)',(peer_id,joined))
-        self.root_identity = stat_key(self.root.stat())[:2]
-        self.storage_identities = {folder:stat_key(folder.stat())[:2] for folder in
+        self.root_identity = stat_key(stat_path(self.root))[:2]
+        self.storage_identities = {folder:stat_key(stat_path(folder))[:2] for folder in
             (self.bridge,self.objects,self.staging,self.trash)}
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO metadata VALUES('storage_root',?)",
@@ -311,11 +312,11 @@ class PeerStore:
             self.fsync_directory(target.parent)
 
     def check_roots(self):
-        if self.root.is_symlink() or stat_key(self.root.stat())[:2] != self.root_identity:
+        if self.root.is_symlink() or stat_key(stat_path(self.root))[:2] != self.root_identity:
             raise PeerError('Selected Syncslop directory was replaced')
         for folder in (self.bridge, self.objects, self.staging, self.trash):
             ensure_directory(folder)
-            if folder in self.storage_identities and stat_key(folder.stat())[:2] != self.storage_identities[folder]:
+            if folder in self.storage_identities and stat_key(stat_path(folder))[:2] != self.storage_identities[folder]:
                 raise PeerError('Bridge or trash storage was replaced')
 
     def object_path(self, digest):
@@ -325,14 +326,14 @@ class PeerStore:
         self.check_roots()
         if self.platform:
             target=self.platform.check_real_path(self.objects,digest[:2]+'/'+digest)
-        if target.parent.is_symlink() or target.is_symlink() or target.parent.exists() and getattr(target.parent.lstat(),'st_file_attributes',0)&0x400:
+        if target.parent.is_symlink() or target.is_symlink() or target.parent.exists() and getattr(stat_path(target.parent),'st_file_attributes',0)&0x400:
             raise PeerError('Object must not be a symlink')
         return target
 
     def object_valid(self, digest, size, *, verify=True, force=False):
         target = self.object_path(digest)
         try:
-            item = target.lstat()
+            item = stat_path(target)
         except FileNotFoundError:
             return False
         if not stat.S_ISREG(item.st_mode) or item.st_size != size:
@@ -342,7 +343,7 @@ class PeerStore:
         identity=stat_key(item)
         if not force and self._object_cache.get(digest)==identity:
             return True
-        verified=digest_file(target,self.cancellation)==digest and stat_key(target.lstat())==identity
+        verified=digest_file(target,self.cancellation)==digest and stat_key(stat_path(target))==identity
         if verified:
             self._object_cache[digest]=identity
         else:
@@ -357,7 +358,7 @@ class PeerStore:
             for current, folders, files in os.walk(root, followlinks=False):
                 folders[:] = [name for name in folders if not (Path(current) / name).is_symlink()]
                 for name in files:
-                    entry = (Path(current) / name).lstat()
+                    entry = stat_path(Path(current) / name)
                     if stat.S_ISREG(entry.st_mode):
                         total += entry.st_size
         self._usage_bytes=total
@@ -388,7 +389,7 @@ class PeerStore:
 
     def capture(self, source, *, secure_root=None, relative=None):
         self.check_roots()
-        before = source.lstat()
+        before = stat_path(source)
         if not stat.S_ISREG(before.st_mode):
             raise PeerError('Only regular files become content objects')
         self.require_space(before.st_size)
@@ -398,7 +399,7 @@ class PeerStore:
             flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
             reader = secure_root.open_read(relative) if secure_root else os.fdopen(os.open(source,flags),'rb')
             with reader as input_file, open(temporary, 'xb') as output:
-                if stat_key(os.fstat(input_file.fileno())) != stat_key(before):
+                if stat_key(stat_read(input_file)) != stat_key(before):
                     raise PeerError('File changed before capture')
                 for chunk in iter(lambda: input_file.read(CHUNK_BYTES), b''):
                     if self.cancellation and self.cancellation.is_set():
@@ -407,9 +408,9 @@ class PeerStore:
                     digest.update(chunk)
                 output.flush()
                 os.fsync(output.fileno())
-                if stat_key(os.fstat(input_file.fileno())) != stat_key(before):
+                if stat_key(stat_read(input_file)) != stat_key(before):
                     raise PeerError('File changed during capture')
-            if stat_key(source.lstat()) != stat_key(before):
+            if stat_key(stat_path(source)) != stat_key(before):
                 raise PeerError('File changed during capture')
             value = digest.hexdigest()
             destination = self.object_path(value)
@@ -417,7 +418,7 @@ class PeerStore:
             if self.object_valid(value, before.st_size):
                 temporary.unlink()
             else:
-                replaced=destination.stat().st_size if destination.exists() else 0
+                replaced=stat_path(destination).st_size if destination.exists() else 0
                 self.replace(temporary, destination)
                 self.adjust_usage(before.st_size-replaced)
             self.register_object(value,before.st_size)
@@ -549,7 +550,7 @@ class PeerStore:
             raise PeerError('Upload staging path cannot be a symlink')
         if self.object_valid(digest,size):
             return size
-        current = target.stat().st_size if target.exists() else 0
+        current = stat_path(target).st_size if target.exists() else 0
         if current > size:
             raise PeerError('Invalid upload checkpoint')
         if target.exists() and current == size:
@@ -564,7 +565,7 @@ class PeerStore:
                 return 0
             destination = self.object_path(digest)
             ensure_directory(destination.parent)
-            replaced=destination.stat().st_size if destination.exists() else 0
+            replaced=stat_path(destination).st_size if destination.exists() else 0
             self.replace(target,destination)
             self.adjust_usage(-replaced)
             self.register_object(digest,size)
@@ -602,7 +603,7 @@ class PeerStore:
                 raise PeerError('Uploaded object digest mismatch')
             destination = self.object_path(digest)
             ensure_directory(destination.parent)
-            replaced=destination.stat().st_size if destination.exists() else 0
+            replaced=stat_path(destination).st_size if destination.exists() else 0
             self.replace(staging,destination)
             self.adjust_usage(-replaced)
             self.register_object(digest,size)
@@ -771,7 +772,7 @@ class PeerStore:
                   'size':version['size'],'reason':reason,'deleted_at':now,'expires_at':now+RETENTION_SECONDS,
                   'payload':target.relative_to(self.trash).as_posix(),'state':'retained'}
         if metadata.exists() or metadata.is_symlink():
-            if metadata.is_symlink() or metadata.stat().st_size>65536:
+            if metadata.is_symlink() or stat_path(metadata).st_size>65536:
                 raise PeerError('Trash metadata changed; preserving it for review')
             saved=json.loads(metadata.read_bytes())
             if any(saved.get(key)!=record[key] for key in ('id','collection','path','digest','size','reason','payload','state')):
@@ -782,7 +783,7 @@ class PeerStore:
         elif previous and previous[-1]=='retained':
             record={**dict(zip(columns,previous)),'state':'retained'}
         if target.exists() or target.is_symlink():
-            if target.is_symlink() or not target.is_file() or target.stat().st_size!=version['size'] or digest_file(target)!=version['digest']:
+            if target.is_symlink() or not target.is_file() or stat_path(target).st_size!=version['size'] or digest_file(target)!=version['digest']:
                 raise PeerError('Trash payload changed; preserving it for review')
             if previous and previous[-1]=='retained' and metadata.exists():
                 return identity
@@ -803,8 +804,8 @@ class PeerStore:
                 output.write(canonical(record))
                 output.flush()
                 os.fsync(output.fileno())
-            replaced_metadata=metadata.stat().st_size if metadata.exists() else 0
-            metadata_size=temp_metadata.stat().st_size
+            replaced_metadata=stat_path(metadata).st_size if metadata.exists() else 0
+            metadata_size=stat_path(temp_metadata).st_size
             self.replace(temp_metadata,metadata)
             self.adjust_usage(metadata_size-replaced_metadata)
             with self.db:
@@ -846,7 +847,7 @@ class PeerStore:
                     continue
                 metadata=folder/'record.json'
                 if metadata.exists():
-                    if metadata.is_symlink() or metadata.stat().st_size>65536 or json.loads(metadata.read_bytes())!={**record,'state':'retained'}:
+                    if metadata.is_symlink() or stat_path(metadata).st_size>65536 or json.loads(metadata.read_bytes())!={**record,'state':'retained'}:
                         blocked.append(record['id']); continue
                 elif record['state']!='purging':
                     blocked.append(record['id']); continue
@@ -858,7 +859,7 @@ class PeerStore:
                     current=stack.pop()
                     with os.scandir(current) as entries:
                         for entry in entries:
-                            path=Path(entry.path); item=path.lstat(); relative=path.relative_to(folder).as_posix()
+                            path=Path(entry.path); item=stat_path(path); relative=path.relative_to(folder).as_posix()
                             if stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0)&0x400:
                                 raise PeerError('Unknown linked trash entry')
                             if stat.S_ISDIR(item.st_mode):
@@ -878,7 +879,7 @@ class PeerStore:
                     self.fsync_directory(target.parent)
                 self.fault('purge_payload_removed')
                 if metadata.exists():
-                    metadata_size=metadata.stat().st_size; metadata.unlink(); self.adjust_usage(-metadata_size)
+                    metadata_size=stat_path(metadata).st_size; metadata.unlink(); self.adjust_usage(-metadata_size)
                     self.fsync_directory(folder)
                 self.fault('purge_metadata_removed')
                 for directory in sorted((p for p in folder.rglob('*') if p.is_dir()), key=lambda p:len(p.parts),reverse=True):

@@ -72,7 +72,8 @@ jobs:
               path.chmod(0o600)
           PY
           python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
-          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --keystore "$RUNNER_TEMP/syncslop-signing/helper.keystore" --password-file "$RUNNER_TEMP/syncslop-signing/password.txt" --alias "$SYNCSLOP_APK_KEY_ALIAS"
+          python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
+          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/syncslop-signing/public.json" --keystore "$RUNNER_TEMP/syncslop-signing/helper.keystore" --password-file "$RUNNER_TEMP/syncslop-signing/password.txt" --alias "$SYNCSLOP_APK_KEY_ALIAS"
           python tools/build_web_release.py
           python tools/build_laptop_launcher.py
           python tools/verify_release_artifacts.py --agent dist/syncslop-agent.zip --metadata dist/syncslop-agent.json --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --web dist/syncslop-web.zip --apk dist/syncslop-reporter.apk --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"

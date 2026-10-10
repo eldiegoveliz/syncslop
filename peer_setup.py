@@ -160,8 +160,9 @@ class SetupController:
         self.pending.atomic_write(path.name, encoded(value))
         return {'paired': reply['device_id'], '_reload': True}
 
-    def network(self, action, args):
-        from network_setup import NetworkConfig, apply_network, plan_network
+    def network(self, action, args, *, auth_key_file=None):
+        from network_setup import NetworkConfig
+        from peer_network import invoke_network, plan_with_consent
         allowed = {'choice', 'server_url', 'allow_install', 'allow_login', 'allow_host',
             'replace_existing_login', 'https_mode', 'public_ip', 'public_ports_confirmed', 'proxy_confirmed'}
         options = {k: v for k, v in args.items() if k in allowed}
@@ -190,17 +191,16 @@ class SetupController:
             if action == 'network.plan':
                 return plan
             from peer_tls import ensure_tls
-            tls = ensure_tls(self.secrets, self.app.engine.device_id, [str(address)])
+            tls = ensure_tls(self.secrets, self.config['device_id'], [str(address)])
             self.config.update({'peer_host': str(address), 'network_mode': 'lan',
                 'server_tls': {k: tls[k] for k in ('cert_file', 'key_file')},
                 'network': {'choice': 'existing', 'local_network': True}})
             self.save()
             return {'phase': 'ready', 'status': {'device_addresses': [str(address)]}, '_reload': True}
-        cfg = NetworkConfig(state_dir=self.private / 'network', **options)
-        plan = plan_network(cfg)
+        cfg = NetworkConfig(state_dir=self.private / 'network', auth_key_file=auth_key_file, **options)
         if action == 'network.plan':
-            return plan
-        result = apply_network(plan)
+            return plan_with_consent(cfg)
+        result = invoke_network(cfg)
         if result['phase'] == 'ready':
             addresses = result['status'].get('device_addresses', [])
             # Existing LAN also works; its listener is pinned TLS. An overlay
@@ -219,7 +219,7 @@ class SetupController:
             self.config['network_mode'] = 'vpn' if _overlay_address(host) else 'lan'
             if self.config['network_mode'] == 'lan':
                 from peer_tls import ensure_tls
-                tls = ensure_tls(self.secrets, self.app.engine.device_id, [host])
+                tls = ensure_tls(self.secrets, self.config['device_id'], [host])
                 self.config['server_tls'] = {k: tls[k] for k in ('cert_file', 'key_file')}
             else:
                 self.config.pop('server_tls', None)
@@ -227,6 +227,17 @@ class SetupController:
             self.save()
             result['_reload'] = True
         return result
+
+    def join_network(self, args):
+        from peer_network import join_invite
+        invitation = join_invite(args.get('code'), self.private / 'network')
+        # Browser arguments cannot choose a privileged helper or credential
+        # path. Only the validated invitation creates this private key file.
+        return self.network('network.apply', {
+            'choice': 'connect', 'server_url': invitation['server_url'],
+            'allow_install': True, 'allow_login': True,
+            'replace_existing_login': args.get('replace_existing_login') is True,
+        }, auth_key_file=invitation['auth_key_file'])
 
     def settings(self, args):
         from peer_platform import validate_root
@@ -273,6 +284,14 @@ class SetupController:
             return self.confirm_pairing(args['code'])
         if action in ('network.plan', 'network.apply'):
             return self.network(action, args)
+        if action == 'network.invite':
+            from peer_network import create_invite
+            return create_invite(self.private / 'network')
+        if action == 'network.join':
+            return self.join_network(args)
+        if action == 'network.approve':
+            from peer_network import approve_pending
+            return approve_pending(self.private / 'network', args.get('auth_id'))
         if action == 'settings.save':
             return self.settings(args)
         raise ValueError('Unknown setup control')

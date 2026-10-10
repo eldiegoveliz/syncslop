@@ -3,27 +3,31 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "native-windows-resource-diagnostics"
+        "native-windows-resource-diagnostics",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Add repeatable official Headscale enrollment verification to Linux and Windows checks"
       ],
-      "export_sha256": "ef9aa9c9b81df63c687ea4f0546a9ec2c94274d5e8d88c8d6d79afaa0b77f7c4",
+      "export_sha256": "6a729200b64158455c10fbd4edb07df8ed85d3159da9bd74cf822deab6632cbf",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "1083341816c9ea4d9f606065433802fccf6570f2bc1b2ccb351d915212968bf0",
+      "export_sha256": "c2eff32bbe9187358ac0a3652e8b68dfd91683f7cd83d908423862cb80ef7adc",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/release.yml",
       "source_sha256": "1083341816c9ea4d9f606065433802fccf6570f2bc1b2ccb351d915212968bf0"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "f975b8e95ef54c4023b42040d8b3467a68197b3124437212fe275187b354c455",
+      "export_sha256": "290ce20f04fc77b23da308a20c6b5b01691de1d1ebc881d1a8974a4ebd303f81",
       "origin": "public-portability-recipe",
       "path": ".gitignore"
     },
@@ -52,8 +56,10 @@
       "path": "_test_releases.py"
     },
     {
-      "changes": [],
-      "export_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f",
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "e405962a189019c8f5399608bdea4926b99934e630691fc81e6c43365308c944",
       "origin": "reviewed-source",
       "path": "android/AndroidManifest.xml",
       "source_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f"
@@ -66,17 +72,20 @@
       "source_sha256": "4654f5cc773ee1de21c1f6180a8bb051316c42054a1c1b49cd264d51eca67af3"
     },
     {
-      "changes": [],
-      "export_sha256": "ffbe0908d6855154e528adb8807682484754cead2fd9f8943b5e8764c601c6e0",
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "b964d81d2b75c3de53576c8c66d4a0a218ddb3831933b2de550de6eb193c4995",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/BootReceiver.java",
       "source_sha256": "ffbe0908d6855154e528adb8807682484754cead2fd9f8943b5e8764c601c6e0"
     },
     {
       "changes": [
-        "portable-configuration-and-release-trust"
+        "portable-configuration-and-release-trust",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "e8aa3347fd76e86f4f89c3078912b4dd199d81529879d216e551880a3b50377b",
+      "export_sha256": "c72e5b38b34917f1402eba1d2ae224d676792cd169c62bd3de8b0d44013e0dab",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/MainActivity.java",
       "source_sha256": "a536effaa19f5702eab37858f91063b703266ce7a1b5617442357743f1a3563f"
@@ -87,6 +96,24 @@
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/Net.java",
       "source_sha256": "88d0960dba00905141723739062f3a853b23b3483a5de27e6b0d09e36e60ee79"
+    },
+    {
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "ea9b1efa5235adfb220764ae8effaa0d7344f26c84c97c7468bbf3ed4b991e10",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/PeerTermuxAccess.java",
+      "source_sha256": "ea9b1efa5235adfb220764ae8effaa0d7344f26c84c97c7468bbf3ed4b991e10"
+    },
+    {
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/PeerTermuxResult.java",
+      "source_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47"
     },
     {
       "changes": [],
@@ -209,9 +236,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4",
+      "export_sha256": "5fcaa87b25a41af617af7bec3c1d007b7cc38438c078d219aef021e99bd26881",
       "origin": "reviewed-new-source",
       "path": "docs/device-peer-setup.md",
       "source_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4"
@@ -290,9 +318,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795",
+      "export_sha256": "1fdda328d62076956a1d2654531b1e662c514c05e6baa1ec7d5f1a2618000ae8",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"
@@ -385,18 +414,20 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "6f5c6993e697b68ccdc9781ca2e729d8b77f2add12e15cdac82b6cfea67e480e",
+      "export_sha256": "b2b41964e86b7c81119526aadbac73c6be0155fdbd36284752ba1384acc67883",
       "origin": "reviewed-new-source",
       "path": "network_setup.py",
       "source_sha256": "6f5c6993e697b68ccdc9781ca2e729d8b77f2add12e15cdac82b6cfea67e480e"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51",
+      "export_sha256": "4ef9ff4880e2f35e307060979bd4ed20c43849fc7e5a3db1f0b7e304edd6a083",
       "origin": "reviewed-new-source",
       "path": "peer_app.py",
       "source_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51"
@@ -412,27 +443,30 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "cebde24450358338080392564acd80d521c325281574c3ca25825a4f9cf069ef",
+      "export_sha256": "66557b842724a80ab2d9f1495a8b2455200ccc01391e5b780dcb67dcfc60cac6",
       "origin": "reviewed-new-source",
       "path": "peer_dashboard.html",
       "source_sha256": "cebde24450358338080392564acd80d521c325281574c3ca25825a4f9cf069ef"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "cd9b3d8f633321abf0aa0a004b855712d9084a14da8b40d1423814fb279cb1c6",
+      "export_sha256": "2b7cb9d46812777a73c8101967a709ed55e8aa0fc4d98899841ea5a25ea05fc0",
       "origin": "reviewed-new-source",
       "path": "peer_dashboard.js",
       "source_sha256": "cd9b3d8f633321abf0aa0a004b855712d9084a14da8b40d1423814fb279cb1c6"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "637a3bdbcedcded87bc4609e4a4c74795e4a4aff200bd400939a7f608b75e645",
+      "export_sha256": "78ecf343a04b7c8be79bafaa0feab9c140b269cfb092f69d049bd6d2fcb4aa3e",
       "origin": "reviewed-new-source",
       "path": "peer_engine.py",
       "source_sha256": "637a3bdbcedcded87bc4609e4a4c74795e4a4aff200bd400939a7f608b75e645"
@@ -440,36 +474,58 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "a3642c7b0c2e13e1c95119394dd700634297c97aaa28011aa9b404a7a489937c",
+      "export_sha256": "ec4a7efbca3d00753dfbb3dc1efc7dcfcc4ded56760ed9eafbc786aa588c15e8",
       "origin": "reviewed-new-source",
       "path": "peer_installer.py",
       "source_sha256": "3008618911642a7ad277bacaf4abfd59e9816dd8f33cf37bd213a8abead632bb"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "760c75df53b9ba604b8079b2966923dabd5bf04027fd942232eaf04ce372cec6",
+      "export_sha256": "e8088c7be42aca7f8cb338b45a47f0f5992c409c46b98e1b7685a85e028c9eff",
+      "origin": "reviewed-new-source",
+      "path": "peer_network.py",
+      "source_sha256": "e8088c7be42aca7f8cb338b45a47f0f5992c409c46b98e1b7685a85e028c9eff"
+    },
+    {
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "d922f517051d0af70e5bf7eb6c84a9abcde26335ebfacf3792a62abeeb1c9d43",
+      "origin": "reviewed-new-source",
+      "path": "peer_network_admin.py",
+      "source_sha256": "d922f517051d0af70e5bf7eb6c84a9abcde26335ebfacf3792a62abeeb1c9d43"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "208c7ff4afaf19bfe8c60b5d1589b29eeb5619078fc76764e93f622f8656dabd",
       "origin": "reviewed-new-source",
       "path": "peer_platform.py",
       "source_sha256": "760c75df53b9ba604b8079b2966923dabd5bf04027fd942232eaf04ce372cec6"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "1282b3f567ef09c30f76ff2276ff96bd51e61b6b4421eed9e64975ab0555a900",
+      "export_sha256": "0e93bccd901aa4857d2cbf3a69dc59be4c7d2424403ce58164d9c36f39bd2af2",
       "origin": "reviewed-new-source",
       "path": "peer_setup.py",
       "source_sha256": "1282b3f567ef09c30f76ff2276ff96bd51e61b6b4421eed9e64975ab0555a900"
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89",
+      "export_sha256": "bd6ba3f39946d098aafb5cf8d6985856318b3139a62cc83e7f5936f2de09ba99",
       "origin": "reviewed-new-source",
       "path": "peer_store.py",
       "source_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89"
@@ -565,15 +621,6 @@
       "origin": "reviewed-source",
       "path": "settings_changes.py",
       "source_sha256": "7e8be12774b3ad1e4a6b84e475e75272372ea7371ccd3baad986c3e7a621600b"
-    },
-    {
-      "changes": [
-        "device-peer-runtime-and-native-platform-proof"
-      ],
-      "export_sha256": "d5ec6a805d2402d6c42c398aca26408ffbd37e0b592c440476d23973e43e7ae5",
-      "origin": "reviewed-new-source",
-      "path": "templates/peer-android-integration.patch",
-      "source_sha256": "d5ec6a805d2402d6c42c398aca26408ffbd37e0b592c440476d23973e43e7ae5"
     },
     {
       "changes": [
@@ -681,9 +728,19 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "313ed6cd9911c33082cb4131e951b83a9d2bf9ffa00edf9cb8eb9a421400da21",
+      "export_sha256": "5b6f6fbb41392f918ea340c81886c958522b5a2aeca6fcff72a5ae3a05cd91ad",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_network.py",
+      "source_sha256": "5b6f6fbb41392f918ea340c81886c958522b5a2aeca6fcff72a5ae3a05cd91ad"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "10f823dfef9640ee8ee7d2906f939d73d552d2394197a42d7b94e215356c726f",
       "origin": "reviewed-new-source",
       "path": "test_peer_platform.py",
       "source_sha256": "313ed6cd9911c33082cb4131e951b83a9d2bf9ffa00edf9cb8eb9a421400da21"
@@ -783,15 +840,19 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "fa50c60987a586ba348f0f91a36c34c16007d35a8538278c7699809a1c941558",
+      "export_sha256": "116e618e68bf778edb6782f2583bb29aeb866204f3438da0abe811688e29a541",
       "origin": "reviewed-new-source",
       "path": "tools/build_peer_release.py",
       "source_sha256": "fa50c60987a586ba348f0f91a36c34c16007d35a8538278c7699809a1c941558"
     },
     {
-      "export_sha256": "c3bf61470e154e13e1469fbfd280ca0877f3174beca664e693300317871f26c5",
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "82735bfc3aa716029aa7a649e9a2c29946b53a393d990c4f0316b17e5539b56b",
       "origin": "public-portability-recipe",
       "path": "tools/build_reporter_apk.py"
     },
@@ -857,9 +918,10 @@
     },
     {
       "changes": [
-        "native-windows-resource-diagnostics"
+        "native-windows-resource-diagnostics",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "d15d2e5cadb23d205e199707e69d63025bf6b7d1b63d0d125968cae8c4c56731",
+      "export_sha256": "cc12a81690f7997db4f7e0b5834d1c3e05cf9eff22457b1fc212065669bb9754",
       "origin": "reviewed-new-source",
       "path": "tools/update_source_export.py",
       "source_sha256": "d15d2e5cadb23d205e199707e69d63025bf6b7d1b63d0d125968cae8c4c56731"
@@ -893,6 +955,24 @@
     },
     {
       "changes": [
+        "Add repeatable official Headscale enrollment verification to Linux and Windows checks"
+      ],
+      "export_sha256": "953445706bafbc30e4a6075da4671a4e2bc140f149d4c6eb35c43c6a4e9df985",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_network_enrollment.py",
+      "source_sha256": "953445706bafbc30e4a6075da4671a4e2bc140f149d4c6eb35c43c6a4e9df985"
+    },
+    {
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "5c69f1ab08fa555d54850fd724d03cb2cf89ea50a85d60aad654ee06d3fc15fa",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_peer_android.py",
+      "source_sha256": "5c69f1ab08fa555d54850fd724d03cb2cf89ea50a85d60aad654ee06d3fc15fa"
+    },
+    {
+      "changes": [
         "device-peer-runtime-and-native-platform-proof"
       ],
       "export_sha256": "17661b7dfae9d6471ff39252f1e04fb349704f7103f6b66f8d92ae6f942fa4f8",
@@ -902,9 +982,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "95d66abbeb20376314538391b1a91f00c713ad00d67c8c72196f3c7ecb13a7b0",
+      "export_sha256": "c414fd76ea3d02871c9fd3de8c4b362455b5066a7683b0f4b3e9d08ba9e15f45",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_installation.py",
       "source_sha256": "95d66abbeb20376314538391b1a91f00c713ad00d67c8c72196f3c7ecb13a7b0"
@@ -920,6 +1001,15 @@
     },
     {
       "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+      ],
+      "export_sha256": "f36e7ec5b9d95b487d7f462a1e773986e4afbdaacf81a74f41a29f7634483bb8",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_peer_update_controls.py",
+      "source_sha256": "f36e7ec5b9d95b487d7f462a1e773986e4afbdaacf81a74f41a29f7634483bb8"
+    },
+    {
+      "changes": [
         "device-peer-runtime-and-native-platform-proof"
       ],
       "export_sha256": "10417cc3701ec6cce0839eb614939494f8f6a0e90d6a92d8d6fea2ef48cd5d42",
@@ -929,9 +1019,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
-      "export_sha256": "531a4fbd96ee74326456476a7ffed4fc34682f7d157b755b71efa14991f5f8ca",
+      "export_sha256": "2a31872d77c86b34250be1ff66766ceb7cd94342e7fd0aa82cfea93181dba17a",
       "origin": "reviewed-new-source",
       "path": "tools/verify_release_artifacts.py",
       "source_sha256": "531a4fbd96ee74326456476a7ffed4fc34682f7d157b755b71efa14991f5f8ca"

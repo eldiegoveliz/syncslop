@@ -50,6 +50,7 @@ def main():
     parser.add_argument('--public-key', type=Path, required=True)
     parser.add_argument('--web', type=Path)
     parser.add_argument('--apk', type=Path)
+    parser.add_argument('--peer-public-key', type=Path, help='External standalone peer authority; defaults to --public-key')
     parser.add_argument('--gitleaks', default='gitleaks')
     args = parser.parse_args()
     scanner = shutil.which(args.gitleaks)
@@ -89,6 +90,24 @@ def main():
                         raise ValueError('APK embedded helper differs: ' + name)
                 if json.loads(bundle.read('assets/release_key.json')) != key:
                     raise ValueError('APK embedded release authority differs')
+                peer_assets = {'assets/peer_bundle.zip', 'assets/peer_bundle.json',
+                               'assets/peer_release_key.json', 'assets/peer_installer.py'}
+                if names.intersection(peer_assets):
+                    if not peer_assets <= names:
+                        raise ValueError('APK standalone installation assets are incomplete')
+                    import peer_installer
+                    peer_key = peer_installer._key(args.peer_public_key or args.public_key)
+                    if peer_installer._key(json.loads(bundle.read('assets/peer_release_key.json'))) != peer_key:
+                        raise ValueError('APK standalone release authority differs')
+                    release = peer_installer.verify_metadata(json.loads(bundle.read('assets/peer_bundle.json')), peer_key)
+                    payload = peer_installer._bundle(root / 'apk/assets/peer_bundle.zip', release, peer_key)
+                    for name, content in payload.items():
+                        if name != 'peer_release_key.json' and content != (SOURCE / name).read_bytes():
+                            raise ValueError('APK standalone source differs: ' + name)
+                    if bundle.read('assets/peer_installer.py') != (SOURCE / 'peer_installer.py').read_bytes():
+                        raise ValueError('APK standalone bootstrap differs')
+                    extract_checked(root / 'apk/assets/peer_bundle.zip', root / 'peer')
+                    checks['apk_peer_signed'] = checks['apk_peer_matches_source'] = True
             if 'classes.dex' not in names:
                 raise ValueError('APK bytecode is missing')
             checks['apk_assets_match_source'] = checks['apk_license'] = True

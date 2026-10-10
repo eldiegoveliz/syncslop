@@ -54,7 +54,9 @@ jobs:
         run: |
           python tools/verify_peer_lifecycle.py --artifacts dist/peer-lifecycle
           python tools/verify_peer_installation.py
+          python tools/verify_peer_update_controls.py
           python tools/verify_installed_peer_runtime.py
+          sudo -- "$(command -v python)" tools/verify_network_enrollment.py
       - name: Exercise the real SSH and SFTP queue in an isolated chroot
         if: matrix.python == '3.11'
         shell: bash
@@ -115,8 +117,10 @@ jobs:
         shell: bash
         run: |
           python tools/generate_release_key.py --private-key "$RUNNER_TEMP/android-test-agent.pem" --public-key "$RUNNER_TEMP/android-test-public.json"
-          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-reporter-unsigned.apk
+          python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/android-test-agent.pem" --public-key "$RUNNER_TEMP/android-test-public.json"
+          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/android-test-public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-reporter-unsigned.apk
           python tools/verify_termux_helper.py --sdk "$ANDROID_HOME"
+          python tools/verify_peer_android.py --sdk "$ANDROID_HOME"
           python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/android-test-agent.pem" --public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-agent-test.zip
           python tools/build_web_release.py
           mkdir -p "$RUNNER_TEMP/gitleaks"
@@ -152,7 +156,7 @@ jobs:
           python -m pip install --no-index --find-links vendor/windows cryptography==50.0.2 cffi==2.0.0 pycparser==2.23
       - name: Run the device engine on native Windows
         id: device-engine
-        run: python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup -v
+        run: python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup test_peer_network -v
       - name: Report disposable native filesystem diagnostics
         if: failure() && steps.device-engine.outcome == 'failure'
         run: python tools/probe_native_peer.py
