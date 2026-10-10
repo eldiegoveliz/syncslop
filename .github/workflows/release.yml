@@ -1,0 +1,82 @@
+name: Build signed release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify before receiving signing credentials
+        shell: bash
+        run: |
+          python -m unittest discover -v
+          python tools/verify_file_lifecycle.py
+          python tools/verify_watch_startup.py
+          python tools/check_android_policy.py
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          curl --fail --location --silent --show-error \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          python tools/verify_public_candidate.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+      - name: Build signed agent and helper with external keys
+        shell: bash
+        env:
+          SYNCSLOP_AGENT_PRIVATE_KEY_PEM: ${{ secrets.SYNCSLOP_AGENT_PRIVATE_KEY_PEM }}
+          SYNCSLOP_AGENT_PUBLIC_KEY_JSON: ${{ secrets.SYNCSLOP_AGENT_PUBLIC_KEY_JSON }}
+          SYNCSLOP_APK_KEYSTORE_BASE64: ${{ secrets.SYNCSLOP_APK_KEYSTORE_BASE64 }}
+          SYNCSLOP_APK_KEYSTORE_PASSWORD: ${{ secrets.SYNCSLOP_APK_KEYSTORE_PASSWORD }}
+          SYNCSLOP_APK_KEY_ALIAS: ${{ secrets.SYNCSLOP_APK_KEY_ALIAS }}
+        run: |
+          python - <<'PY'
+          import base64, os
+          from pathlib import Path
+          names = ('SYNCSLOP_AGENT_PRIVATE_KEY_PEM', 'SYNCSLOP_AGENT_PUBLIC_KEY_JSON', 'SYNCSLOP_APK_KEYSTORE_BASE64', 'SYNCSLOP_APK_KEYSTORE_PASSWORD', 'SYNCSLOP_APK_KEY_ALIAS')
+          for name in names:
+              if not os.environ.get(name):
+                  raise SystemExit('Missing release secret: ' + name)
+          root = Path(os.environ['RUNNER_TEMP']) / 'syncslop-signing'
+          root.mkdir(mode=0o700)
+          data = {'agent.pem': os.environ[names[0]].encode(), 'public.json': os.environ[names[1]].encode(),
+                  'helper.keystore': base64.b64decode(os.environ[names[2]], validate=True),
+                  'password.txt': os.environ[names[3]].encode()}
+          for name, content in data.items():
+              path = root / name
+              path.write_bytes(content)
+              path.chmod(0o600)
+          PY
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
+          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --keystore "$RUNNER_TEMP/syncslop-signing/helper.keystore" --password-file "$RUNNER_TEMP/syncslop-signing/password.txt" --alias "$SYNCSLOP_APK_KEY_ALIAS"
+          python tools/build_web_release.py
+          python tools/build_laptop_launcher.py
+          python tools/verify_release_artifacts.py --agent dist/syncslop-agent.zip --metadata dist/syncslop-agent.json --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --web dist/syncslop-web.zip --apk dist/syncslop-reporter.apk --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          cp "$RUNNER_TEMP/syncslop-signing/public.json" dist/syncslop-release-public.json
+          git archive --format=tar.gz --prefix=syncslop/ --output=dist/syncslop-source.tar.gz HEAD
+          sha256sum dist/* > "$RUNNER_TEMP/SHA256SUMS"
+          cp "$RUNNER_TEMP/SHA256SUMS" dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-alpha-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error

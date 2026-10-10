@@ -1,0 +1,120 @@
+name: Check alpha
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Scan source and fresh history
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          curl --fail --location --silent --show-error \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          python tools/verify_public_candidate.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks" --history
+      - name: Run engine and real installation tests
+        run: python -m unittest discover -v
+      - name: Exercise file creation, deletion, recovery, and trash expiry
+        run: |
+          mkdir -p dist
+          python tools/verify_file_lifecycle.py > dist/file-lifecycle.json
+          cat dist/file-lifecycle.json
+      - name: Exercise the real SSH and SFTP queue in an isolated chroot
+        if: matrix.python == '3.11'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes openssh-server
+          sudo -- "$(command -v python)" tools/verify_sftp_transfer.py
+      - name: Check queue behavior and startup diagnostics
+        run: |
+          python tools/benchmark_queue_idle.py
+          python tools/verify_startup_diagnostics.py
+          python tools/verify_watch_startup.py
+          python tools/check_android_policy.py
+      - name: Exercise the first-sync dashboard in Chromium
+        if: matrix.python == '3.11'
+        run: |
+          python -m pip install playwright==1.63.0
+          python -m playwright install --with-deps chromium
+          python tools/verify_first_sync_dashboard.py
+      - name: Build source, web, and disposable signed agent bundles
+        shell: bash
+        run: |
+          python tools/generate_release_key.py --private-key "$RUNNER_TEMP/test-agent.pem" --public-key "$RUNNER_TEMP/test-public.json"
+          python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/test-agent.pem" --public-key "$RUNNER_TEMP/test-public.json" --output dist/syncslop-agent-test.zip
+          python tools/build_web_release.py
+          python tools/build_laptop_launcher.py
+          git archive --format=tar.gz --prefix=syncslop/ --output=dist/syncslop-source.tar.gz HEAD
+          python tools/verify_release_artifacts.py --agent dist/syncslop-agent-test.zip --metadata dist/syncslop-agent-test.json --public-key "$RUNNER_TEMP/test-public.json" --web dist/syncslop-web.zip --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpha-source-and-smoke-python-${{ matrix.python }}
+          path: dist/
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build unsigned helper and verify the Java to Termux handoff
+        shell: bash
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          python tools/generate_release_key.py --private-key "$RUNNER_TEMP/android-test-agent.pem" --public-key "$RUNNER_TEMP/android-test-public.json"
+          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-reporter-unsigned.apk
+          python tools/verify_termux_helper.py --sdk "$ANDROID_HOME"
+          python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/android-test-agent.pem" --public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-agent-test.zip
+          python tools/build_web_release.py
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          curl --fail --location --silent --show-error \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          python tools/verify_release_artifacts.py --agent dist/syncslop-agent-test.zip --metadata dist/syncslop-agent-test.json --public-key "$RUNNER_TEMP/android-test-public.json" --web dist/syncslop-web.zip --apk dist/syncslop-reporter-unsigned.apk --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned-smoke
+          path: dist/
+          if-no-files-found: error

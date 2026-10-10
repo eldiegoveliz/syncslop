@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "device": "laptop",
+  "peer": "phone",
+  "collections": {
+    "documents": {
+      "root": "/home/example/Documents",
+      "mode": "direct",
+      "exclude": []
+    }
+  }
+}

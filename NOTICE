@@ -1,0 +1,15 @@
+Syncslop
+
+The MIT license in LICENSE covers the Syncslop source in this repository.
+The public source starts with a fresh history. Private deployment settings,
+credentials, signing keys, runtime data, and personal documents are excluded.
+
+External software keeps its own license and is installed separately:
+- Python and its standard library
+- OpenSSH and OpenSSL
+- Linux, systemd, and the existing VPN client/control server
+- Android and Termux
+- Java and Android SDK build tools
+- Optional PyGObject and Playwright verification tools
+
+Syncslop is a separate project from Syncthing. No affiliation is implied.

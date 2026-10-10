@@ -1,0 +1,527 @@
+{
+  "files": [
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "3ba5273956044f14633a3b10c2191c9d35c532e80f352e4b192603ab63988848",
+      "origin": "reviewed-source",
+      "path": "automation.py",
+      "source_sha256": "77458c6c92427c5534bcff9fcf0439bffbac6651a60cbea193d562367d68718b"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "1a78e37fcc4b782526cad19c569ac2f457a60492ce82a05166c47c2565e5beed",
+      "origin": "reviewed-source",
+      "path": "bridge_client.py",
+      "source_sha256": "b08cbd52c607a2d4a6b1ed7d1d278b783639b225cf18cdb70716c018621f856c"
+    },
+    {
+      "changes": [],
+      "export_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c",
+      "origin": "reviewed-source",
+      "path": "cloud.py",
+      "source_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "335a65c5d2f51cd18dc721abf93ff78ca0fe4f0f30b7763ec13e17cfb6f9a5f0",
+      "origin": "reviewed-source",
+      "path": "device_agent.py",
+      "source_sha256": "c949ca0eb7c381e51eb95c5de27c3fabd99e40831b9efe7a5096625eac10181f"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "fa461bf7dbd1a9b8cb61ff3ce286f39bb6ea68d064f701f71aeac6346eace509",
+      "origin": "reviewed-source",
+      "path": "device_manager.py",
+      "source_sha256": "4b7b3042f42cdcbdf1942a30c1c3f37f7ef4bd3495ef621f6a2f5c7be3f4efb1"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "7641733b8b401fecdd60e240ab957a8b0a728f15ce5d3205caa29f521e692e3c",
+      "origin": "reviewed-source",
+      "path": "device_reports.py",
+      "source_sha256": "c35c3a4a89d5172f9d3efafd9403538b590c4533062e93a53e0f3cc6855e1cf1"
+    },
+    {
+      "changes": [],
+      "export_sha256": "571d59dea52df8f1c15bf8135fd033d74cf9451ff77e87fa0d6ff26d2d00ce55",
+      "origin": "reviewed-source",
+      "path": "local_trash.py",
+      "source_sha256": "571d59dea52df8f1c15bf8135fd033d74cf9451ff77e87fa0d6ff26d2d00ce55"
+    },
+    {
+      "changes": [],
+      "export_sha256": "cbe7afa6e1413e0a0b3e26faf72f66ac3a9612ff608c4755d8f36ce49b4da0fb",
+      "origin": "reviewed-source",
+      "path": "management.py",
+      "source_sha256": "cbe7afa6e1413e0a0b3e26faf72f66ac3a9612ff608c4755d8f36ce49b4da0fb"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "dfd46b2704b5f5b8579f80799379452a229e7a3e3efc206b5ed0bf3f1c061f5a",
+      "origin": "reviewed-source",
+      "path": "monitor.py",
+      "source_sha256": "0c301684f301931fb69f3883d226bcb5ef1f33066625de01e4de8b59461c45dc"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "754c6a2df8b50c9c15fe675d25285e62531d0bf3abbdc77d3a4c05e3f8e5f4a5",
+      "origin": "reviewed-source",
+      "path": "queue_worker.py",
+      "source_sha256": "ae8a6314f1c7b10c9a6013019b5d0db12687b645f8fcedb6a954d5c4464ad2a5"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "e70ef472bbef338356983f920e4734a6ecb915dbb103bbbc3cdbe211ee76c911",
+      "origin": "reviewed-source",
+      "path": "reporter.py",
+      "source_sha256": "816f2c91cea9cd9d9af71288afd905959b16bdee1b9e3b15ea7b1deda4bb77ad"
+    },
+    {
+      "changes": [],
+      "export_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c",
+      "origin": "reviewed-source",
+      "path": "resource_report.py",
+      "source_sha256": "d1f504d80b0d20f7be0ec9906d0f052cf41e35dab304f8eaffb3ae42c1c4192c"
+    },
+    {
+      "changes": [],
+      "export_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c",
+      "origin": "reviewed-source",
+      "path": "scheduler.py",
+      "source_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "f5d4f9b023931649ea149bd99546be44020e698ef70b457c7e43a62b9cb9a59c",
+      "origin": "reviewed-source",
+      "path": "settings_changes.py",
+      "source_sha256": "7e8be12774b3ad1e4a6b84e475e75272372ea7371ccd3baad986c3e7a621600b"
+    },
+    {
+      "changes": [],
+      "export_sha256": "d39268f1c7b7d54702e4d899d57a1a4c3341af084db840898d23ddce53ca2896",
+      "origin": "reviewed-source",
+      "path": "web_sessions.py",
+      "source_sha256": "d39268f1c7b7d54702e4d899d57a1a4c3341af084db840898d23ddce53ca2896"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "47ec26420b9c011998d5c5a24924cbf67ec51a7fc6c206c1ff2fac57917f1c32",
+      "origin": "reviewed-source",
+      "path": "management_ui.js",
+      "source_sha256": "dce6012336a223da3caa62316f689249865d182eab95131b4d3973297c25ac79"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "8c9c8a9fcd835ee084a03bc79202e52cd552d0a27187a64502cee7a0a03fb229",
+      "origin": "reviewed-source",
+      "path": "monitor.html",
+      "source_sha256": "0f7972d3077bed124cbdf91c5927d542f07497f586b51937e923cbd85be62fff"
+    },
+    {
+      "changes": [],
+      "export_sha256": "fa0e6c3b8dde9ea71cb0645cbe11c0af8eb3de5c18015ea11b5fff83fb34f9f6",
+      "origin": "reviewed-source",
+      "path": "test_automation.py",
+      "source_sha256": "fa0e6c3b8dde9ea71cb0645cbe11c0af8eb3de5c18015ea11b5fff83fb34f9f6"
+    },
+    {
+      "changes": [],
+      "export_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e",
+      "origin": "reviewed-source",
+      "path": "test_cloud.py",
+      "source_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "c3f9a88ddde7294d09290d4e4be6ef7d10fd2013b5b16ed609032299ec5aa64b",
+      "origin": "reviewed-source",
+      "path": "test_device_reports.py",
+      "source_sha256": "76449cc417d6f4d28aea6d8ffcc37a1567f7e5dee0e76e9006e8f9e1ebf5d3a7"
+    },
+    {
+      "changes": [],
+      "export_sha256": "99d12089c6fac114560353c6eafadb48c820d4d0edf67748019198851649d3cc",
+      "origin": "reviewed-source",
+      "path": "test_local_trash.py",
+      "source_sha256": "99d12089c6fac114560353c6eafadb48c820d4d0edf67748019198851649d3cc"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "d0728e0cec24a014b6c17995441e5946dba8b783ac3bfd38803f440bc72c9119",
+      "origin": "reviewed-source",
+      "path": "test_management.py",
+      "source_sha256": "01fdd1da80fece173781b397138e3dbbd26ae117aa5b674c792d5b44fe19948d"
+    },
+    {
+      "changes": [],
+      "export_sha256": "f3f0ff1b2dce58b21e71ede60be15cedf93a50d14a64d467c468f53a957ea24b",
+      "origin": "reviewed-source",
+      "path": "test_monitor.py",
+      "source_sha256": "f3f0ff1b2dce58b21e71ede60be15cedf93a50d14a64d467c468f53a957ea24b"
+    },
+    {
+      "changes": [],
+      "export_sha256": "1d41447c6f2c17dce987b03edd9814f05cb6af520529bbeae681afd5947f3120",
+      "origin": "reviewed-source",
+      "path": "test_local_updates.py",
+      "source_sha256": "1d41447c6f2c17dce987b03edd9814f05cb6af520529bbeae681afd5947f3120"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation",
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "011824bfe8f2ce9047420ac62bf44c3940df8c707840fc96dd1a3628bbe00e89",
+      "origin": "reviewed-source",
+      "path": "test_queue_worker.py",
+      "source_sha256": "b276e58143e47d2ab90588f5ee5e0ebd2f7fe47c2a172089669fac94665a7360"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "1cd91f002af5fc879f14b28c05dd632ebd1f64725e616f484709fd1818e46243",
+      "origin": "reviewed-source",
+      "path": "test_reporter_updates.py",
+      "source_sha256": "d54df92c4dbcbdd415a04c60397e052c4962c1dffb4a039ee2868d359f97639f"
+    },
+    {
+      "changes": [],
+      "export_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65",
+      "origin": "reviewed-source",
+      "path": "test_scheduler.py",
+      "source_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65"
+    },
+    {
+      "changes": [],
+      "export_sha256": "3a1367e2f57d0f760548b5942ad1cc08fc214957f3b9325610bd3b434378e31a",
+      "origin": "reviewed-source",
+      "path": "test_settings_changes.py",
+      "source_sha256": "3a1367e2f57d0f760548b5942ad1cc08fc214957f3b9325610bd3b434378e31a"
+    },
+    {
+      "changes": [],
+      "export_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f",
+      "origin": "reviewed-source",
+      "path": "android/AndroidManifest.xml",
+      "source_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f"
+    },
+    {
+      "changes": [],
+      "export_sha256": "4654f5cc773ee1de21c1f6180a8bb051316c42054a1c1b49cd264d51eca67af3",
+      "origin": "reviewed-source",
+      "path": "android/res/drawable/icon.xml",
+      "source_sha256": "4654f5cc773ee1de21c1f6180a8bb051316c42054a1c1b49cd264d51eca67af3"
+    },
+    {
+      "changes": [],
+      "export_sha256": "ffbe0908d6855154e528adb8807682484754cead2fd9f8943b5e8764c601c6e0",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/BootReceiver.java",
+      "source_sha256": "ffbe0908d6855154e528adb8807682484754cead2fd9f8943b5e8764c601c6e0"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "e8aa3347fd76e86f4f89c3078912b4dd199d81529879d216e551880a3b50377b",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/MainActivity.java",
+      "source_sha256": "a536effaa19f5702eab37858f91063b703266ce7a1b5617442357743f1a3563f"
+    },
+    {
+      "changes": [],
+      "export_sha256": "88d0960dba00905141723739062f3a853b23b3483a5de27e6b0d09e36e60ee79",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/Net.java",
+      "source_sha256": "88d0960dba00905141723739062f3a853b23b3483a5de27e6b0d09e36e60ee79"
+    },
+    {
+      "changes": [],
+      "export_sha256": "76ff604eda101700c501fbcaeaa35bb7117cf33c062c0a2b35b6ce64ee43f18b",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/ReportService.java",
+      "source_sha256": "76ff604eda101700c501fbcaeaa35bb7117cf33c062c0a2b35b6ce64ee43f18b"
+    },
+    {
+      "changes": [],
+      "export_sha256": "e44304081e318423a15845499302a4eb7ecaf7070ef8bac82ab88a240c3ab011",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/TermuxAccess.java",
+      "source_sha256": "e44304081e318423a15845499302a4eb7ecaf7070ef8bac82ab88a240c3ab011"
+    },
+    {
+      "changes": [],
+      "export_sha256": "a98bab595b97673f46e3f883f7603c9da6a771c0b567ace6c74327163e6919be",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/TermuxResult.java",
+      "source_sha256": "a98bab595b97673f46e3f883f7603c9da6a771c0b567ace6c74327163e6919be"
+    },
+    {
+      "changes": [],
+      "export_sha256": "66d19298f09eceae58ec05ad80d1acee1194c81b5563a15317a23ba389f05f24",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/UpdatePolicy.java",
+      "source_sha256": "66d19298f09eceae58ec05ad80d1acee1194c81b5563a15317a23ba389f05f24"
+    },
+    {
+      "changes": [],
+      "export_sha256": "ac088ccd8b8bddfbb28d4e65cb7d0b30be07c6fe553ecc2db172b2378ff6e2a4",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/UpdateResult.java",
+      "source_sha256": "ac088ccd8b8bddfbb28d4e65cb7d0b30be07c6fe553ecc2db172b2378ff6e2a4"
+    },
+    {
+      "changes": [],
+      "export_sha256": "febd8c66fc03284cc58ae76031ce1b01812a19cfde39cfea1d2a5925ca615108",
+      "origin": "reviewed-source",
+      "path": "android/src/dev/syncslop/reporter/Updater.java",
+      "source_sha256": "febd8c66fc03284cc58ae76031ce1b01812a19cfde39cfea1d2a5925ca615108"
+    },
+    {
+      "changes": [],
+      "export_sha256": "928d1660a8092e37cd83228fc8469fe4c47a6821e150c0dcb41dd9be6ffcad5b",
+      "origin": "reviewed-source",
+      "path": "tools/VerifyUpdatePolicy.java",
+      "source_sha256": "928d1660a8092e37cd83228fc8469fe4c47a6821e150c0dcb41dd9be6ffcad5b"
+    },
+    {
+      "changes": [],
+      "export_sha256": "69dea888d563e394f70bf133775e19ee6e9e798111116044bde07b88ecf98670",
+      "origin": "reviewed-source",
+      "path": "tools/benchmark_queue_idle.py",
+      "source_sha256": "69dea888d563e394f70bf133775e19ee6e9e798111116044bde07b88ecf98670"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "b95a96cc9604c1f7281e4a8ff9ad983a0d25507f481afd5ab97e0e1e35496ce9",
+      "origin": "reviewed-source",
+      "path": "tools/request_local_update.py",
+      "source_sha256": "f884fd42ca8896df9c3883749438497cbbfaf49d32ba8f198387d25d4f90a3a3"
+    },
+    {
+      "changes": [
+        "reviewed-public-alpha-adaptation"
+      ],
+      "export_sha256": "337f071a29de558cca07f3c026dd07ff85c0481f770903f06f3157bc86070b1a",
+      "origin": "reviewed-source",
+      "path": "tools/laptop_launcher.c",
+      "source_sha256": "ce107be251213007eb9c33757fa1b97533e17e3d4efb9900b0f14417f56b3e49"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "d46590f63e62278b15cc5da381bdd8b834d9751acd04788fb11330c7d9057e68",
+      "origin": "reviewed-source",
+      "path": "tools/verify_startup_diagnostics.py",
+      "source_sha256": "ebef747a5689a469c161730025942cdb2f6a302c9f1e0e24bee19e8ec9148ed9"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "remove private historical regression import"
+      ],
+      "export_sha256": "072e74d6590c0c6439bfe619e67e4e2a860519f67118b3a594add0c1a9bf7722",
+      "origin": "reviewed-source",
+      "path": "tools/verify_termux_helper.py",
+      "source_sha256": "0b8fa331454ec04ea717552c9f5f0872d452d89d03e4cd20045a3948c68de3b2"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "1965f332d640db0dbf3ee8856f361235d307db1eb2b0d2af9d4a7c1243dfb7a1",
+      "origin": "reviewed-source",
+      "path": "tools/verify_reporter_launcher.py",
+      "source_sha256": "21dddae16c2cf575693c5644959c93735ba45c4e8a7c88a5da90e3d086cc1546"
+    },
+    {
+      "changes": [],
+      "export_sha256": "951e77a807e016968cc1c80755e43f5fb4c50d333251218b84d6dcac1ba64bf3",
+      "origin": "reviewed-source",
+      "path": "tools/verify_trash_locks.py",
+      "source_sha256": "951e77a807e016968cc1c80755e43f5fb4c50d333251218b84d6dcac1ba64bf3"
+    },
+    {
+      "export_sha256": "036c8e1273659e1b1f8d28b8500a86dd7a2f5dbe62ca78b87c787d247d57a1f1",
+      "origin": "public-portability-recipe",
+      "path": ".gitignore"
+    },
+    {
+      "export_sha256": "abf4700c76bb5ba2033444ec55f1301ab9be31c411ca3cd27ca2d80f37e5bac1",
+      "origin": "public-portability-recipe",
+      "path": "pyproject.toml"
+    },
+    {
+      "export_sha256": "d2565646a42a8a687c4c9e950234619f7a13d4fd53da996f549e20783bcff320",
+      "origin": "public-portability-recipe",
+      "path": "_test_releases.py"
+    },
+    {
+      "export_sha256": "0eb1154e2b4740775e1ee2303d7ea4f33c2fbec91b12caefa17106d5b5672e9d",
+      "origin": "public-portability-recipe",
+      "path": "test_public_config.py"
+    },
+    {
+      "export_sha256": "09c43cf216ebbf3da87093d6f8fac23ba43a010862648d23954460ca63d56026",
+      "origin": "public-portability-recipe",
+      "path": "test_initial_sync.py"
+    },
+    {
+      "export_sha256": "d2ee50cc490e64e7dd4315b35e1125d99f35df84249ab6ab5aaf8183f2d460ee",
+      "origin": "public-portability-recipe",
+      "path": "LICENSE"
+    },
+    {
+      "export_sha256": "7aba7e0446c98a76caad6df1998838807584b00f8e641de9a4671291b3cfe544",
+      "origin": "public-portability-recipe",
+      "path": "NOTICE"
+    },
+    {
+      "export_sha256": "346c6feeb9eb16449b62785988c1210bb4591d31ff1b2063003c696da5897d73",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_agent_release.py"
+    },
+    {
+      "export_sha256": "c3bf61470e154e13e1469fbfd280ca0877f3174beca664e693300317871f26c5",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_reporter_apk.py"
+    },
+    {
+      "export_sha256": "2025938f38742256f559ca386fcf1944fac6121b09b2634c7b54d69f566f992b",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_laptop_launcher.py"
+    },
+    {
+      "export_sha256": "5f6f828601afa96630745219e135cedd3562815ee2c4623faee31c77190e5595",
+      "origin": "public-portability-recipe",
+      "path": "tools/generate_release_key.py"
+    },
+    {
+      "export_sha256": "352e44cde17ff2e57be31bacbe2538fc1e0d69d5e51d2c04f25851e5e6ef2053",
+      "origin": "public-portability-recipe",
+      "path": "tools/build_web_release.py"
+    },
+    {
+      "export_sha256": "637927399c069e7985c39aca6168c3cd1082af4611449dbe8b80a378b8053eed",
+      "origin": "public-portability-recipe",
+      "path": "tools/check_android_policy.py"
+    },
+    {
+      "export_sha256": "5e325aa8cedc190925429f2488e9f5754d6a6f6097e4e36a8b421fbdda7cdb89",
+      "origin": "public-portability-recipe",
+      "path": "docs/build.md"
+    },
+    {
+      "changes": [
+        "portable-configuration-and-release-trust",
+        "portable-configuration-and-release-trust"
+      ],
+      "export_sha256": "fe452c1a4bf4a9f9ac5d7204ea29caad103380a9fe2d17d489b3d0157b912475",
+      "origin": "reviewed-source",
+      "path": "tools/verify_watch_startup.py",
+      "source_sha256": "5cf1fac146d23eeaa98854b282f5da02011cc5c49356b361da373e0b0f216e3f"
+    }
+  ],
+  "history_exported": false,
+  "release_keys_exported": false,
+  "release_versions": {
+    "agent": 21,
+    "android": {
+      "code": 10,
+      "name": "0.2.6"
+    },
+    "companion": 21
+  },
+  "schema_version": 1,
+  "scope": "Reviewed extraction baseline at the source revision with maintained public adaptations; export hashes reflect the listed files at this checkpoint. Explicit source allowlist and public portability recipes; no complete secret or third-party provenance audit claim.",
+  "source_inputs": "explicit reviewed Git commit file blobs; mutable working tree excluded",
+  "source_revision": "e8dd6514810074ca00a46b628938f4236637ee3f"
+}

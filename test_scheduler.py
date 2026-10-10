@@ -1,0 +1,192 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation import Coordinator
+from device_agent import MultiAgent, load_config
+from scheduler import (
+    Scheduler, SchedulerError, report_delay, retry_delay, validate_event,
+)
+from test_automation import MemoryClient, MemoryNetwork, PumpingTransport
+
+
+class SchedulerTest(unittest.TestCase):
+    def test_deterministic_path_error_uses_six_hour_retry(self):
+        self.assertEqual(
+            retry_delay("case-insensitive path collision: 'A' and 'a'"), 21600
+        )
+        self.assertEqual(retry_delay("offline"), 300)
+
+    def test_approval_reports_keep_collection_pending(self):
+        self.assertEqual(report_delay("approval-required"), 30)
+        self.assertEqual(report_delay("approval-expired"), 30)
+        self.assertEqual(report_delay("approval-stale"), 1)
+        self.assertEqual(report_delay("partial"), 1)
+        self.assertIsNone(report_delay("converged"))
+
+    def event(self):
+        return {
+            "version": 2,
+            "id": "a" * 32,
+            "device": "phone",
+            "collection": "downloads",
+            "created_at": 100,
+            "changes": [{"path": "photo.jpg", "action": "upsert"}],
+        }
+
+    def manifest(self):
+        return {
+            "version": 1,
+            "id": "a" * 32,
+            "source": "agent-phone",
+            "destination": "coordinator",
+            "path": f"events/phone/downloads/{'a' * 32}.json",
+            "size": 1,
+            "sha256": hashlib.sha256(b"x").hexdigest(),
+        }
+
+    def test_valid_event_is_routed_to_collection(self):
+        self.assertEqual(
+            validate_event(self.event(), self.manifest(), {"downloads"}, now=100),
+            ("downloads", [{"path": "photo.jpg", "action": "upsert"}]),
+        )
+
+    def test_v12_event_is_safely_consumed_without_scheduling_a_full_scan(self):
+        event = self.event()
+        event["version"] = 1
+        event.pop("changes")
+        self.assertEqual(
+            validate_event(event, self.manifest(), {"downloads"}, now=100),
+            ("downloads", []),
+        )
+
+    def test_wrong_source_and_unknown_collection_are_rejected(self):
+        manifest = self.manifest()
+        manifest["source"] = "agent-laptop"
+        with self.assertRaisesRegex(SchedulerError, "route"):
+            validate_event(self.event(), manifest, {"downloads"}, now=100)
+        with self.assertRaisesRegex(SchedulerError, "target"):
+            validate_event(self.event(), self.manifest(), {"pictures"}, now=100)
+
+    def test_pending_collection_survives_restart_and_keeps_priority(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            scheduler = Scheduler(
+                object(), work, ["downloads", "pictures", "documents"]
+            )
+            scheduler.schedule_paths("documents", ["z.txt"], 1)
+            scheduler.schedule_paths("downloads", ["a.txt"], 1)
+            self.assertEqual(
+                scheduler.ready(now=2), ["downloads", "documents"]
+            )
+            scheduler.close()
+
+            restarted = Scheduler(
+                object(), work, ["downloads", "pictures", "documents"]
+            )
+            try:
+                self.assertEqual(
+                    restarted.ready(now=2), ["downloads", "documents"]
+                )
+                restarted.complete_paths("downloads", ["a.txt"])
+                self.assertEqual(restarted.pending(), ["documents"])
+            finally:
+                restarted.close()
+
+    def test_path_batches_grow_without_losing_pending_work(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            scheduler = Scheduler(object(), Path(temporary), ["pictures"])
+            try:
+                paths = [f"photo-{index:03}.jpg" for index in range(90)]
+                scheduler.schedule_paths("pictures", paths, 1)
+                first = scheduler.next_paths("pictures", now=2)
+                self.assertEqual(len(first), 10)
+                scheduler.complete_paths("pictures", first)
+                second = scheduler.next_paths("pictures", now=2)
+                self.assertEqual(len(second), 10)
+                scheduler.complete_paths("pictures", second)
+                third = scheduler.next_paths("pictures", now=2)
+                self.assertEqual(len(third), 50)
+                scheduler.complete_paths("pictures", third)
+                self.assertEqual(len(scheduler.next_paths("pictures", now=2)), 20)
+            finally:
+                scheduler.close()
+
+    def test_large_delete_burst_reaches_the_guard_in_one_batch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            scheduler = Scheduler(object(), Path(temporary), ["documents"])
+            try:
+                changes = [
+                    {"path": f"old-{index:03}.txt", "action": "delete"}
+                    for index in range(101)
+                ]
+                scheduler.schedule_paths("documents", changes, 1)
+                self.assertEqual(
+                    len(scheduler.next_paths("documents", now=2)), 101
+                )
+            finally:
+                scheduler.close()
+
+    def test_watcher_event_runs_automatic_direct_cycle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            network = MemoryNetwork()
+            agents = []
+            for device, peer in (("laptop", "phone"), ("phone", "laptop")):
+                root = base / device / "downloads"
+                root.mkdir(parents=True)
+                (root / "same.txt").write_text("same\n", encoding="utf-8")
+                config = base / device / "config.json"
+                config.write_text(json.dumps({
+                    "version": 1,
+                    "device": device,
+                    "peer": peer,
+                    "collections": {
+                        "downloads": {
+                            "root": str(root),
+                            "mode": "direct",
+                            "exclude": [],
+                        }
+                    },
+                }), encoding="utf-8")
+                agents.append(MultiAgent(
+                    load_config(config), base / device / "work",
+                    MemoryClient(network), allow_apply=True,
+                ))
+            try:
+                transport = PumpingTransport(network, agents)
+                scheduler = Scheduler(
+                    transport, base / "coordinator", ["downloads"], timeout=5
+                )
+                Coordinator(
+                    transport, base / "coordinator", "downloads", timeout=5
+                ).baseline()
+                for agent in agents:
+                    agent.handlers["downloads"].scan = lambda: self.fail(
+                        "incremental cycle attempted a full scan"
+                    )
+
+                phone_file = base / "phone" / "downloads" / "new.txt"
+                phone_file.write_text("from phone\n", encoding="utf-8")
+                events = agents[1].publish_changes()
+                self.assertEqual([event["collection"] for event in events], ["downloads"])
+                self.assertEqual(scheduler.receive_events(), {"downloads"})
+
+                paths = scheduler.next_paths("downloads")
+                self.assertEqual(paths, ["new.txt"])
+                report = scheduler.cycle("downloads", paths)
+                self.assertEqual(report["status"], "converged")
+                self.assertEqual(
+                    (base / "laptop" / "downloads" / "new.txt").read_text(),
+                    "from phone\n",
+                )
+                scheduler.close()
+            finally:
+                for agent in agents:
+                    agent.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

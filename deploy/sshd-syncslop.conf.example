@@ -1,0 +1,13 @@
+# Example only. Review with your OpenSSH administrator before installation.
+# The existing account/group and authorized_keys file must already exist.
+# Host /srv/syncslop-sftp/queue is /queue within this chroot.
+# Chroot and all ancestors require root ownership with no group/other writes.
+Match User syncslop-sftp
+    ChrootDirectory /srv/syncslop-sftp
+    ForceCommand internal-sftp -d /
+    AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    AuthenticationMethods publickey
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    DisableForwarding yes
+    PermitTTY no

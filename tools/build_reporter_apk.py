@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Build the optional Android helper from explicit SDK and public trust inputs."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sdk', type=Path, required=True, help='Android SDK containing the selected platform and build tools')
+    parser.add_argument('--public-key', type=Path, required=True, help='External JSON RSA agent-release public key')
+    parser.add_argument('--build-tools', default='35.0.0')
+    parser.add_argument('--platform', default='android-35')
+    parser.add_argument('--keystore', type=Path, help='Existing external APK signing keystore; omit for an unsigned build')
+    parser.add_argument('--password-file', type=Path, help='External keystore password file')
+    parser.add_argument('--alias', default='syncslop')
+    parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'dist/syncslop-reporter.apk')
+    args = parser.parse_args()
+    source = Path(__file__).resolve().parents[1]
+    if bool(args.keystore) != bool(args.password_file):
+        parser.error('Pass both --keystore and --password-file for a signed APK')
+    for path in (args.keystore, args.password_file):
+        if path and path.resolve().is_relative_to(source):
+            parser.error('Keep APK signing credentials outside the source tree')
+    key = json.loads(args.public_key.read_bytes())
+    if not isinstance(key, dict) or type(key.get('e')) is not int or not re.fullmatch('[0-9a-fA-F]{512,}', str(key.get('n'))):
+        parser.error('Expected a JSON RSA public key with n and e')
+    build_tools = args.sdk / 'build-tools' / args.build_tools
+    android = args.sdk / 'platforms' / args.platform / 'android.jar'
+    for path in (android, *(build_tools / name for name in ('aapt2', 'd8', 'zipalign', 'apksigner'))):
+        if not path.is_file():
+            parser.error('Missing SDK input: ' + str(path))
+    env = {**os.environ, 'JAVA_TOOL_OPTIONS': '-Xmx256m'}
+    def run(*command, **kwargs):
+        subprocess.run([str(value) for value in command], check=True, env=env, **kwargs)
+    with tempfile.TemporaryDirectory(prefix='syncslop-apk-') as temporary:
+        work = Path(temporary)
+        assets = work / 'assets'
+        assets.mkdir()
+        for name in ('resource_report.py', 'device_manager.py'):
+            shutil.copy2(source / name, assets / name)
+        (assets / 'release_key.json').write_text(json.dumps(key))
+        shutil.copy2(source / 'LICENSE', assets / 'LICENSE')
+        run(build_tools / 'aapt2', 'compile', '--dir', source / 'android/res', '-o', work / 'resources.zip')
+        run(build_tools / 'aapt2', 'link', '-o', work / 'unsigned.apk', '-I', android,
+            '--manifest', source / 'android/AndroidManifest.xml', '-A', assets, work / 'resources.zip')
+        classes = work / 'classes'
+        classes.mkdir()
+        run('javac', '-encoding', 'UTF-8', '--release', '8', '-classpath', android, '-d', classes,
+            *sorted((source / 'android/src').rglob('*.java')))
+        dex = work / 'dex'
+        dex.mkdir()
+        run(build_tools / 'd8', '--min-api', '26', '--lib', android, '--output', dex, *sorted(classes.rglob('*.class')))
+        with zipfile.ZipFile(work / 'unsigned.apk', 'a', zipfile.ZIP_DEFLATED) as bundle:
+            bundle.write(dex / 'classes.dex', 'classes.dex')
+        run(build_tools / 'zipalign', '-f', '-p', '4', work / 'unsigned.apk', work / 'aligned.apk')
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        if args.keystore:
+            run(build_tools / 'apksigner', 'sign', '--ks', args.keystore, '--ks-key-alias', args.alias,
+                '--ks-pass', 'file:' + str(args.password_file), '--out', args.output, work / 'aligned.apk')
+            run(build_tools / 'apksigner', 'verify', '--verbose', args.output)
+        else:
+            shutil.copy2(work / 'aligned.apk', args.output)
+        badging = subprocess.check_output([str(build_tools / 'aapt2'), 'dump', 'badging', str(args.output)], env=env, text=True)
+        package = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.MULTILINE)
+        if not package:
+            raise RuntimeError('Could not read the actual APK version')
+        metadata = {'package': package[1], 'version_code': int(package[2]), 'version_name': package[3],
+                    'download_path': '/download/phone.apk', 'bytes': args.output.stat().st_size,
+                    'sha256': hashlib.sha256(args.output.read_bytes()).hexdigest(), 'signed': bool(args.keystore)}
+        args.output.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    print(json.dumps({'apk': str(args.output), **metadata}))
+
+
+if __name__ == '__main__':
+    main()

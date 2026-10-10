@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "device": "phone",
+  "peer": "laptop",
+  "collections": {
+    "documents": {
+      "root": "/data/data/com.termux/files/home/example/Documents",
+      "mode": "direct",
+      "exclude": []
+    }
+  }
+}
