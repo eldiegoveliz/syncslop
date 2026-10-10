@@ -1,11 +1,14 @@
 import hashlib
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from automation import AutomationError, Coordinator
+from automation import AutomationError, Coordinator, LocalTransport
+from queue_worker import Queue
 from cloud import CloudError, file_digest
 from device_agent import MultiAgent, load_config
 from scheduler import (
@@ -15,6 +18,113 @@ from test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 
 class SchedulerTest(unittest.TestCase):
+    def test_change_event_survives_crash_after_commit_before_ack(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            transport = LocalTransport(Queue(base / "queue", shared_gid=os.getgid()))
+            event = self.event()
+            event["created_at"] = int(time.time())
+            payload = base / "event.json"
+            payload.write_text(json.dumps(event))
+            transport.send("agent-phone", "coordinator", payload,
+                           f"events/phone/downloads/{event['id']}.json")
+            pid = os.fork()
+            if pid == 0:
+                scheduler = Scheduler(transport, base / "work", ["downloads"])
+                transport.acknowledge = lambda *args: os._exit(18)
+                scheduler.receive_events()
+                os._exit(99)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 18)
+            restarted = Scheduler(transport, base / "work", ["downloads"])
+            try:
+                self.assertEqual(restarted.next_paths("downloads"), ["photo.jpg"])
+                self.assertEqual(restarted.receive_events(), {"downloads"})
+                self.assertEqual(restarted.next_paths("downloads"), ["photo.jpg"])
+                self.assertEqual(transport.manifests("coordinator"), [])
+            finally:
+                restarted.close()
+
+    def test_invalid_event_is_retained_without_blocking_valid_work(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            transport = LocalTransport(Queue(base / "queue", shared_gid=os.getgid()))
+            event = self.event()
+            event["created_at"] = int(time.time())
+            invalid = dict(event, device="laptop")
+            payload = base / "event.json"
+            payload.write_text(json.dumps(invalid))
+            manifest = transport.send("agent-phone", "coordinator", payload,
+                           f"events/phone/downloads/{event['id']}.json")
+            payload.write_text(json.dumps(event))
+            transport.send("agent-phone", "coordinator", payload,
+                           f"events/phone/downloads/{event['id']}.json")
+            scheduler = Scheduler(transport, base / "work", ["downloads"])
+            try:
+                self.assertEqual(scheduler.receive_events(), {"downloads"})
+                self.assertEqual(scheduler.next_paths("downloads"), ["photo.jpg"])
+                self.assertEqual(transport.manifests("coordinator"), [])
+                kept = scheduler.events / "rejected" / f"{manifest['id']}.json"
+                self.assertEqual(json.loads(kept.read_text()), invalid)
+                self.assertEqual(scheduler.db.execute("SELECT count(*) FROM rejected_events").fetchone()[0], 1)
+            finally:
+                scheduler.close()
+
+    def test_old_queued_event_remains_valid_after_long_offline_period(self):
+        self.assertEqual(
+            validate_event(self.event(), self.manifest(), {"downloads"}, now=200000),
+            ("downloads", [{"path": "photo.jpg", "action": "upsert"}]),
+        )
+
+    def test_change_event_survives_crash_before_pending_commit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            queue = Queue(base / "queue", shared_gid=os.getgid())
+            transport = LocalTransport(queue)
+            event = self.event()
+            event["created_at"] = int(time.time())
+            payload = base / "event.json"
+            payload.write_text(json.dumps(event))
+            transport.send("agent-phone", "coordinator", payload,
+                           f"events/phone/downloads/{event['id']}.json")
+            pid = os.fork()
+            if pid == 0:
+                scheduler = Scheduler(transport, base / "work", ["downloads"])
+                scheduler.schedule_paths = lambda *args: os._exit(17)
+                scheduler.receive_events()
+                os._exit(99)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 17)
+            self.assertEqual(len(transport.manifests("coordinator")), 1)
+            restarted = Scheduler(transport, base / "work", ["downloads"])
+            try:
+                self.assertEqual(restarted.receive_events(), {"downloads"})
+                self.assertEqual(restarted.next_paths("downloads"), ["photo.jpg"])
+                self.assertEqual(transport.manifests("coordinator"), [])
+            finally:
+                restarted.close()
+
+    def test_pending_commit_failure_keeps_the_event_for_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            transport = LocalTransport(Queue(base / "queue", shared_gid=os.getgid()))
+            event = self.event()
+            event["created_at"] = int(time.time())
+            payload = base / "event.json"
+            payload.write_text(json.dumps(event))
+            transport.send("agent-phone", "coordinator", payload,
+                           f"events/phone/downloads/{event['id']}.json")
+            scheduler = Scheduler(transport, base / "work", ["downloads"])
+            try:
+                with patch.object(scheduler, "schedule_paths", side_effect=OSError("disk full")):
+                    with self.assertRaisesRegex(OSError, "disk full"):
+                        scheduler.receive_events()
+                self.assertEqual(len(transport.manifests("coordinator")), 1)
+                self.assertEqual(scheduler.receive_events(), {"downloads"})
+                self.assertEqual(scheduler.next_paths("downloads"), ["photo.jpg"])
+            finally:
+                scheduler.close()
+
     def test_deterministic_path_error_uses_six_hour_retry(self):
         self.assertEqual(
             retry_delay("case-insensitive path collision: 'A' and 'a'"), 21600

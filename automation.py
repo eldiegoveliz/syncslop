@@ -378,7 +378,7 @@ class LocalTransport:
         db.close()
         return [self.queue.manifest_from_row(row) for row in rows]
 
-    def receive(self, manifest, destination):
+    def receive(self, manifest, destination, *, acknowledge=True):
         destination = Path(destination)
         source = self.queue.outgoing / manifest["destination"] / f"{manifest['id']}.blob"
         if not source.is_file() or source.is_symlink():
@@ -393,6 +393,11 @@ class LocalTransport:
             temporary.unlink(missing_ok=True)
             raise AutomationError("queued result failed verification")
         os.replace(temporary, destination)
+        if acknowledge:
+            self.acknowledge(manifest)
+        return destination
+
+    def acknowledge(self, manifest):
         ack = {
             "version": 1,
             "id": manifest["id"],
@@ -405,7 +410,6 @@ class LocalTransport:
         errors = self.queue.process()
         if errors:
             raise AutomationError("queue rejected acknowledgement: " + "; ".join(errors))
-        return destination
 
 
 class Coordinator:

@@ -99,15 +99,24 @@ class PumpingTransport:
             agent.process_once()
         return [manifest for manifest, _ in self.network.queues.get(destination, [])]
 
-    def receive(self, manifest, destination):
+    def receive(self, manifest, destination, *, acknowledge=True):
         transfers = self.network.queues.get(manifest["destination"], [])
         for index, (candidate, content) in enumerate(transfers):
             if candidate["id"] == manifest["id"]:
                 destination = Path(destination)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(content)
-                del transfers[index]
+                if acknowledge:
+                    del transfers[index]
                 return destination
+        raise AssertionError("result transfer missing")
+
+    def acknowledge(self, manifest):
+        transfers = self.network.queues.get(manifest["destination"], [])
+        for index, (candidate, _) in enumerate(transfers):
+            if candidate["id"] == manifest["id"]:
+                del transfers[index]
+                return
         raise AssertionError("result transfer missing")
 
 

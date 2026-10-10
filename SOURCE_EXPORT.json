@@ -3,9 +3,10 @@
     {
       "changes": [
         "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
+        "reviewed-public-alpha-adaptation",
+        "crash-safe-event-delivery"
       ],
-      "export_sha256": "3ba5273956044f14633a3b10c2191c9d35c532e80f352e4b192603ab63988848",
+      "export_sha256": "caaff647256babe0cd0a6b1c8c69864cb3aaa8a55dfbd4dc4c81b118b312b04d",
       "origin": "reviewed-source",
       "path": "automation.py",
       "source_sha256": "77458c6c92427c5534bcff9fcf0439bffbac6651a60cbea193d562367d68718b"
@@ -140,9 +141,10 @@
     },
     {
       "changes": [
-        "transient-copy-retry-five-seconds"
+        "transient-copy-retry-five-seconds",
+        "crash-safe-event-delivery"
       ],
-      "export_sha256": "3a0ce0d83f0564df6e4ff4597a51f8ea45d930fbe07ab0d6585d4df990f6f646",
+      "export_sha256": "16ced4aac3bb89c45083f042ac55f02723f692cbec84d1607e571ae9ff5d8ac4",
       "origin": "reviewed-source",
       "path": "scheduler.py",
       "source_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c"
@@ -187,8 +189,10 @@
       "source_sha256": "0f7972d3077bed124cbdf91c5927d542f07497f586b51937e923cbd85be62fff"
     },
     {
-      "changes": [],
-      "export_sha256": "fa0e6c3b8dde9ea71cb0645cbe11c0af8eb3de5c18015ea11b5fff83fb34f9f6",
+      "changes": [
+        "crash-safe-event-delivery"
+      ],
+      "export_sha256": "fc791a56b7d2b40c56238d5caa6e3942c373fce94806df2a8e3b6f1c2cb29f62",
       "origin": "reviewed-source",
       "path": "test_automation.py",
       "source_sha256": "fa0e6c3b8dde9ea71cb0645cbe11c0af8eb3de5c18015ea11b5fff83fb34f9f6"
@@ -267,9 +271,10 @@
     },
     {
       "changes": [
-        "transient-copy-retry-five-seconds"
+        "transient-copy-retry-five-seconds",
+        "crash-safe-event-delivery"
       ],
-      "export_sha256": "97093d29d5c88b83bad5d42219c03d71fff4bf97c6bd5e2363dd723306cbf20f",
+      "export_sha256": "38bdaeb2182481bffc349a0364a2447378f0b6935df125a890d7c340d2ceea85",
       "origin": "reviewed-source",
       "path": "test_scheduler.py",
       "source_sha256": "8ba26488d7841a07a8015c114c10d85168bff083e49082290a478f980dda9c65"

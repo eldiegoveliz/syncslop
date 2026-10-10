@@ -62,7 +62,7 @@ def validate_event(value, manifest, collections, now=None):
         raise SchedulerError("change event route is invalid")
     created_at = value["created_at"]
     now = int(time.time()) if now is None else now
-    if type(created_at) is not int or created_at > now + 60 or created_at < now - 86400:
+    if type(created_at) is not int or created_at < 0 or created_at > now + 60:
         raise SchedulerError("change event timestamp is invalid")
     if value["version"] == 1:
         return collection, []
@@ -99,6 +99,7 @@ class Scheduler:
         os.chmod(self.events, 0o700)
 
         self.db = sqlite3.connect(self.work / "scheduler.sqlite")
+        self.db.execute("PRAGMA synchronous=FULL")
         with self.db:
             self.db.executescript(
                 """CREATE TABLE IF NOT EXISTS pending_paths (
@@ -114,6 +115,11 @@ class Scheduler:
                    CREATE TABLE IF NOT EXISTS batch_state (
                        collection TEXT PRIMARY KEY,
                        step INTEGER NOT NULL DEFAULT 0
+                   );
+                   CREATE TABLE IF NOT EXISTS rejected_events (
+                       id TEXT PRIMARY KEY,
+                       reason TEXT NOT NULL,
+                       rejected_at INTEGER NOT NULL
                    );"""
             )
 
@@ -245,7 +251,7 @@ class Scheduler:
             if len(parts) != 4:
                 raise SchedulerError("change event path is invalid")
             local = self.events / f"{manifest['id']}.json"
-            self.transport.receive(manifest, local)
+            self.transport.receive(manifest, local, acknowledge=False)
             try:
                 if local.stat().st_size > 1024 * 1024:
                     raise SchedulerError("change event exceeds 1 MiB")
@@ -254,6 +260,23 @@ class Scheduler:
                 if changes:
                     self.schedule_paths(collection, changes, time.time() + debounce)
                     changed.add(collection)
+                self.transport.acknowledge(manifest)
+            except (SchedulerError, CloudError, ValueError, TypeError) as error:
+                # Retain invalid input durably without blocking valid queued events.
+                rejected = self.events / "rejected"
+                rejected.mkdir(mode=0o700, exist_ok=True)
+                os.replace(local, rejected / local.name)
+                directory = os.open(rejected, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+                with self.db:
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO rejected_events VALUES (?,?,?)",
+                        (manifest["id"], str(error), int(time.time())),
+                    )
+                self.transport.acknowledge(manifest)
             finally:
                 local.unlink(missing_ok=True)
         return changed
