@@ -103,16 +103,46 @@ class PeerWatchTests(unittest.TestCase):
             for index in range(25): lab.write('a',f'initial-{index}',str(index).encode())
             a=lab.engines['a']; a.start_watching(); a.scan_once(max_entries=1)
             lab.write('a','new-during-inventory',b'new event')
+            # Durable inventory work has an entry budget, not the native
+            # notification deadline: Windows can take over five seconds to
+            # capture these files while the event remains safely queued.
+            for _ in range(100):
+                a.process_events(timeout=.01,max_entries=2)
+                if not a._scans and not a.store.db.execute('SELECT 1 FROM dirty_paths').fetchone(): break
+            else: self.fail('Bounded inventory did not finish: '+repr(a.progress))
             deadline=time.monotonic()+5
             while time.monotonic()<deadline:
                 a.process_events(timeout=.01,max_entries=2)
                 if a.store.heads('shared','new-during-inventory') and not a._scans and not a.store.db.execute('SELECT 1 FROM dirty_paths').fetchone(): break
-            self.assertEqual(a.store.heads('shared','new-during-inventory')[0]['kind'],'file')
+            heads=a.store.heads('shared','new-during-inventory')
+            self.assertTrue(heads,{'progress':a.progress,'dirty':list(a.store.db.execute('SELECT path FROM dirty_paths'))})
+            self.assertEqual(heads[0]['kind'],'file')
             # Drain capture-generated events before checking the actual idle path.
             for _ in range(8): a.process_events(timeout=.01,max_entries=100)
             with patch.object(a,'_walk',side_effect=AssertionError('idle inventory')), \
                  patch.object(a.store,'capture',side_effect=AssertionError('idle hash')):
                 for _ in range(5): self.assertEqual(a.process_events(timeout=.02),{})
+
+    def test_event_during_path_inventory_replays_the_newer_dirty_generation(self):
+        with laboratory() as lab:
+            for name in ('first','second'): lab.write('a','nested/'+name,b'old')
+            lab.scan('a')
+            a=lab.engines['a']; watcher=a.start_watching()
+            event=a.platform.WatchEvent(lab.root/'a'/'files','nested','change',True)
+            with patch.object(watcher,'poll',return_value=[event]):
+                a.process_events(max_entries=2)
+                observed=next(path for path in a._scans['shared']['seen'] if path!='nested')
+                generation=a.store.db.execute('SELECT epoch FROM dirty_paths WHERE path=?',('nested',)).fetchone()[0]
+                lab.write('a',observed,b'updated')
+                a.process_events(max_entries=2)
+                self.assertNotEqual(generation,a.store.db.execute('SELECT epoch FROM dirty_paths WHERE path=?',('nested',)).fetchone()[0])
+                self.assertEqual(a.store.heads('shared',observed)[0]['digest'],hashlib.sha256(b'old').hexdigest())
+            with patch.object(watcher,'poll',return_value=[]):
+                for _ in range(20):
+                    a.process_events(max_entries=2)
+                    if not a._scans and not a.store.db.execute('SELECT 1 FROM dirty_paths').fetchone(): break
+                else: self.fail('Dirty inventory did not finish: '+repr(a.progress))
+            self.assertEqual(a.store.heads('shared',observed)[0]['digest'],hashlib.sha256(b'updated').hexdigest())
 
 
 if __name__=='__main__': unittest.main()

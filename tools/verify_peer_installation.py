@@ -108,6 +108,173 @@ def fail(action):
     raise AssertionError('Unsafe input was accepted')
 
 
+def verify_first_install_recovery(root, source, private, public):
+    """Fail the real foreground CLI, then retry a changed signed installer."""
+    home = root / 'interrupted-home'; home.mkdir()
+    config = installer.InstallConfig(home=home, startup=False, open_browser=False)
+    state = config.state_dir
+    old = root / 'failed-first-source'
+    shutil.copytree(source, old)
+    (old / 'peer_installer.py').write_bytes((old / 'peer_installer.py').read_bytes() + b'\n# first bootstrap fixture\n')
+    app = old / 'peer_app.py'
+    text = app.read_text()
+    trigger = '    config = load_config(args.config)\n'
+    assert text.count(trigger) == 1
+    secret = 'SECRET_FOREGROUND_FIXTURE /private/storage/token.txt credential=fixture-secret'
+    injection = ("    if args.action == 'start':\n"
+        f"        print({secret!r}, file=sys.stderr)\n"
+        f"        raise PermissionError({secret!r})\n")
+    text = text.replace(trigger, trigger + injection, 1)
+    app.write_text(text)
+    line = text[:text.index('        raise PermissionError(')].count('\n') + 1
+    first = installer.build_bundle(old, root / 'failed-first.zip', private, public, 1)
+    try:
+        installer.install_bundle(config, first['bundle_path'], first['metadata_path'], public)
+    except installer.InstallError as error:
+        expected = {'peer_runtime_error': 'PermissionError', 'peer_runtime_file': 'peer_app.py',
+            'peer_runtime_line': line}
+        assert error.diagnostic == expected, error.diagnostic
+        exported = installer.encoded({'error': str(error), **error.diagnostic})
+        assert b'SECRET_FOREGROUND_FIXTURE' not in exported and b'/private/' not in exported
+        assert b'fixture-secret' not in exported and secret not in repr(error.__dict__)
+    else:
+        raise AssertionError('The actual foreground CLI failure was accepted')
+    assert not (state / 'installation.json').exists() and not (state / 'activation.json').exists()
+    assert not (state / 'peer/runtime.log').exists()
+    for path in state.rglob('*'):
+        if path.is_file() and path.relative_to(state).parts[0] != 'releases':
+            assert secret.encode() not in path.read_bytes(), 'Foreground stderr was persisted'
+    # Reject messages, arbitrary source paths, unknown exception names and
+    # unbounded locations, even when stderr otherwise resembles the CLI record.
+    for record in (
+            'Syncslop could not finish: CredentialError at peer_app.py:7',
+            'Syncslop could not finish: RuntimeError at peer_unknown.py:7',
+            'Syncslop could not finish: RuntimeError at /private/peer_app.py:7',
+            'Syncslop could not finish: RuntimeError at ../peer_app.py:7',
+            'Syncslop could not finish: RuntimeError at peer_app.py:0',
+            'Syncslop could not finish: RuntimeError at peer_app.py:100001',
+            'Syncslop could not finish: RuntimeError at peer_app.py:1000000',
+            'Syncslop could not finish: RuntimeError at peer_app.py:7 ' + secret,
+            'RuntimeError: ' + secret):
+        assert installer._runtime_diagnostic(record.encode()) == {}
+    for error_class, name in (('AttributeError', 'peer_app.py'), ('NotImplementedError', 'peer_platform.py'),
+            ('UnsafePath', 'peer_platform.py'), ('StaleFile', 'peer_platform.py'), ('LockBusy', 'peer_platform.py'),
+            ('PeerError', 'peer_store.py'), ('InstallError', 'peer_installer.py')):
+        record = f'Syncslop could not finish: {error_class} at {name}:100000'
+        assert installer._runtime_diagnostic(record.encode()) == {'peer_runtime_error': error_class,
+            'peer_runtime_file': name, 'peer_runtime_line': 100000}
+    saved = installer._read(state / 'device.json')
+    identity = saved['device_id']
+    shared = Path(saved['collections'][0]['root']) / 'retained.txt'
+    shared.write_bytes(b'bytes retained after failed first activation\n')
+    legacy = home / '.syncslop/legacy-marker.json'
+    legacy.parent.mkdir()
+    legacy.write_bytes(b'{"legacy_worker":"untouched"}\n')
+    old_launcher = (state / 'launcher/peer_installer.py').read_bytes()
+    assert old_launcher == (old / 'peer_installer.py').read_bytes()
+    retry_source = root / 'retry-source'
+    shutil.copytree(source, retry_source)
+    (retry_source / 'peer_installer.py').write_bytes((retry_source / 'peer_installer.py').read_bytes() + b'\n# repaired bootstrap fixture\n')
+    retry = installer.build_bundle(retry_source, root / 'retry.zip', private, public, 2)
+    snapshot = {p.relative_to(state): p.read_bytes() for p in state.rglob('*') if p.is_file()}
+    other_keys = root / 'other-release-key'; other_keys.mkdir()
+    other_private, other_public = keypair(other_keys)
+    wrong = installer.build_bundle(retry_source, root / 'wrong-trust.zip', other_private, other_public, 2)
+    fail(lambda: installer.install_bundle(config, wrong['bundle_path'], wrong['metadata_path'], other_public))
+    fail(lambda: installer.install_bundle(config, retry['bundle_path'], retry['metadata_path'], other_public))
+    assert snapshot == {p.relative_to(state): p.read_bytes() for p in state.rglob('*') if p.is_file()}
+    assert shared.read_bytes() == b'bytes retained after failed first activation\n'
+    assert legacy.read_bytes() == b'{"legacy_worker":"untouched"}\n'
+    unowned = installer.InstallConfig(home=root / 'unowned-home', startup=False, open_browser=False)
+    unowned.state_dir.mkdir(parents=True)
+    (unowned.state_dir / 'keep.txt').write_bytes(b'unowned private storage')
+    fail(lambda: installer.install_bundle(unowned, retry['bundle_path'], retry['metadata_path'], public))
+    assert sorted(p.name for p in unowned.state_dir.iterdir()) == ['keep.txt']
+    assert (unowned.state_dir / 'keep.txt').read_bytes() == b'unowned private storage'
+    try:
+        installed = installer.install_bundle(config, retry['bundle_path'], retry['metadata_path'], public)
+        assert installed['running'] and installed['version'] == 2 and installed['device_id'] == identity
+        recovered_config = installer._read(state / 'device.json')
+        assert all(recovered_config[name] == value for name, value in saved.items()
+            if name not in ('peer_port', 'dashboard_port'))
+        new_launcher = (state / 'launcher/peer_installer.py').read_bytes()
+        assert new_launcher == (retry_source / 'peer_installer.py').read_bytes() and new_launcher != old_launcher
+        assert shared.read_bytes() == b'bytes retained after failed first activation\n'
+        assert legacy.read_bytes() == b'{"legacy_worker":"untouched"}\n'
+        capture(state, b'recovered watcher captured exact bytes', 'recovered.txt')
+        later = root / 'later-source'; shutil.copytree(retry_source, later)
+        (later / 'peer_installer.py').write_bytes(new_launcher + b'\n# later stable launcher fixture\n')
+        release3 = installer.build_bundle(later, root / 'later.zip', private, public, 3)
+        manifest_path = state / 'installation.json'
+        manifest = manifest_path.read_bytes()
+        pid = installer.control(state, 'status')['pid']
+        # Model a first activation interrupted while its real worker is live.
+        manifest_path.unlink()
+        try:
+            fail(lambda: installer.install_bundle(config, release3['bundle_path'], release3['metadata_path'], public))
+            assert (state / 'launcher/peer_installer.py').read_bytes() == new_launcher
+        finally:
+            installer._write(manifest_path, manifest)
+        assert installer.control(state, 'status')['pid'] == pid
+        # A retry reaches its real installation lock with no active pointer.
+        # Another lock owner activates before that retry can acquire the lock.
+        installer.control(state, 'stop')
+        manifest_path.unlink()
+        ready = root / 'retry-waiting-for-lock'
+        child = None
+        script = '''import importlib.util,json,sys
+from contextlib import contextmanager
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('race_installer',sys.argv[6])
+module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
+original_lock=module._lock
+@contextmanager
+def observed_lock(state):
+    Path(sys.argv[1]).write_bytes(b'waiting')
+    with original_lock(state):
+        yield
+module._lock=observed_lock
+config=module.InstallConfig(home=Path(sys.argv[2]),startup=False,open_browser=False)
+print(json.dumps(module.install_bundle(config,sys.argv[3],sys.argv[4],sys.argv[5])))
+'''
+        try:
+            with installer._lock(state):
+                child = subprocess.Popen([sys.executable, '-B', '-c', script, str(ready), str(home),
+                    release3['bundle_path'], release3['metadata_path'], str(public), str(HERE / 'peer_installer.py')],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                eventually(ready.is_file)
+                assert child.poll() is None
+                assert (state / 'launcher/peer_installer.py').read_bytes() == new_launcher, 'Retry rewrote launcher before lock'
+                installer._write(manifest_path, manifest)
+                concurrent = installer._manifest(state)
+                installer._app(state, concurrent, 'start')
+                assert installer._probe(state, concurrent)['running']
+            output, _ = child.communicate(timeout=45)
+            assert child.returncode == 0, 'The real signed retry child failed'
+            updated = json.loads(output)
+        finally:
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill(); child.wait()
+            if not manifest_path.exists():
+                installer._write(manifest_path, manifest)
+        assert updated['running'] and updated['version'] == 3 and updated['device_id'] == identity
+        assert (state / 'launcher/peer_installer.py').read_bytes() == new_launcher
+        assert shared.read_bytes() == b'bytes retained after failed first activation\n'
+        assert legacy.read_bytes() == b'{"legacy_worker":"untouched"}\n'
+    finally:
+        if (state / 'installation.json').exists():
+            installer.control(state, 'stop')
+    return {'foreground_cli_diagnostic_redacted': True, 'signed_interrupted_first_install_recovered': True,
+        'interrupted_install_wrong_trust_rejected': True, 'interrupted_install_unowned_state_rejected': True,
+        'interrupted_live_worker_preserved': True, 'active_stable_launcher_preserved': True,
+        'concurrent_activation_preserves_stable_launcher': True,
+        'interrupted_identity_files_legacy_marker_preserved': True}
+
+
 
 def verify_android(root, args, bundle, metadata, public):
     """Build the actual APK and exercise its typed Python installer API."""
@@ -172,6 +339,7 @@ def verify(root, args):
     private, public = keypair(root)
     key = installer._key(public)
     (source / 'peer_release_key.json').write_bytes(installer.encoded(key))
+    recovery = verify_first_install_recovery(root, source, private, public)
     home = root / 'home'
     home.mkdir()
     config = installer.InstallConfig(home=home, startup=False, open_browser=False)
@@ -290,7 +458,7 @@ def verify(root, args):
     installer.control(state, 'stop')
     assert not installer.control(state, 'status')['running']
     android = verify_android(root, args, release2['bundle_path'], release2['metadata_path'], public) if args.android_sdk else {}
-    return {**android, 'real_install': True, 'native_watcher_bytes': True, 'restart': True,
+    return {**android, **recovery, 'real_install': True, 'native_watcher_bytes': True, 'restart': True,
         'rsa_signed_update': True, 'acknowledgment_barrier': True, 'failed_start_restored': True, 'failed_backend_restored': True,
         'explicit_rollback': True, 'stable_device_identity': True, 'held_plan_preserved': True,
         'existing_folder_migration_blocked': True, 'termux_boot_rendered': True, 'linux_startup_verified': True, 'read_only_install_plan': True,

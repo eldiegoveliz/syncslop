@@ -32,7 +32,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
     String runtimeFile=report.optString("peer_runtime_file","");
     int runtimeLine=Math.max(0,Math.min(100000,report.optInt("peer_runtime_line",0)));
     if(!runtimeFile.matches("peer_[a-z_]{1,32}\\.py|network_setup\\.py"))runtimeFile="";
-    if(runtime.matches("SyntaxError|IndentationError|ImportError|ModuleNotFoundError|PermissionError|FileNotFoundError|JSONDecodeError|ValueError|TypeError|KeyError|OSError|TimeoutError|RuntimeError|Exception"))message+=" ["+runtime+(runtimeFile.isEmpty()||runtimeLine==0?"":" at "+runtimeFile+":"+runtimeLine)+"]";
+    if(runtime.matches("SyntaxError|IndentationError|ImportError|ModuleNotFoundError|PermissionError|FileNotFoundError|JSONDecodeError|ValueError|TypeError|KeyError|AttributeError|NotImplementedError|OSError|TimeoutError|RuntimeError|UnsafePath|StaleFile|LockBusy|PeerError|InstallError|Exception"))message+=" ["+runtime+(runtimeFile.isEmpty()||runtimeLine==0?"":" at "+runtimeFile+":"+runtimeLine)+"]";
     prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",message).apply();return;
    }
    JSONObject result=report.getJSONObject("peer_result");

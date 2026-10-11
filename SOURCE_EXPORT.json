@@ -9,9 +9,10 @@
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier",
         "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
-        "Isolate native installer inbox modules and compare actual PowerShell parent environments"
+        "Isolate native installer inbox modules and compare actual PowerShell parent environments",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "a6d339645cdacce0695b2173cc468576c7c05fc25088310c5a2ef3aab8dd0aa5",
+      "export_sha256": "54973d4ab75bb5b1a7f03d64d5e6bdf71e85dcdaf2cedbd3a225b4b771d250ad",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -64,9 +65,10 @@
     {
       "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "fb0c586cff87fee7e5668be9db0597336c3639882e11dd07ccbffa626f60886c",
+      "export_sha256": "be3e8780ae2e0b12f6a46dfa5be3551d1a40a9581af73fd8f7406f83a0c2f815",
       "origin": "reviewed-source",
       "path": "android/AndroidManifest.xml",
       "source_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f"
@@ -109,9 +111,10 @@
     {
       "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "32e58349e26ec36d661a301f497814d0e227d2859126ad6186f8a1f82ef0fb7d",
+      "export_sha256": "567acdda5590936a6d9b564e932855f869f448aecc6807b3ce5b076f3337a400",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxAccess.java",
       "source_sha256": "ea9b1efa5235adfb220764ae8effaa0d7344f26c84c97c7468bbf3ed4b991e10"
@@ -120,9 +123,10 @@
       "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
-        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "33681a21fcf7fce44233952f664fb9bb7174c833699d68fd8f976e9af275b2e8",
+      "export_sha256": "dafe400bfe704091f46cd681d99f03299ca24ecc526c212b0d6b8af1db7788e6",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxResult.java",
       "source_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47"
@@ -254,9 +258,10 @@
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
-        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "3cc15465d765634f8c27fc2d644ca455407e9cdf11b89f9c4c6925fde1487208",
+      "export_sha256": "beab5eb3704aff530f84bc0b8e18f2a8136b5ba4c5c37b789e0b09343569dbd7",
       "origin": "reviewed-new-source",
       "path": "docs/device-peer-setup.md",
       "source_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4"
@@ -500,9 +505,10 @@
         "device-peer-runtime-and-native-platform-proof",
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "5a1c1b6d24714a59fb944de4beee7c22e1be709a844b215f12bfc16df9253e4b",
+      "export_sha256": "d3c21572ef56088c54a2c7521005b119238c383317816169841c6a6346de466b",
       "origin": "reviewed-new-source",
       "path": "peer_installer.py",
       "source_sha256": "3008618911642a7ad277bacaf4abfd59e9816dd8f33cf37bd213a8abead632bb"
@@ -528,9 +534,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "208c7ff4afaf19bfe8c60b5d1589b29eeb5619078fc76764e93f622f8656dabd",
+      "export_sha256": "5683a9836ad99c44a87cbad1e33df733cef98360994fd203c6090b9e2a2dcfaf",
       "origin": "reviewed-new-source",
       "path": "peer_platform.py",
       "source_sha256": "760c75df53b9ba604b8079b2966923dabd5bf04027fd942232eaf04ce372cec6"
@@ -768,9 +775,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "bb16b7c49421d50174c1e8b7a4e042068f32783662452a28ad7d7d6102be28a2",
+      "export_sha256": "77849dcb4f16a5d99146b9db04577927d494e0d83cac14072e0ec00d85b44683",
       "origin": "reviewed-new-source",
       "path": "test_peer_platform.py",
       "source_sha256": "313ed6cd9911c33082cb4131e951b83a9d2bf9ffa00edf9cb8eb9a421400da21"
@@ -795,9 +803,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "b408c10e981db0df5912eb5ec0c6ac78bf55544c2616af6f31033e3972e68c1d",
+      "export_sha256": "815571428233f740c3bf889d7f0d56e7afa43f33f5b225a343333df1cbbb4bd9",
       "origin": "reviewed-new-source",
       "path": "test_peer_watch.py",
       "source_sha256": "b408c10e981db0df5912eb5ec0c6ac78bf55544c2616af6f31033e3972e68c1d"
@@ -1005,10 +1014,20 @@
     },
     {
       "changes": [
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "e25c47a2094c61712c42dd94a9eed7282413507c45b9661b9b74c66ce5af71be",
+      "export_sha256": "8981533d529f7bbc61a6415d4ace3be4c3fd3f12b50ead332736de42e35219e3",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_parent_permissions.py",
+      "source_sha256": "8981533d529f7bbc61a6415d4ace3be4c3fd3f12b50ead332736de42e35219e3"
+    },
+    {
+      "changes": [
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
+      ],
+      "export_sha256": "ebf2a94612c6adbe7a5fa430d8547ec7573312d3ce6b5b8f12a39127f236b101",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_android.py",
       "source_sha256": "5c69f1ab08fa555d54850fd724d03cb2cf89ea50a85d60aad654ee06d3fc15fa"
@@ -1025,9 +1044,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
       ],
-      "export_sha256": "c414fd76ea3d02871c9fd3de8c4b362455b5066a7683b0f4b3e9d08ba9e15f45",
+      "export_sha256": "ae4594d150b218479bd6e7423e2c1df0e9437329674cfb15d0df89c9dc9b66fd",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_installation.py",
       "source_sha256": "95d66abbeb20376314538391b1a91f00c713ad00d67c8c72196f3c7ecb13a7b0"

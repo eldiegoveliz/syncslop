@@ -127,6 +127,7 @@ jobs:
           python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/android-test-public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-reporter-unsigned.apk
           python tools/verify_termux_helper.py --sdk "$ANDROID_HOME"
           python tools/verify_peer_android.py --sdk "$ANDROID_HOME"
+          sudo -- "$(command -v python)" tools/verify_parent_permissions.py
           python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/android-test-agent.pem" --public-key "$RUNNER_TEMP/android-test-public.json" --output dist/syncslop-agent-test.zip
           python tools/build_web_release.py
           mkdir -p "$RUNNER_TEMP/gitleaks"

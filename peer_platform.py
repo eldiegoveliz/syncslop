@@ -327,7 +327,8 @@ def _parent_guard(path, *, create_parents=False):
                     raise UnsafePath("Parent is a reparse point or not a directory")
             yield None
         else:
-            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+            # Platform-owned ancestors may allow traversal without listing.
+            flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
             descriptor = os.open(path.anchor, flags)
             handles.append(descriptor)
             for component in path.parent.parts[1:]:
@@ -339,6 +340,11 @@ def _parent_guard(path, *, create_parents=False):
                     os.mkdir(component, 0o700, dir_fd=descriptor)
                     descriptor = os.open(component, flags, dir_fd=descriptor)
                 handles.append(descriptor)
+            # O_PATH pins the chain but cannot be fsync'ed or fchmod'ed. Reopen
+            # the pinned parent itself, never its potentially replaced name.
+            descriptor = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                 dir_fd=descriptor)
+            handles.append(descriptor)
             yield descriptor
     finally:
         for handle in reversed(handles):

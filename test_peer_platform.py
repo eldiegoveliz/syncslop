@@ -278,6 +278,79 @@ class PlatformTests(TemporaryRootTests):
         else:
             self.assertEqual(paths.secrets.stat().st_mode & 0o777, 0o700)
 
+    def test_parent_guard_rejects_link_and_regular_file_ancestors(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        protected = outside / "keep.txt"
+        protected.write_bytes(b"untouched")
+        link = self.root / "linked-parent"
+        self._make_link(link, outside)
+        regular = self.root / "regular-parent"
+        regular.write_bytes(b"not a directory")
+        for parent in (link, regular):
+            with self.subTest(parent=parent.name), self.assertRaises((platform.UnsafePath, OSError)):
+                with platform._parent_guard(parent / "keep.txt", create_parents=True):
+                    self.fail("Unsafe ancestor was accepted")
+        self.assertEqual(protected.read_bytes(), b"untouched")
+        self.assertEqual(regular.read_bytes(), b"not a directory")
+
+    @unittest.skipIf(platform.WINDOWS, "POSIX directory descriptors")
+    def test_parent_guard_yields_directory_supporting_fsync_and_fchmod(self):
+        for use_path_descriptors in (True, False):
+            with self.subTest(use_path_descriptors=use_path_descriptors):
+                # Exercise the existing O_RDONLY fallback on non-Linux POSIX.
+                with patch.object(platform.os, "O_PATH", getattr(os, "O_PATH", os.O_RDONLY)
+                                  if use_path_descriptors else os.O_RDONLY, create=True):
+                    with platform._parent_guard(self.root / "file") as descriptor:
+                        opened = os.fstat(descriptor)
+                        expected = self.root.stat()
+                        self.assertEqual((opened.st_dev, opened.st_ino), (expected.st_dev, expected.st_ino))
+                        os.fsync(descriptor)
+                        os.fchmod(descriptor, 0o700)
+                self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipIf(platform.WINDOWS, "POSIX pinned directory rename")
+    def test_parent_guard_reopens_pinned_parent_after_name_swap(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        original = self.base / "original"
+        original_open = os.open
+
+        def swapped(path, flags, *args, **kwargs):
+            if path == "." and kwargs.get("dir_fd") is not None:
+                self.root.rename(original)
+                self.root.symlink_to(outside, target_is_directory=True)
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch.object(platform.os, "open", side_effect=swapped):
+            with platform._parent_guard(self.root / "created.txt") as descriptor:
+                fd = os.open("created.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o600, dir_fd=descriptor)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(b"pinned original parent")
+                os.fsync(descriptor)
+        self.assertEqual((original / "created.txt").read_bytes(), b"pinned original parent")
+        self.assertFalse((outside / "created.txt").exists())
+
+    @unittest.skipIf(platform.WINDOWS, "POSIX NOFOLLOW openat race")
+    def test_parent_guard_rejects_link_swapped_before_component_open(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        protected = outside / "keep.txt"
+        protected.write_bytes(b"untouched")
+        original_open = os.open
+
+        def swapped(path, flags, *args, **kwargs):
+            if path == self.root.name and kwargs.get("dir_fd") is not None:
+                self.root.rename(self.base / "original")
+                self.root.symlink_to(outside, target_is_directory=True)
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch.object(platform.os, "open", side_effect=swapped), self.assertRaises(OSError):
+            with platform._parent_guard(self.root / "keep.txt"):
+                self.fail("Substituted symlink was accepted")
+        self.assertEqual(protected.read_bytes(), b"untouched")
+
     @unittest.skipUnless(platform.WINDOWS, "native Windows names/sharing")
     def test_windows_case_alias_and_open_destination(self):
         secure = platform.SecureRoot(self.root)

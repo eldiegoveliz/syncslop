@@ -327,14 +327,31 @@ def _stage(state, data, version):
     return release
 
 
+def _runtime_diagnostic(stderr):
+    """Accept only the CLI's controlled exception and source-location record."""
+    diagnostic = {}
+    for row in stderr[-32768:].decode('utf-8', errors='replace').splitlines():
+        match = re.fullmatch(r'Syncslop could not finish: '
+            r'(SyntaxError|IndentationError|ImportError|ModuleNotFoundError|PermissionError|'
+            r'FileNotFoundError|JSONDecodeError|ValueError|TypeError|KeyError|OSError|'
+            r'TimeoutError|RuntimeError|AttributeError|NotImplementedError|UnsafePath|'
+            r'StaleFile|LockBusy|PeerError|InstallError|Exception) at ([a-z_]+\.py):([0-9]{1,6})', row)
+        if match and match[2] in REQUIRED and 0 < int(match[3]) <= 100000:
+            diagnostic = {'peer_runtime_error': match[1], 'peer_runtime_file': match[2],
+                'peer_runtime_line': int(match[3])}
+    return diagnostic
+
+
 def _app(state, manifest, action, *, timeout=40):
     source = _verify_installed(state, manifest['active'])
     result = subprocess.run([manifest['python'], '-B', str(source / 'peer_app.py'),
         '--config', manifest['config_file'], action], cwd=source,
         env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, timeout=timeout)
+        stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode:
-        raise InstallError('Peer runtime could not ' + action + '; its private log is retained')
+        error = InstallError('Peer runtime could not ' + action + '; its private log is retained')
+        error.diagnostic = _runtime_diagnostic(result.stderr)
+        raise error
     try:
         return json.loads(result.stdout)
     except (ValueError, TypeError):
@@ -454,7 +471,7 @@ def _first_config(config, state):
     return path
 
 
-def _bootstrap(config, key):
+def _bootstrap(config, key, bootstrap_source):
     state = _plain(config.state_dir)
     marker = state / 'bootstrap.json'
     if state.exists() and any(state.iterdir()) and not marker.exists() and not (state / 'installation.json').exists():
@@ -467,14 +484,27 @@ def _bootstrap(config, key):
     else:
         _json(marker, {'format': 1, 'package': PACKAGE, 'trusted_key': key})
     launcher = _private(state / 'launcher') / 'peer_installer.py'
-    if launcher.exists():
-        if not (state / 'installation.json').exists():
-            # An interrupted first install can reuse only its exact bootstrap.
-            if launcher.read_bytes() != Path(__file__).read_bytes():
-                raise InstallError('An interrupted installation has another launcher')
-    else:
-        _write(launcher, Path(__file__).read_bytes())
+    if not launcher.exists():
+        _write(launcher, bootstrap_source)
     return state
+
+
+def _repair_bootstrap(state, key, bootstrap_source):
+    """Repair only before activation, while holding the installation lock."""
+    if _read(state / 'bootstrap.json') != {'format': 1, 'package': PACKAGE, 'trusted_key': key}:
+        raise InstallError('Existing bootstrap trust cannot be replaced')
+    launcher = _plain(state / 'launcher/peer_installer.py')
+    if (state / 'installation.json').exists() or launcher.read_bytes() == bootstrap_source:
+        return
+    if (state / 'activation.json').exists():
+        raise InstallError('An interrupted installation still needs activation recovery')
+    if (state / 'device.json').exists():
+        saved = _read(state / 'device.json')
+        if saved.get('installer_state_dir') != str(state):
+            raise InstallError('Existing device configuration belongs to another installer')
+        if (_plain(saved['private_dir']) / 'runtime.json').exists():
+            raise InstallError('An interrupted installation still has runtime state; inspect before recovery')
+    _write(launcher, bootstrap_source)
 
 
 
@@ -518,9 +548,10 @@ def _install(config, data, key, version):
     inspection = plan_install(config)
     if inspection['blockers']:
         raise InstallError(inspection['blockers'][0])
-    state = _bootstrap(config, key)
+    state = _bootstrap(config, key, data['peer_installer.py'])
     with _lock(state):
         _recover(state)
+        _repair_bootstrap(state, key, data['peer_installer.py'])
         previous = _manifest(state) if (state / 'installation.json').exists() else None
         if previous:
             if previous['trusted_key'] != key:

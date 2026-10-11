@@ -77,6 +77,10 @@ resource report. Exception messages, log text, credentials, and browser tickets
 are excluded from these diagnostics. A reported installer error does not mean
 that Termux access needs to be enabled again.
 
+Rerunning setup after an app update can repair an interrupted first install
+using the same signed release trust. It preserves the saved device identity and
+data folder, and refuses repair while an unresolved runtime remains.
+
 The helper sends fixed typed operations through Termux's documented `RUN_COMMAND`
 intent. It passes the packaged code and bundle on IPC stdin. It does not fetch a
 program from a supplied URL. Initial installation uses the APK's signed bundle,

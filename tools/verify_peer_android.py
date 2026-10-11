@@ -354,6 +354,29 @@ def verify(args, root):
     assert 'SECRET_CHILD_EXCEPTION_FIXTURE' not in json.dumps(report)
     assert str(broken_home) not in json.dumps(report)
     summary['child_startup_error_reported_without_exception_message'] = True
+    # A failure before daemon launch has no runtime log. It must still cross
+    # the signed installer and real Java loader boundary with a safe location.
+    foreground_source = root / 'foreground-source'
+    shutil.copytree(source, foreground_source)
+    runtime = foreground_source / 'peer_app.py'
+    original = runtime.read_text()
+    needle = "    config = load_config(args.config)\n"
+    assert original.count(needle) == 1
+    runtime.write_text(original.replace(needle, needle +
+        "    if args.action == 'start':\n        raise PermissionError('SECRET_FOREGROUND_EXCEPTION_FIXTURE')\n"))
+    foreground = installer.build_bundle(foreground_source, root / 'foreground-peer.zip', private, public, version=1)
+    shutil.copy2(foreground['bundle_path'], assets / 'peer_bundle.zip')
+    shutil.copy2(foreground['metadata_path'], assets / 'peer_bundle.json')
+    invoke('handoff', 'bootstrap', program, stdin)
+    foreground_home = root / 'foreground-device-home'
+    foreground_home.mkdir()
+    report = execute(foreground_home)
+    assert report.get('peer_runtime_error') == 'PermissionError', report
+    assert report.get('peer_runtime_file') == 'peer_app.py', report
+    assert 0 < report.get('peer_runtime_line', 0) <= 100000
+    assert 'SECRET_FOREGROUND_EXCEPTION_FIXTURE' not in json.dumps(report)
+    assert str(foreground_home) not in json.dumps(report)
+    summary['foreground_startup_error_reported_without_runtime_log'] = True
     if args.build_apk:
         builder = source / 'tools/build_reporter_apk.py'
         base = [sys.executable, builder, '--sdk', args.sdk, '--public-key', public]
