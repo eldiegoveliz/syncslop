@@ -167,13 +167,31 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'python-3.13.16-embed-amd64.zip'
           Invoke-WebRequest 'https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip' -OutFile $archive
           if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297') { throw 'Embedded runtime digest mismatch' }
-          python tools/verify_windows_peer.py --embedded-archive $archive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installerLog = Join-Path $env:RUNNER_TEMP 'native-installer.log'
+          python tools/verify_windows_peer.py --embedded-archive $archive > $installerLog 2>&1
+          $installerResult = $LASTEXITCODE
+          Get-Content -LiteralPath $installerLog
+          exit $installerResult
       - name: Prove signed native GUI updates and interrupted activation recovery
         if: '!cancelled()'
-        run: python tools/verify_peer_release.py --activation-proof --native-windows
+        run: |
+          $updateLog = Join-Path $env:RUNNER_TEMP 'native-update.log'
+          python tools/verify_peer_release.py --activation-proof --native-windows > $updateLog 2>&1
+          $updateResult = $LASTEXITCODE
+          Get-Content -LiteralPath $updateLog
+          exit $updateResult
+      - name: Save native installation diagnostics immediately
+        if: '!cancelled()'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-installation-python-${{ matrix.python }}
+          path: |
+            ${{ runner.temp }}/native-installer.log
+            ${{ runner.temp }}/native-update.log
+          if-no-files-found: error
       - name: Run the device engine on native Windows
         id: device-engine
+        if: '!cancelled()'
         run: |
           $engineLog = Join-Path $env:RUNNER_TEMP 'native-engine.log'
           python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup test_peer_network -v > $engineLog 2>&1

@@ -7,9 +7,10 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Add repeatable official Headscale enrollment verification to Linux and Windows checks",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
-        "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier"
+        "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier",
+        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics"
       ],
-      "export_sha256": "23d1c49d883a1e99c0fa88c702f0787cca037ea56e50ce33a2cad5a9c5a34e84",
+      "export_sha256": "ee297b393c2051c3bc0d8b02f054b6c0fc8f00c64743e10081b3ab4733f29806",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -1019,9 +1020,10 @@
     },
     {
       "changes": [
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics"
       ],
-      "export_sha256": "34e94a07c9443c595c3d69b1fb523f2d397ad2bacab666b7063afee03cb86224",
+      "export_sha256": "78b556aa0440256c8e6e768b7e9c27d72bbf41a9d0a1e2f20cbb101a27eb3496",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_release.py",
       "source_sha256": "34e94a07c9443c595c3d69b1fb523f2d397ad2bacab666b7063afee03cb86224"
@@ -1126,9 +1128,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics"
       ],
-      "export_sha256": "4de71a004d0d09279b3c6247dcf76b3001997d3b2e910cc3c928eb39188b3be7",
+      "export_sha256": "f0022cdd2f2cb068d4e80be574f7a1fcbbe509d3b9e4939abb88092bac319772",
       "origin": "reviewed-new-source",
       "path": "tools/verify_windows_peer.py",
       "source_sha256": "4de71a004d0d09279b3c6247dcf76b3001997d3b2e910cc3c928eb39188b3be7"

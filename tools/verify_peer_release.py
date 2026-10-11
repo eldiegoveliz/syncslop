@@ -255,6 +255,10 @@ def activation_proof(source, *, native_windows, crash_only=False):
     exercises the same activation layout on Linux and requires cryptography
     50.0.2 in the selected interpreter for the staged TLS proof.
     """
+    # Running tools/<script>.py puts tools, not the reviewed source root, on
+    # sys.path. Recovery imports its platform adapter just as the installed
+    # application does; do not depend on the caller's ambient PYTHONPATH.
+    sys.path.insert(0, str(source))
     installer = module(source / "peer_installer.py", "activation_installer")
     helper = module(source / "test_peer_app.py", "activation_app_fixture")
     from cryptography.hazmat.primitives import serialization

@@ -128,9 +128,15 @@ def check_installed_peer(base, *, embedded_archive=None):
         python_exe = Path(activation["python"])
         tls_evidence = verify_installed_tls(install, activation, python_exe)
         config = json.loads((install / "state/config.json").read_text())
-        assert Path(config["collections"][0]["root"]) == collection
-        assert Path(config["private_dir"]) == install / "state"
-        assert Path(config["private_dir"]) not in data.parents and data not in Path(config["private_dir"]).parents
+        configured_collection = Path(config["collections"][0]["root"])
+        configured_private = Path(config["private_dir"])
+        # The runner's TEMP can contain a DOS short name that PowerShell
+        # expands. Compare real directory identities, keeping the selected
+        # folder invariant instead of requiring one spelling of its path.
+        assert configured_collection.samefile(collection), (configured_collection, collection)
+        assert configured_private.samefile(install / "state"), (configured_private, install / "state")
+        private_path, data_path = configured_private.resolve(), data.resolve()
+        assert private_path != data_path and private_path not in data_path.parents and data_path not in private_path.parents
         current = status(install, python_exe)
         assert current["running"] is True
         assert current.get("device_id"), "Stable peer identity was not persisted"
