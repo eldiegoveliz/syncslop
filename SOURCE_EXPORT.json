@@ -6,9 +6,10 @@
         "native-windows-resource-diagnostics",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Add repeatable official Headscale enrollment verification to Linux and Windows checks",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier"
       ],
-      "export_sha256": "66f81d691deddf383e8c1f973efcf21d16e67af64f115b7eb2775c69c12045eb",
+      "export_sha256": "23d1c49d883a1e99c0fa88c702f0787cca037ea56e50ce33a2cad5a9c5a34e84",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -327,9 +328,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier"
       ],
-      "export_sha256": "bb35e1f5011dcf080977dbaa95fd049136bea050c90aa8bf63d88b8460b6c347",
+      "export_sha256": "0f843a43f8e705e6bf245eb7641c8f5daf6779bb8468296e36922e21b7fbf319",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"

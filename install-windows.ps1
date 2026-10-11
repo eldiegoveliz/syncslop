@@ -196,15 +196,21 @@ if (-not (Test-Path -LiteralPath $config)) {
         peers = @(); mode = 'device'; open_browser = (-not $NonInteractive)
     }
     $configJson = $configValue | ConvertTo-Json -Depth 10 -Compress
-    # Python validates selected drive/UNC roots and overlap before creating the
-    # durable configuration. Config JSON passes stdin, never a secret argument.
-    $bootstrap = Join-Path $cache 'configure.py'
+    # Use explicit UTF-8 private files across the PowerShell/native boundary.
+    # Console pipeline encoding varies between PowerShell hosts and code pages.
+    # Each invocation owns its temporary files even if two installers overlap.
+    $configurationStage = Set-PrivateDirectory (Join-Path $cache ('configure-' + [Guid]::NewGuid().ToString('N')))
+    $bootstrap = Join-Path $configurationStage 'configure.py'
+    $configurationInput = Join-Path $configurationStage 'input.json'
+    try {
+        [System.IO.File]::WriteAllText($configurationInput, $configJson, (New-Object System.Text.UTF8Encoding($false)))
     @'
 import json,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
 from peer_platform import validate_root,durable_write_json
-value=json.load(sys.stdin)
+with open(sys.argv[3],encoding='utf-8') as stream:
+    value=json.load(stream)
 roots=[validate_root(value['private_dir']),validate_root(value['syncslop_root']),validate_root(value['collections'][0]['root'])]
 private,data,collection=roots
 for other in (data,collection):
@@ -216,9 +222,11 @@ if data in collection.parents and collection != data/'files':
     raise ValueError('Only the files child is a synchronized folder inside Syncslop storage')
 durable_write_json(sys.argv[2],value)
 '@ | Set-Content -LiteralPath $bootstrap -Encoding UTF8
-    $configJson | & $PythonExe $bootstrap $InstallDir $config
-    if ($LASTEXITCODE -ne 0) { throw 'Selected folders could not be safely configured.' }
-    Remove-Item -LiteralPath $bootstrap -Force
+        & $PythonExe $bootstrap $InstallDir $config $configurationInput
+        if ($LASTEXITCODE -ne 0) { throw 'Selected folders could not be safely configured.' }
+    } finally {
+        Remove-Item -LiteralPath $configurationStage -Recurse -Force
+    }
 }
 
 # No source tree, queue, or credentials from another installation are imported.

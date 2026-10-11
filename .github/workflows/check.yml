@@ -160,6 +160,18 @@ jobs:
         run: |
           python tools/fetch_windows_tls.py --output vendor/windows
           python -m pip install --no-index --find-links vendor/windows cryptography==50.0.2 cffi==2.0.0 pycparser==2.23
+      - name: Verify the installer, shortcuts, and pinned embedded runtime
+        if: '!cancelled()'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'python-3.13.16-embed-amd64.zip'
+          Invoke-WebRequest 'https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297') { throw 'Embedded runtime digest mismatch' }
+          python tools/verify_windows_peer.py --embedded-archive $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prove signed native GUI updates and interrupted activation recovery
+        if: '!cancelled()'
+        run: python tools/verify_peer_release.py --activation-proof --native-windows
       - name: Run the device engine on native Windows
         id: device-engine
         run: |
@@ -181,15 +193,3 @@ jobs:
       - name: Exercise the installed app, pairing, restart, trash, and recovery
         if: '!cancelled()'
         run: python tools/verify_peer_app.py --native-windows
-      - name: Verify the installer, shortcuts, and pinned embedded runtime
-        if: '!cancelled()'
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'python-3.13.16-embed-amd64.zip'
-          Invoke-WebRequest 'https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip' -OutFile $archive
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297') { throw 'Embedded runtime digest mismatch' }
-          python tools/verify_windows_peer.py --embedded-archive $archive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Prove signed native GUI updates and interrupted activation recovery
-        if: '!cancelled()'
-        run: python tools/verify_peer_release.py --activation-proof --native-windows
