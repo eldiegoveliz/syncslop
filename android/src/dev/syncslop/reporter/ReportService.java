@@ -76,6 +76,7 @@ public class ReportService extends Service {
   client.put("auto_updates",prefs(this).getBoolean("auto_updates",false)&&getPackageManager().canRequestPackageInstalls());
   client.put("termux_status",shortStatus(prefs(this).getString("termux_status","Termux access not enabled")));
   client.put("update_status",shortStatus(prefs(this).getString("update_status","Automatic updates are off")));
+  client.put("peer_status",shortStatus(prefs(this).getString("peer_status","Standalone sync is not installed")));
   report.put("client",client);return report;
  }
  private String shortStatus(String value){if(value==null||value.isEmpty())return "No status available";return value.substring(0,Math.min(240,value.length()));}

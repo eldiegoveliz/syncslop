@@ -63,12 +63,19 @@ external public key, and the reviewed bootstrap.
    backs up its properties file before enabling external app access.
 6. Return to Syncslop after Termux opens. Setup installs Python and OpenSSL from
    Termux's repositories only when they are missing, then verifies the signed peer.
+   The command-line OpenSSL prerequisite is Termux's `openssl-tool` package.
 7. Tap **Open local page** if setup finished while Syncslop was in the background.
 8. Choose a network and pair the other device on that page.
 
 Open **More controls** for start, stop, status, signed updates, and rollback.
 Existing dashboard reporting has its own collapsed controls. Standalone setup
 preserves its settings, service, existing worker, and approval records.
+
+If setup fails, the app shows the exception class and a source location when
+available. With dashboard reporting enabled, it sends this status with the next
+resource report. Exception messages, log text, credentials, and browser tickets
+are excluded from these diagnostics. A reported installer error does not mean
+that Termux access needs to be enabled again.
 
 The helper sends fixed typed operations through Termux's documented `RUN_COMMAND`
 intent. It passes the packaged code and bundle on IPC stdin. It does not fetch a

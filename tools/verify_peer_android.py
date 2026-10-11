@@ -22,6 +22,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parents[1]
 
@@ -74,6 +75,7 @@ public final class VerifyPeerTermux {
     require("/data/data/com.termux/files/usr/bin/sh".equals(c.started.extras.get("com.termux.RUN_COMMAND_PATH")),"fixed shell");
     require(command.length==2&&command[0].equals("-c")&&command[1].equals(PeerTermuxAccess.PREPARE),"fixed packages");
     require(!c.started.extras.containsKey("com.termux.RUN_COMMAND_STDIN"),"no user script");
+    if(args.length>3)Files.write(Paths.get(args[3]),command[1].getBytes("UTF-8"));
    }else{
     require("/data/data/com.termux/files/usr/bin/python".equals(c.started.extras.get("com.termux.RUN_COMMAND_PATH")),"fixed python");
     require(command.length==3&&command[0].equals("-B")&&command[1].equals("-c")&&command[2].equals(PeerTermuxAccess.PROGRAM),"fixed loader");
@@ -97,6 +99,15 @@ public final class VerifyPeerTermux {
    callback(c,"open",report.replace("http://127.0.0.1:12345/","https://external.invalid/"));require(!new JSONObject(c.values).toString().contains("external.invalid"),"external URL");
    callback(c,"bootstrap","{\"peer_error\":\"PermissionError\",\"peer_reason\":\"storage_permission\"}");
    require(c.values.get("peer_status").toString().contains("storage permission"),"permission guidance");legacy(c);
+   callback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_reason","setup")
+    .put("peer_error_file","peer_installer.py").put("peer_error_line",343).put("message","SECRET_DIAGNOSTIC_FIXTURE").toString());
+   require(c.values.get("peer_status").toString().contains("InstallError at peer_installer.py:343"),"safe setup diagnostic");
+   callback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_runtime_error","RuntimeError")
+    .put("peer_runtime_file","peer_app.py").put("peer_runtime_line",185).toString());
+   require(c.values.get("peer_status").toString().contains("RuntimeError at peer_app.py:185"),"child runtime diagnostic");
+   callback(c,"bootstrap",new JSONObject().put("peer_error","ValueError").put("peer_error_file","SECRET_DIAGNOSTIC_FIXTURE")
+    .put("peer_error_line",-1).put("message","SECRET_DIAGNOSTIC_FIXTURE").toString());
+   require(!new JSONObject(c.values).toString().contains("SECRET_DIAGNOSTIC_FIXTURE"),"diagnostic message and path redacted");legacy(c);
    c.values.put("peer_running_until",0L);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
    c.values.put("termux_running_until",0L);TermuxAccess.collect(c);require(c.started.extras.containsKey("com.termux.RUN_COMMAND_ARGUMENTS"),"legacy collection preserved");
@@ -231,7 +242,37 @@ def verify(args, root):
         return json.loads(run(['java', '-Xmx128m', '-cp', os.pathsep.join(map(str, (classes, args.json_jar, android))),
                               'dev.syncslop.reporter.VerifyPeerTermux', mode, assets, *values]))
     invoke('contract')
-    invoke('handoff', 'prepare')
+    prepare_file = root / 'prepare.sh'
+    invoke('handoff', 'prepare', prepare_file)
+    # Substitute the Android executable prefix only. Execute the real Java
+    # preparation command against a package fixture with Termux's library/tool
+    # split, rather than merely asserting the generated command text.
+    prefix = root / 'termux-bin'
+    prefix.mkdir()
+    (prefix / 'python').symlink_to(sys.executable)
+    openssl = shutil.which('openssl')
+    assert openssl, 'Verification needs the real OpenSSL executable'
+    calls = prefix / 'pkg-calls.json'
+    pkg = prefix / 'pkg'
+    pkg.write_text('#!' + sys.executable + '\n' +
+        'import json,os,sys\nfrom pathlib import Path\n' +
+        'root=Path(__file__).parent\n' +
+        '(root/"pkg-calls.json").write_text(json.dumps(sys.argv[1:]))\n' +
+        'mode=os.environ.get("SYNCSLOP_PREPARE_FIXTURE", "install")\n' +
+        'if mode=="fail":sys.exit(28)\n' +
+        'if mode=="install" and "openssl-tool" in sys.argv[1:]:\n' +
+        ' (root/"openssl").symlink_to(' + repr(openssl) + ')\n')
+    pkg.chmod(0o700)
+    prepared = prepare_file.read_text().replace('/data/data/com.termux/files/usr/bin', str(prefix))
+    def prepare(mode):
+        return subprocess.run(['sh', '-c', prepared], capture_output=True,
+                              env={**os.environ, 'SYNCSLOP_PREPARE_FIXTURE': mode}, timeout=20)
+    assert prepare('claim-success').returncode != 0, 'Missing executable cannot report preparation success'
+    assert prepare('fail').returncode == 28, 'Package failure must reach the Android callback'
+    assert prepare('install').returncode == 0
+    assert json.loads(calls.read_text()) == ['install', '-y', 'python', 'openssl-tool']
+    calls.unlink()
+    assert prepare('fail').returncode == 0 and not calls.exists(), 'Ready device must avoid package/network work'
     program, stdin = root / 'loader.py', root / 'payload.json'
     invoke('handoff', 'bootstrap', program, stdin)
     home = root / 'device-home'
@@ -249,6 +290,8 @@ def verify(args, root):
     summary = {'production_java_intent_and_callback': True, 'typed_actions_and_permission_boundary': True,
                'background_callback_requires_return': True, 'legacy_preferences_boot_and_collection_preserved': True,
                'transient_ticket_not_persisted': True, 'physical_android_permission_and_screenoff': False}
+    summary.update(termux_openssl_tool_prepared=True, missing_executable_and_package_failure_rejected=True,
+                   prepared_device_avoids_package_network=True, safe_setup_diagnostic=True)
     try:
         report = execute()
         assert report.get('peer_result', {}).get('running') is True, report.get('peer_error')
@@ -276,6 +319,11 @@ def verify(args, root):
         other_home = root / 'another-device-home'
         other_home.mkdir()
         assert execute(other_home)['peer_reason'] == 'empty_folder'
+        diagnostic = execute(other_home)
+        assert diagnostic['peer_error'] == 'InstallError'
+        assert diagnostic['peer_error_file'] == 'peer_installer.py'
+        assert 0 < diagnostic['peer_error_line'] <= 100000
+        assert str(occupied) not in json.dumps(diagnostic)
         assert (occupied / 'preserved.txt').read_text() == 'Do not initial-merge this folder'
         assert legacy.read_bytes() == before
         summary.update(real_rsa_signed_bootstrap=True, installed_watcher_captures_bytes=True,
@@ -283,6 +331,29 @@ def verify(args, root):
     finally:
         if (state / 'installation.json').exists():
             installer.control(state, 'stop')
+    # A signed runtime fails during real background startup. The secret-bearing
+    # exception message stays in neither the loader response nor app diagnostics.
+    broken_source = root / 'broken-source'
+    shutil.copytree(source, broken_source)
+    runtime = broken_source / 'peer_app.py'
+    original = runtime.read_text()
+    needle = "    if args.action == 'run':\n"
+    assert original.count(needle) == 1
+    runtime.write_text(original.replace(needle, needle +
+        "        raise RuntimeError('SECRET_CHILD_EXCEPTION_FIXTURE')\n"))
+    broken = installer.build_bundle(broken_source, root / 'broken-peer.zip', private, public, version=1)
+    shutil.copy2(broken['bundle_path'], assets / 'peer_bundle.zip')
+    shutil.copy2(broken['metadata_path'], assets / 'peer_bundle.json')
+    invoke('handoff', 'bootstrap', program, stdin)
+    broken_home = root / 'broken-device-home'
+    broken_home.mkdir()
+    report = execute(broken_home)
+    assert report.get('peer_runtime_error') == 'RuntimeError', report
+    assert report.get('peer_runtime_file') == 'peer_app.py', report
+    assert 0 < report.get('peer_runtime_line', 0) <= 100000
+    assert 'SECRET_CHILD_EXCEPTION_FIXTURE' not in json.dumps(report)
+    assert str(broken_home) not in json.dumps(report)
+    summary['child_startup_error_reported_without_exception_message'] = True
     if args.build_apk:
         builder = source / 'tools/build_reporter_apk.py'
         base = [sys.executable, builder, '--sdk', args.sdk, '--public-key', public]
@@ -295,7 +366,10 @@ def verify(args, root):
              '--output', peer_apk], timeout=240)
         for apk in (legacy_apk, peer_apk):
             info = json.loads(apk.with_suffix('.json').read_text())
-            assert (info['version_code'], info['version_name']) == (11, '0.3.0')
+            manifest = ET.parse(args.source / 'android/AndroidManifest.xml').getroot()
+            android_namespace = '{http://schemas.android.com/apk/res/android}'
+            assert (info['version_code'], info['version_name']) == (
+                int(manifest.attrib[android_namespace + 'versionCode']), manifest.attrib[android_namespace + 'versionName'])
             with zipfile.ZipFile(apk) as archive:
                 assert 'classes.dex' in archive.namelist()
                 present = {'assets/peer_bundle.zip', 'assets/peer_bundle.json', 'assets/peer_release_key.json'}
@@ -304,7 +378,7 @@ def verify(args, root):
                     assert archive.read('assets/peer_bundle.zip') == bundle.read_bytes()
                     assert archive.read('assets/peer_bundle.json') == metadata.read_bytes()
                     assert archive.read('assets/device_manager.py') == (args.source / 'device_manager.py').read_bytes()
-        summary.update(real_apk_build=True, apk_version_030_code11=True, optional_assets_all_three_or_none=True,
+        summary.update(real_apk_build=True, apk_version_matches_manifest=True, optional_assets_all_three_or_none=True,
                        signed_peer_bundle_exact_apk_bytes=True, apk_signed=False)
     else:
         summary['real_apk_build'] = False

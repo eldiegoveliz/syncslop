@@ -63,9 +63,10 @@
     },
     {
       "changes": [
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "e405962a189019c8f5399608bdea4926b99934e630691fc81e6c43365308c944",
+      "export_sha256": "fb0c586cff87fee7e5668be9db0597336c3639882e11dd07ccbffa626f60886c",
       "origin": "reviewed-source",
       "path": "android/AndroidManifest.xml",
       "source_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f"
@@ -90,9 +91,10 @@
       "changes": [
         "portable-configuration-and-release-trust",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "caaad26ce2210d7bd75312c304f37054d81c5136746347e5815c6f966aaed143",
+      "export_sha256": "97872a9b26dd2cee5b53d7abfca4f7511f824216fb2ea5824e08593a64e5d21e",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/MainActivity.java",
       "source_sha256": "a536effaa19f5702eab37858f91063b703266ce7a1b5617442357743f1a3563f"
@@ -106,9 +108,10 @@
     },
     {
       "changes": [
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "ea9b1efa5235adfb220764ae8effaa0d7344f26c84c97c7468bbf3ed4b991e10",
+      "export_sha256": "32e58349e26ec36d661a301f497814d0e227d2859126ad6186f8a1f82ef0fb7d",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxAccess.java",
       "source_sha256": "ea9b1efa5235adfb220764ae8effaa0d7344f26c84c97c7468bbf3ed4b991e10"
@@ -116,16 +119,19 @@
     {
       "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "7762361af123061abf38158acd2ac7e3bc7b88adf3b7f051aef179bed47dc6fd",
+      "export_sha256": "33681a21fcf7fce44233952f664fb9bb7174c833699d68fd8f976e9af275b2e8",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxResult.java",
       "source_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47"
     },
     {
-      "changes": [],
-      "export_sha256": "76ff604eda101700c501fbcaeaa35bb7117cf33c062c0a2b35b6ce64ee43f18b",
+      "changes": [
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+      ],
+      "export_sha256": "5ad647ec03d3c3cafdbbb7a0fe39ceb73da636ec930d20764b86c0bdfba1b471",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/ReportService.java",
       "source_sha256": "76ff604eda101700c501fbcaeaa35bb7117cf33c062c0a2b35b6ce64ee43f18b"
@@ -230,9 +236,10 @@
     {
       "changes": [
         "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation"
+        "reviewed-public-alpha-adaptation",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "7641733b8b401fecdd60e240ab957a8b0a728f15ce5d3205caa29f521e692e3c",
+      "export_sha256": "a9e9830b18b1c3de59c59b026628e43435d55b6089b37590163ff8bceab47721",
       "origin": "reviewed-source",
       "path": "device_reports.py",
       "source_sha256": "c35c3a4a89d5172f9d3efafd9403538b590c4533062e93a53e0f3cc6855e1cf1"
@@ -246,9 +253,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "d612f7e8dfeda3b2f2bd657d7408f16f2da9973bba1f633cc2a3e15b205a1a5d",
+      "export_sha256": "3cc15465d765634f8c27fc2d644ca455407e9cdf11b89f9c4c6925fde1487208",
       "origin": "reviewed-new-source",
       "path": "docs/device-peer-setup.md",
       "source_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4"
@@ -440,9 +448,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "3ee3b6f5644f2daaca5e470072c23fac84861e77f8c565d4e38650d7e4968101",
+      "export_sha256": "3c95331e95739628e3d66a30d31d152bd7377aae151c40d555ad6c7579e749f2",
       "origin": "reviewed-new-source",
       "path": "peer_app.py",
       "source_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51"
@@ -658,9 +667,10 @@
     {
       "changes": [
         "portable-configuration-and-release-trust",
-        "portable-configuration-and-release-trust"
+        "portable-configuration-and-release-trust",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "c3f9a88ddde7294d09290d4e4be6ef7d10fd2013b5b16ed609032299ec5aa64b",
+      "export_sha256": "63e1396e61ea40602dfb8b79a42cc24d29a3b0e1205e845d440062160d8b803c",
       "origin": "reviewed-source",
       "path": "test_device_reports.py",
       "source_sha256": "76449cc417d6f4d28aea6d8ffcc37a1567f7e5dee0e76e9006e8f9e1ebf5d3a7"
@@ -995,9 +1005,10 @@
     },
     {
       "changes": [
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
       ],
-      "export_sha256": "5c69f1ab08fa555d54850fd724d03cb2cf89ea50a85d60aad654ee06d3fc15fa",
+      "export_sha256": "e25c47a2094c61712c42dd94a9eed7282413507c45b9661b9b74c66ce5af71be",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_android.py",
       "source_sha256": "5c69f1ab08fa555d54850fd724d03cb2cf89ea50a85d60aad654ee06d3fc15fa"

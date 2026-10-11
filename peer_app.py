@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import secrets
 import signal
 import sqlite3
@@ -740,5 +741,12 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except Exception as error:
-        print('Syncslop could not finish: ' + type(error).__name__, file=sys.stderr)
+        frame = error.__traceback__
+        location = ''
+        while frame:
+            name = Path(frame.tb_frame.f_code.co_filename).name
+            if re.fullmatch(r'peer_[a-z_]+\.py|network_setup\.py', name):
+                location = ' at ' + name + ':' + str(frame.tb_lineno)
+            frame = frame.tb_next
+        print('Syncslop could not finish: ' + type(error).__name__ + location, file=sys.stderr)
         raise SystemExit(1)

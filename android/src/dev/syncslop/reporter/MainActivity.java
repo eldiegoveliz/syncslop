@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
   }else peerAction("prepare");
  }
  private void savePeerOptions(){ReportService.prefs(this).edit().putString("peer_metadata_url",peerMetadata.getText().toString().trim()).apply();}
- private void peerAction(String action){savePeerOptions();new Thread(()->{try{PeerTermuxAccess.send(this,action);}catch(Exception e){runOnUiThread(()->message("Sync setup could not start. Tap Install standalone sync to enable Termux access."));}}).start();}
+ private void peerAction(String action){savePeerOptions();new Thread(()->{try{PeerTermuxAccess.send(this,action);}catch(Exception e){String failure="Sync setup could not start ("+e.getClass().getSimpleName()+"). Tap Install standalone sync to enable Termux access.";ReportService.prefs(this).edit().putLong("peer_running_until",0).putString("peer_status",failure).apply();runOnUiThread(()->message(failure));}}).start();}
  void openPeerPage(String url){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
  private void openDashboard(){
   final String address=ReportService.prefs(this).contains("token")?ReportService.prefs(this).getString("server",""):server.getText().toString();

@@ -66,8 +66,9 @@ def validate_report(value, platform):
         raise ReportError('Invalid capability details')
     if 'client' in value:
         client = value['client']
-        if platform != 'android' or not isinstance(client, dict) or set(client) != {
-            'app_version_code', 'app_version_name', 'termux_status', 'update_status', 'auto_updates'}:
+        required_client = {'app_version_code', 'app_version_name', 'termux_status', 'update_status', 'auto_updates'}
+        if (platform != 'android' or not isinstance(client, dict) or not required_client <= set(client)
+                or set(client) - required_client - {'peer_status'}):
             raise ReportError('Invalid app diagnostics')
         if type(client['app_version_code']) is not int or not 1 <= client['app_version_code'] < 2**31:
             raise ReportError('Invalid app version')
@@ -76,6 +77,9 @@ def validate_report(value, platform):
         for key, maximum in (('app_version_name', 32), ('termux_status', 240), ('update_status', 240)):
             if not isinstance(client[key], str) or not 1 <= len(client[key]) <= maximum:
                 raise ReportError('Invalid app diagnostic text')
+        if 'peer_status' in client and (not isinstance(client['peer_status'], str)
+                or not 1 <= len(client['peer_status']) <= 240):
+            raise ReportError('Invalid standalone app diagnostic text')
     return value
 
 

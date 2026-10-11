@@ -94,9 +94,13 @@ class ReportsTest(unittest.TestCase):
                             'termux_status': 'Termux connected', 'update_status': 'Up to date',
                             'auto_updates': True}
         validate_report(report, 'android')
+        report['client']['peer_status'] = 'Sync setup needs attention (InstallError at peer_installer.py:343)'
+        validate_report(report, 'android')
         for modify in (lambda c: c.update(shell='anything'),
                        lambda c: c.update(app_version_code=True),
                        lambda c: c.update(update_status='x' * 241),
+                       lambda c: c.update(peer_status='x' * 241),
+                       lambda c: c.update(peer_status={'shell': 'anything'}),
                        lambda c: c.update(auto_updates='yes')):
             bad = copy.deepcopy(report)
             modify(bad['client'])
