@@ -216,9 +216,10 @@
     {
       "changes": [
         "portable-configuration-and-release-trust",
-        "reviewed-public-alpha-adaptation"
+        "reviewed-public-alpha-adaptation",
+        "Worker 22 preserves unrelated watches after directory removal and durably publishes diagnostic scan discoveries across restart."
       ],
-      "export_sha256": "335a65c5d2f51cd18dc721abf93ff78ca0fe4f0f30b7763ec13e17cfb6f9a5f0",
+      "export_sha256": "9b687bfe852611d1fd078d5ba4d01ac190137e7a636ea74bef1a00c693ff269e",
       "origin": "reviewed-source",
       "path": "device_agent.py",
       "source_sha256": "c949ca0eb7c381e51eb95c5de27c3fabd99e40831b9efe7a5096625eac10181f"
@@ -230,9 +231,10 @@
         "reviewed-public-alpha-adaptation",
         "reviewed-public-alpha-adaptation",
         "reviewed-public-alpha-adaptation",
-        "reviewed-public-alpha-adaptation"
+        "reviewed-public-alpha-adaptation",
+        "Worker 22 preserves unrelated watches after directory removal and durably publishes diagnostic scan discoveries across restart."
       ],
-      "export_sha256": "fa461bf7dbd1a9b8cb61ff3ce286f39bb6ea68d064f701f71aeac6346eace509",
+      "export_sha256": "0ffaec458a4a24c7d0edc1054814e86a26efb34b9f39c9a22797498fca849c72",
       "origin": "reviewed-source",
       "path": "device_manager.py",
       "source_sha256": "4b7b3042f42cdcbdf1942a30c1c3f37f7ef4bd3495ef621f6a2f5c7be3f4efb1"
@@ -835,6 +837,15 @@
       "origin": "reviewed-source",
       "path": "test_reporter_updates.py",
       "source_sha256": "d54df92c4dbcbdd415a04c60397e052c4962c1dffb4a039ee2868d359f97639f"
+    },
+    {
+      "changes": [
+        "Worker 22 preserves unrelated watches after directory removal and durably publishes diagnostic scan discoveries across restart."
+      ],
+      "export_sha256": "e740868a1cb61075c6785b75112d79b48650bc9267e1fd49261bcec583d8b8f6",
+      "origin": "reviewed-new-source",
+      "path": "test_restore_discovery.py",
+      "source_sha256": "e740868a1cb61075c6785b75112d79b48650bc9267e1fd49261bcec583d8b8f6"
     },
     {
       "changes": [

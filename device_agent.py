@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -44,7 +45,7 @@ ACTIONS = {
     "send-trash-plan", "archive-plan",
 }
 MODES = {"read-only", "read-write", "direct", "test"}
-AGENT_VERSION = 21
+AGENT_VERSION = 22
 COMPLETED_JOB_LIMIT = 1000
 REJECTED_JOB_LIMIT = 100
 
@@ -284,6 +285,8 @@ class ChangeWatcher:
             ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32,
         ]
         self.libc.inotify_add_watch.restype = ctypes.c_int
+        self.libc.inotify_rm_watch.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.libc.inotify_rm_watch.restype = ctypes.c_int
         self.fd = -1
         self.watches = {}
         self.paths = {}
@@ -310,6 +313,20 @@ class ChangeWatcher:
             raise AgentError(f"cannot watch {path}: {os.strerror(error)}")
         self.watches[watch] = (collection, relative)
         self.paths[(collection, relative)] = watch
+
+    def remove_subtree(self, collection, relative):
+        """Retire moved/deleted watches without disturbing other branches."""
+        for key, watch in list(self.paths.items()):
+            if key[0] != collection or not (
+                key[1] == relative or key[1].startswith(relative + "/")
+            ):
+                continue
+            self.paths.pop(key)
+            self.watches.pop(watch, None)
+            if self.libc.inotify_rm_watch(self.fd, watch) < 0:
+                error = ctypes.get_errno()
+                if error != errno.EINVAL:  # The kernel already removed a deleted directory.
+                    raise AgentError(f"cannot retire filesystem watch: {os.strerror(error)}")
 
     def rebuild(self):
         """Watch roots now; durable bounded recovery registers descendants."""
@@ -353,7 +370,7 @@ class ChangeWatcher:
                 relative = f"{directory}/{name}" if directory and name else directory or name
                 handler = self.handlers[collection]
                 managed = relative and not is_excluded_path(relative, handler.excludes)
-                if managed and mask & (self.DELETE | self.MOVED_FROM):
+                if managed and mask & (self.DELETE | self.MOVED_FROM | self.DELETE_SELF):
                     changes[(collection, relative)] = {
                         "collection": collection, "path": relative, "action": "delete",
                     }
@@ -365,11 +382,14 @@ class ChangeWatcher:
                         "collection": collection, "path": relative, "action": "upsert",
                     }
                 if mask & (self.DELETE_SELF | self.MOVE_SELF | self.IGNORED):
-                    gaps.add(collection)
-                    rebuild = True
+                    if directory and mask & (self.DELETE_SELF | self.MOVE_SELF):
+                        self.remove_subtree(collection, directory)
+                    else:
+                        gaps.add(collection)
+                        rebuild = True
                 if managed and mask & self.IS_DIRECTORY:
                     if mask & (self.DELETE | self.MOVED_FROM):
-                        rebuild = True
+                        self.remove_subtree(collection, relative)
                     elif mask & (self.CREATE | self.MOVED_TO):
                         current = safe_lstat(handler.root, relative)
                         if current is not None and stat.S_ISDIR(current.st_mode):
@@ -1100,6 +1120,11 @@ class MultiAgent:
                    );
                    CREATE INDEX IF NOT EXISTS path_index_parent
                        ON path_index (collection,parent);
+                   CREATE TABLE IF NOT EXISTS path_index_initialized (
+                       collection TEXT PRIMARY KEY
+                   );
+                   INSERT OR IGNORE INTO path_index_initialized (collection)
+                       SELECT DISTINCT collection FROM path_index;
                    CREATE TABLE IF NOT EXISTS recovery_directories (
                        collection TEXT NOT NULL,
                        path TEXT NOT NULL,
@@ -1205,6 +1230,10 @@ class MultiAgent:
                 return
             entries = state.entries(snapshots[-1]["id"]).values()
             with self.agent_db:
+                self.agent_db.execute(
+                    "INSERT OR IGNORE INTO path_index_initialized (collection) VALUES (?)",
+                    (collection,),
+                )
                 self.agent_db.executemany(
                     """INSERT OR IGNORE INTO path_index
                        (collection,path,parent,kind,size,mtime_ns,ctime_ns)
@@ -1221,14 +1250,48 @@ class MultiAgent:
             state.close()
 
     def refresh_path_index(self, collection, snapshot):
+        indexed = {
+            row[0]: row[1:]
+            for row in self.agent_db.execute(
+                """SELECT path,kind,size,mtime_ns,ctime_ns FROM path_index
+                   WHERE collection=?""", (collection,),
+            )
+        }
+        entries = {item["path"]: item for item in snapshot["entries"]}
+        changes = []
+        if indexed or self.agent_db.execute(
+            "SELECT 1 FROM path_index_initialized WHERE collection=?", (collection,),
+        ).fetchone():
+            changes.extend(
+                {"collection": collection, "path": path, "action": "delete"}
+                for path in indexed if path not in entries
+            )
+            changes.extend(
+                {"collection": collection, "path": path, "action": "upsert"}
+                for path, item in entries.items()
+                if indexed.get(path, ())[:3] != (
+                    item["kind"], item["size"], item["mtime_ns"],
+                )
+            )
+        # Keep discoveries durable before replacing their previous metadata.
+        # The first full snapshot establishes the initial collection baseline.
+        self.add_pending_changes(changes)
         rows = [
             (
                 collection, item["path"], self.path_parent(item["path"]),
-                item["kind"], item["size"], item["mtime_ns"], -1,
+                item["kind"], item["size"], item["mtime_ns"],
+                indexed[item["path"]][3]
+                if indexed.get(item["path"], ())[:3] == (
+                    item["kind"], item["size"], item["mtime_ns"],
+                ) else -1,
             )
             for item in snapshot["entries"]
         ]
         with self.agent_db:
+            self.agent_db.execute(
+                "INSERT OR IGNORE INTO path_index_initialized (collection) VALUES (?)",
+                (collection,),
+            )
             self.agent_db.execute(
                 "DELETE FROM path_index WHERE collection=?", (collection,)
             )
@@ -1416,6 +1479,10 @@ class MultiAgent:
                         (collection,),
                     ).fetchone()
                     if left is None:
+                        self.agent_db.execute(
+                            "INSERT OR IGNORE INTO path_index_initialized (collection) VALUES (?)",
+                            (collection,),
+                        )
                         self.agent_db.execute(
                             "DELETE FROM coverage_gaps WHERE collection=?",
                             (collection,),
