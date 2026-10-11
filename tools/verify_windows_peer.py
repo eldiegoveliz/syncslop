@@ -237,8 +237,14 @@ def main():
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():
         return 1
+    expected_posix_skips = {
+        "test_startup_is_bounded_and_constructor_does_not_walk": "Linux incremental registration",
+        "test_parent_guard_yields_directory_supporting_fsync_and_fchmod": "POSIX directory descriptors",
+        "test_parent_guard_reopens_pinned_parent_after_name_swap": "POSIX pinned directory rename",
+        "test_parent_guard_rejects_link_swapped_before_component_open": "POSIX NOFOLLOW openat race",
+    }
     for case, reason in result.skipped:
-        if "Linux incremental registration" not in reason:
+        if expected_posix_skips.get(case.id().rsplit(".", 1)[-1]) != reason:
             raise AssertionError("A native Windows test was unexpectedly skipped: " + reason)
     evidence = {"platform": "native-windows", "tests": result.testsRun, "primitives": True}
     if not args.primitives_only:

@@ -12,7 +12,7 @@ import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from peer_engine import PeerEngine
-from peer_store import CHUNK_BYTES, PeerError, RETENTION_SECONDS
+from peer_store import CHUNK_BYTES, PeerError
 
 
 class Lab:
@@ -109,6 +109,50 @@ def laboratory(*args, **kwargs):
             lab.close()
 
 
+def verify_expiry_window(engine, record, historical_bytes, preserved_bytes):
+    historical_digest = hashlib.sha256(historical_bytes).hexdigest()
+    preserved_digest = hashlib.sha256(preserved_bytes).hexdigest()
+    assert engine.store.object_valid(historical_digest,len(historical_bytes))
+    before_expiry = engine.purge_trash(now=record['expires_at']-1)
+    assert not before_expiry['purged']
+    assert record['id'] in {r['id'] for r in engine.store.trash_records()}
+    assert (engine.store.trash/record['payload']).read_bytes() == preserved_bytes
+    assert engine.store.object_valid(preserved_digest,len(preserved_bytes))
+    purge = engine.purge_trash(now=record['expires_at']+1)
+    assert record['id'] in purge['purged']
+    # Older history can expire during the first call, before this trash entry.
+    collected = before_expiry['garbage_collection']['collected'] + purge['garbage_collection']['collected']
+    assert historical_digest in collected
+    assert not engine.store.object_path(historical_digest).exists()
+    assert engine.store.object_valid(preserved_digest,len(preserved_bytes))
+    return before_expiry,purge
+
+
+def verify_separate_expiry_times(root):
+    lab = Lab(root)
+    historical_bytes,preserved_bytes = b'earlier retired history',b'later active head'
+    try:
+        lab.write('a','note',historical_bytes); lab.scan('a'); lab.start('b'); lab.sync('a','b')
+        lab.write('a','note',preserved_bytes); lab.scan('a'); lab.sync('a','b')
+        engine = lab.engines['a']
+        historical_digest = hashlib.sha256(historical_bytes).hexdigest()
+        retired_at = engine.store.db.execute('SELECT retired_at FROM object_catalog WHERE digest=?',
+            (historical_digest,)).fetchone()[0]
+        # The retention API gives this generated trash its own later timestamp;
+        # filesystem I/O speed and the global clock cannot collapse the gap.
+        record_id = engine.store.retain(engine.store.heads('shared','note')[0],
+            'fixture-later-retention',now=retired_at+2)
+        record = next(r for r in engine.store.trash_records() if r['id']==record_id)
+        before_expiry,purge = verify_expiry_window(engine,record,historical_bytes,preserved_bytes)
+        assert historical_digest in before_expiry['garbage_collection']['collected']
+        assert historical_digest not in purge['garbage_collection']['collected']
+        assert lab.file('a','note').read_bytes() == lab.file('b','note').read_bytes() == preserved_bytes
+        return {'history_retired_at':retired_at,'trash_deleted_at':record['deleted_at'],
+            'history_collected_before_trash_expiry':True,'active_head_preserved':True}
+    finally:
+        lab.close()
+
+
 def lifecycle(root):
     lab = Lab(root)
     cases = []
@@ -203,12 +247,11 @@ def lifecycle(root):
         assert lab.file('a','restored/note.txt').read_bytes() == b'left concurrent edit'
         lab.sync('a','b')
         assert lab.file('b','restored/note.txt').read_bytes() == b'left concurrent edit'
-        assert not a.purge_trash(now=record['deleted_at']+RETENTION_SECONDS-1)['purged']
-        purge = a.purge_trash(now=record['deleted_at']+RETENTION_SECONDS+1)
-        assert record['id'] in purge['purged']
-        assert hashlib.sha256(b'original').hexdigest() in purge['garbage_collection']['collected']
-        assert a.store.object_valid(hashlib.sha256(b'left concurrent edit').hexdigest(),len(b'left concurrent edit'))
+        verify_expiry_window(a,record,b'original',b'left concurrent edit')
+        assert lab.file('a','restored/note.txt').read_bytes() == b'left concurrent edit'
         cases.append('visible trash, restore, 30-day expiry, and causal-safe immutable history GC')
+        history_expiry = verify_separate_expiry_times(Path(root)/'separate-expiry-times')
+        cases.append('earlier retired history is collected before later trash expires without collecting the active head')
         payload = os.urandom(CHUNK_BYTES*2+123)
         lab.write('a','wifi-interruption.bin',payload)
         lab.scan('a')
@@ -227,7 +270,7 @@ def lifecycle(root):
         lab.sync('a','b')
         assert lab.file('b','wifi-interruption.bin').read_bytes()==payload
         cases.append('interrupted streamed transfer resumes persisted checkpoint after peer restart')
-        return {'passed':cases,'count':len(cases),'artifacts':str(root)}
+        return {'passed':cases,'count':len(cases),'artifacts':str(root),'history_expiry':history_expiry}
     finally:
         lab.close()
 

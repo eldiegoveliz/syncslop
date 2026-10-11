@@ -1055,9 +1055,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Use the production request deadline in durable lifecycle fixtures"
+        "Use the production request deadline in durable lifecycle fixtures",
+        "Verify earlier history cleanup separately from later trash expiry, preserve active bytes across both purges, and allow only the four named POSIX-only tests to skip during native Windows verification"
       ],
-      "export_sha256": "f1a8561bfa277c83fa8356440c41bb6c4eff8c825b5ed4d5c273acbeef3a0f64",
+      "export_sha256": "540f69c0083078842983f1e0842891ed2a186dee0767c13c81b19b3937f8708e",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_lifecycle.py",
       "source_sha256": "f43f859be8b2ec5a3f80d712c7cf806e4b7aae51e3f84fe08ec037d27547144d"
@@ -1174,9 +1175,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics"
+        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
+        "Verify earlier history cleanup separately from later trash expiry, preserve active bytes across both purges, and allow only the four named POSIX-only tests to skip during native Windows verification"
       ],
-      "export_sha256": "f0022cdd2f2cb068d4e80be574f7a1fcbbe509d3b9e4939abb88092bac319772",
+      "export_sha256": "f72d2ae090df546f5458ba422288458cd5a4c6f859b4ed2f9055ff4424502d37",
       "origin": "reviewed-new-source",
       "path": "tools/verify_windows_peer.py",
       "source_sha256": "4de71a004d0d09279b3c6247dcf76b3001997d3b2e910cc3c928eb39188b3be7"
