@@ -25,6 +25,13 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 if ($env:OS -ne 'Windows_NT') { throw 'This installer requires native Windows.' }
 
+$inheritedModulePath = $env:PSModulePath
+try {
+    # Python/cmd children of pwsh inherit PS7 module paths even when they launch
+    # Windows PowerShell 5. Use this host's inbox modules for the whole setup,
+    # then restore the caller's environment when invoked from an open shell.
+    $env:PSModulePath = Join-Path $PSHOME 'Modules'
+
 function Set-PrivateDirectory([string]$Path) {
     $ancestor = [System.IO.DirectoryInfo]([System.IO.Path]::GetFullPath($Path))
     while ($ancestor) {
@@ -266,3 +273,6 @@ if (-not $NoDesktopShortcut) {
     Add-Shortcut $desktopFolder 'Syncslop'
 }
 Write-Output 'Syncslop is installed and running. Open the Syncslop desktop shortcut for its local dashboard.'
+} finally {
+    $env:PSModulePath = $inheritedModulePath
+}

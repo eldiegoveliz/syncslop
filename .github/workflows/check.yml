@@ -160,6 +160,8 @@ jobs:
         run: |
           python tools/fetch_windows_tls.py --output vendor/windows
           python -m pip install --no-index --find-links vendor/windows cryptography==50.0.2 cffi==2.0.0 pycparser==2.23
+      - name: Compare native PowerShell launch environments
+        run: python tools/probe_powershell_environment.py
       - name: Verify the installer, shortcuts, and pinned embedded runtime
         if: '!cancelled()'
         shell: pwsh

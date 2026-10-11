@@ -8,9 +8,10 @@
         "Add repeatable official Headscale enrollment verification to Linux and Windows checks",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier",
-        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics"
+        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
+        "Isolate native installer inbox modules and compare actual PowerShell parent environments"
       ],
-      "export_sha256": "ee297b393c2051c3bc0d8b02f054b6c0fc8f00c64743e10081b3ab4733f29806",
+      "export_sha256": "a6d339645cdacce0695b2173cc468576c7c05fc25088310c5a2ef3aab8dd0aa5",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -331,9 +332,10 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier",
-        "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics"
+        "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics",
+        "Isolate native installer inbox modules and compare actual PowerShell parent environments"
       ],
-      "export_sha256": "52363214322865aabbbe249b837d1a5e0c693b5f7668ab192b933c68c449f239",
+      "export_sha256": "f043229add8f67f1aa3d04be55e3f3d0fdca04a4f2aa8d27cad1ee6c13cb76cd",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"
@@ -924,6 +926,15 @@
       "origin": "reviewed-new-source",
       "path": "tools/probe_native_peer.py",
       "source_sha256": "9bb58e1198f54402d33a105bf1fd9fb81c0d70ba96ee8ebfe94fe16f8eca1ac1"
+    },
+    {
+      "changes": [
+        "Isolate native installer inbox modules and compare actual PowerShell parent environments"
+      ],
+      "export_sha256": "0e2e18c1e2fad6869c6bfee51ad3a1cab5013d212f96847764e3d3efbce9e2e6",
+      "origin": "reviewed-new-source",
+      "path": "tools/probe_powershell_environment.py",
+      "source_sha256": "0e2e18c1e2fad6869c6bfee51ad3a1cab5013d212f96847764e3d3efbce9e2e6"
     },
     {
       "changes": [
