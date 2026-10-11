@@ -1007,9 +1007,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Use the production request deadline in durable lifecycle fixtures"
       ],
-      "export_sha256": "f43f859be8b2ec5a3f80d712c7cf806e4b7aae51e3f84fe08ec037d27547144d",
+      "export_sha256": "f1a8561bfa277c83fa8356440c41bb6c4eff8c825b5ed4d5c273acbeef3a0f64",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_lifecycle.py",
       "source_sha256": "f43f859be8b2ec5a3f80d712c7cf806e4b7aae51e3f84fe08ec037d27547144d"

@@ -32,7 +32,9 @@ class Lab:
                 key_file = private/(other+'.key')
                 key_file.write_bytes(self.key)
                 key_file.chmod(0o600)
-                peers.append({'id':other,'url':'http://127.0.0.1:1','key_file':str(key_file),'timeout':1})
+                # Exercise the runtime's normal request deadline. A one-second
+                # fixture override can expire during durable Windows file I/O.
+                peers.append({'id':other,'url':'http://127.0.0.1:1','key_file':str(key_file)})
             collection_root = base/'files'
             collection_root.mkdir()
             config = {'version':1,'device_id':device,'private_dir':str(private),'syncslop_root':str(base/'Syncslop'),
