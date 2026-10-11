@@ -1,56 +1,62 @@
 # Syncslop product direction
 
-Syncslop aims to give people one setup flow, folder selection, and a dashboard
-for sync controls, deletion approval, recovery, and updates. The first public
-candidate is a Linux and Termux alpha. Later stages below are planned work.
+The standalone peer supports Linux, Windows, and Android through Termux. Each
+device retains pending file changes in its own bridge directory and offers
+local browser controls. The earlier coordinator/SFTP installation remains
+separate for existing users.
 
-## Complete the guided alpha
+## Implemented standalone features
 
-- Verify installation, repair, upgrades, and rollback on clean Linux hosts.
-- Keep existing Headscale configuration and personal folders intact.
-- Pair the two devices and review their first merge in the dashboard.
-- Copy missing files without initial deletions. Stop on conflicting contents.
-- Verify local trash, restoration, and independent reporting on physical devices.
-- Build the Android companion in GitHub Actions with signing keys outside source.
+- Dedicated `files`, `bridge`, and `trash` directories on each device.
+- Durable receipts, repeated offline restarts, and resumable chunks within files.
+- Pairing, folder selection, exclusions, pause, resume, and deletion approval.
+- Independent version retention and conflict review during the first merge.
+- Recovery of captured files after manual or synced deletion, with 30-day trash.
+- Signed source updates, health checks, crash recovery, and rollback.
+- Existing-network, automatic Headscale enrollment, manual setup, and optional
+  Linux Headscale hosting choices, with explicit administrator consent.
+- Linux launchers, native Windows installation, and a packaged Android helper
+  that installs the signed peer without SSH or pasted shell commands.
+- GitHub Actions builds and tests, including actual Windows hosts and Android
+  compilation. Signing keys remain outside the source.
 
-The alpha uses a reachable coordinator and an existing restricted SFTP account.
-The Android companion uses Termux for synchronization. These requirements remain
-visible during setup until later stages replace them.
+These features have automated proofs in disposable directories. Physical
+Android storage, permission, reboot, and screen-off behavior still need checks
+before a release can claim reliable unattended phone operation.
 
-## Support Windows and native Android
+## Finish installation and device checks
 
-Provide a Windows installer and an Android app with its own sync engine.
-Use the same pairing, folder review, and repair flow across platforms. Verify
-filename and case collisions, background transfers, reboot recovery, and updates
-on real devices. Android still requires its local permission and folder prompts.
+Verify the complete phone installation on a separate empty destination while
+preserving the existing worker. Test shared storage and SD-card access, a
+screen-off transfer, Android reboot, and APK replacement consent.
 
-## Sync when there is no VPS
+Exercise Windows installation, signed updates, interrupted activation, and
+rollback on native CI. Test VPN installation and its administrator prompt on a
+clean Windows laptop. Add a phone sync engine independent of Termux only after
+its background execution and update behavior have a proven replacement.
 
-Give each device its own identity and durable record of pending transfers.
-Start with authenticated direct sync on the same local network. For remote sync,
-support existing Headscale and optional setup-managed Headscale on reachable
-Linux hosts. A laptop can host the services when its network and uptime permit.
+## Make first sync clear for large folders
 
-An offline laptop cannot send files that exist only on that laptop. Offer an
-optional always-on file queue for devices whose online periods do not overlap.
-Headscale and network relays do not retain pending file contents.
-Do not rely on a phone as a permanent server or share one Headscale database
-between two active servers.
+The local page shows inventory, transfer progress, free space, and conflicts.
+Large files retain verified chunks across disconnects. Add Android transfer
+notifications and explicit Wi-Fi, charging, and metered-network preferences.
+Check the flow with large existing folders on physical devices.
 
-## Handle large existing folders
+## Improve discovery and optional hosting
 
-Show the inventory, transfer bytes, free space, and conflicts before the first
-merge. Preserve both conflicting versions after that behavior is implemented.
-Show verified progress in the dashboard and Android notifications. Add pause,
-resume, Wi-Fi, charging, and metered-network preferences.
+An offline device keeps its bytes until a reachable peer receives them. If two
+devices never overlap online, an optional third peer can retain a real copy for
+later delivery. A Headscale server or network relay does not store file content.
 
-Resume completed files after a disconnect before adding resume within one large
-file. Keep local trash outside synced folders and verify access to both the
-selected folder and its recovery location.
+Improve local peer discovery and reconnect feedback. Explore optional Linux
+hosting through WSL for Windows users who need remote enrollment without a VPS.
+Keep one active Headscale owner; do not share its database between independent
+phone and laptop servers. A phone is a sync peer, with Android's background
+execution limits, rather than a promised permanent network server.
 
-## Make setup repairable
+## Prepare a public release
 
-Keep one installer entry point, with saved progress and health checks for each
-component. Ask for a network, installation, or permission action only when the
-platform requires it. Test interrupted setup and upgrades before advertising
-automatic Headscale deployment or coordinator failover.
+Keep credentials and personal deployment data outside the source and artifacts.
+Document initial release trust, support boundaries, repair, and recovery.
+Complete the physical device checks before promoting the private candidate as
+a release for general users.

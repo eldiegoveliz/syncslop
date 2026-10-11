@@ -27,8 +27,13 @@ def main():
         binary = Path(temporary) / 'headscale'
         binary.write_bytes(body)
         binary.chmod(0o700)
+        environment = {**os.environ, 'HEADSCALE_TEST_BINARY': str(binary)}
+        # Generated fixtures belong to the actual test process. Production
+        # caller exports are tested separately with explicit fixture identities.
+        for name in ('SUDO_UID', 'SUDO_GID', 'SUDO_USER', 'PKEXEC_UID'):
+            environment.pop(name, None)
         return subprocess.run([sys.executable, '-m', 'unittest', 'test_peer_network', '-q'],
-            cwd=SOURCE, env={**os.environ, 'HEADSCALE_TEST_BINARY': str(binary)}).returncode
+            cwd=SOURCE, env=environment).returncode
 
 
 if __name__ == '__main__':

@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -84,8 +85,11 @@ class InstalledDevice:
                                  "--install-dir", str(self.install), action, *args],
                                 capture_output=True, text=True, timeout=timeout)
         if result.returncode:
-            # Child output can include a local credential, so only report the exit status.
-            raise AssertionError("Installed CLI " + action + " failed: exit " + str(result.returncode))
+            # These are disposable fixture processes. Preserve the traceback
+            # while redacting token-like values before it reaches CI output.
+            diagnostic = re.sub(r"[A-Za-z0-9_-]{40,}", "[fixture-token]", result.stderr[-6000:])
+            raise AssertionError("Installed CLI " + action + " failed: exit " + str(result.returncode) +
+                                 "\n" + diagnostic)
         return json.loads(result.stdout) if result.stdout.strip() else None
 
     def refresh_runtime(self):

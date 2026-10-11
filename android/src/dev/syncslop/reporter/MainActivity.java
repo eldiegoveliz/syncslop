@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
   button(advanced,"Start sync",()->peerAction("start"));
   button(advanced,"Stop sync",()->peerAction("stop"));
   button(advanced,"Sync status",()->peerAction("status"));
+  button(advanced,"Repair Termux access",()->{ReportService.prefs(this).edit().putBoolean("peer_access_recheck",true).apply();installPeer();});
   button(advanced,"Check signed update",()->peerAction("check_update"));
   button(advanced,"Install signed update",()->new AlertDialog.Builder(this).setMessage("Install a verified sync update and restart? Device state and held approvals stay in place.").setPositiveButton("Update",(d,w)->peerAction("update")).setNegativeButton("Cancel",null).show());
   button(advanced,"Restore previous release",()->new AlertDialog.Builder(this).setMessage("Restore the previous source release while keeping current device state?").setPositiveButton("Restore",(d,w)->peerAction("rollback")).setNegativeButton("Cancel",null).show());
@@ -99,7 +100,8 @@ public class MainActivity extends Activity {
   }catch(Exception error){message("Install Termux from its official source, then return here to finish setup.");}
  }
  private void continuePeerInstall(){
-  if(!ReportService.prefs(this).getBoolean("peer_access_ready",false)){
+  SharedPreferences prefs=ReportService.prefs(this);
+  if(prefs.getBoolean("peer_access_recheck",false)||!(prefs.getBoolean("peer_access_ready",false)||prefs.getBoolean("termux",false))){
    ReportService.prefs(this).edit().putBoolean("peer_access_pending",true).apply();chooseHome();
   }else peerAction("prepare");
  }
@@ -180,7 +182,7 @@ public class MainActivity extends Activity {
     try(OutputStream out=getContentResolver().openOutputStream(properties,"wt")){out.write(updated.getBytes(StandardCharsets.UTF_8));}
    }
    final boolean peerAccess=ReportService.prefs(this).getBoolean("peer_access_pending",false);
-   if(peerAccess)ReportService.prefs(this).edit().putBoolean("peer_access_pending",false).putBoolean("peer_access_ready",true).putString("peer_status","Termux access enabled. Preparing standalone sync…").apply();
+   if(peerAccess)ReportService.prefs(this).edit().putBoolean("peer_access_pending",false).putBoolean("peer_access_ready",true).putBoolean("peer_access_recheck",false).putString("peer_status","Termux access enabled. Preparing standalone sync…").apply();
    else ReportService.prefs(this).edit().putBoolean("termux",true).putString("termux_status","Termux access enabled. Collecting processes…").apply();
    // Termux caches this property and accepts its reload broadcast only while visible.
    runOnUiThread(()->{

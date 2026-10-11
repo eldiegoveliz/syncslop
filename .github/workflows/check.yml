@@ -85,6 +85,12 @@ jobs:
           python tools/build_web_release.py
           python tools/build_laptop_launcher.py
           python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/test-agent.pem" --public-key "$RUNNER_TEMP/test-public.json" --output dist/syncslop-peer-test.zip
+          python tools/verify_peer_release.py --bundle dist/syncslop-peer-test.zip --public-key "$RUNNER_TEMP/test-public.json" --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          if [ '${{ matrix.python }}' = '3.11' ]; then
+            python tools/fetch_windows_tls.py --output vendor/windows
+            python tools/verify_peer_release.py --fetch-embedded "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip"
+            python tools/verify_peer_release.py --bundle dist/syncslop-peer-test.zip --public-key "$RUNNER_TEMP/test-public.json" --signing-key "$RUNNER_TEMP/test-agent.pem" --windows-output dist/syncslop-windows-test.zip --embedded-archive "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip" --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          fi
           git archive --format=tar.gz --prefix=syncslop/ --output=dist/syncslop-source.tar.gz HEAD
           python tools/verify_release_artifacts.py --agent dist/syncslop-agent-test.zip --metadata dist/syncslop-agent-test.json --public-key "$RUNNER_TEMP/test-public.json" --web dist/syncslop-web.zip --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,7 +162,19 @@ jobs:
           python -m pip install --no-index --find-links vendor/windows cryptography==50.0.2 cffi==2.0.0 pycparser==2.23
       - name: Run the device engine on native Windows
         id: device-engine
-        run: python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup test_peer_network -v
+        run: |
+          $engineLog = Join-Path $env:RUNNER_TEMP 'native-engine.log'
+          python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup test_peer_network -v > $engineLog 2>&1
+          $engineResult = $LASTEXITCODE
+          Get-Content -LiteralPath $engineLog
+          exit $engineResult
+      - name: Save native engine diagnostics before longer app checks
+        if: '!cancelled()'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-engine-python-${{ matrix.python }}
+          path: ${{ runner.temp }}/native-engine.log
+          if-no-files-found: error
       - name: Report disposable native filesystem diagnostics
         if: failure() && steps.device-engine.outcome == 'failure'
         run: python tools/probe_native_peer.py
@@ -172,3 +190,6 @@ jobs:
           if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297') { throw 'Embedded runtime digest mismatch' }
           python tools/verify_windows_peer.py --embedded-archive $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prove signed native GUI updates and interrupted activation recovery
+        if: '!cancelled()'
+        run: python tools/verify_peer_release.py --activation-proof --native-windows

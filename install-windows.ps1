@@ -15,6 +15,7 @@ param(
     [string]$CollectionRoot,
     [string]$SyncslopRoot,
     [string]$PythonExe,
+    [string]$EmbeddedArchive,
     [string]$ShortcutRoot,
     [switch]$NonInteractive,
     [switch]$NoStartup,
@@ -138,6 +139,14 @@ if (-not $PythonExe) {
     $PythonExe = Join-Path $runtime 'python.exe'
     if (-not (Test-Path -LiteralPath $PythonExe)) {
         $archive = Join-Path $cache ('python-' + $version + '-embed-' + $suffix + '.zip')
+        if ($EmbeddedArchive) {
+            if ((Get-FileHash -LiteralPath $EmbeddedArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha256) {
+                throw 'The supplied embedded Python archive failed its pinned SHA-256 check.'
+            }
+            if ([System.IO.Path]::GetFullPath($EmbeddedArchive) -ne [System.IO.Path]::GetFullPath($archive)) {
+                Copy-Item -LiteralPath $EmbeddedArchive -Destination $archive -Force
+            }
+        }
         $url = 'https://www.python.org/ftp/python/' + $version + '/python-' + $version + '-embed-' + $suffix + '.zip'
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         if (-not (Test-Path -LiteralPath $archive)) { Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing }
@@ -153,8 +162,21 @@ $script:PythonExe = $PythonExe
 $script:InstallDir = $InstallDir
 Invoke-Python -Arguments @('-c', "import sys,sqlite3,ssl,ctypes; assert sys.version_info[:2] in ((3,11),(3,13)); assert sys.platform == 'win32'; sqlite3.connect(':memory:').execute('select 1')")
 
+$adopted = Test-Path -LiteralPath (Join-Path $InstallDir 'peer-updates.json')
+if ($adopted -and -not (Test-Path -LiteralPath (Join-Path $SourceDir 'peer_release_key.json'))) {
+    throw 'This signed installation requires its original signed bootstrap kit. Updates are installed from the dashboard.'
+}
 foreach ($name in @('peer_platform.py', 'peer_windows_launcher.py', 'peer_windows_vendor.py')) {
     if (-not (Test-Path -LiteralPath (Join-Path $SourceDir $name))) { throw "Missing public release file: $name" }
+    if ($adopted) {
+        $existing = Join-Path $InstallDir $name
+        if (-not (Test-Path -LiteralPath $existing) -or
+            (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ne
+            (Get-FileHash -LiteralPath (Join-Path $SourceDir $name) -Algorithm SHA256).Hash) {
+            throw 'The signed installation has a different stable runtime. Its active application was preserved; use dashboard updates.'
+        }
+        continue
+    }
     # The stable bootstrap is outside immutable app versions. This replacement
     # does not stop or alter the existing worker until source staging succeeds.
     $staged = Join-Path $InstallDir ($name + '.' + [Guid]::NewGuid().ToString('N') + '.new')
@@ -200,8 +222,29 @@ durable_write_json(sys.argv[2],value)
 }
 
 # No source tree, queue, or credentials from another installation are imported.
-Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'install', '--source', $SourceDir,
-    '--python', $PythonExe, '--config', $config)
+if (-not $adopted) {
+    Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'install', '--source', $SourceDir,
+        '--python', $PythonExe, '--config', $config)
+}
+if (Test-Path -LiteralPath (Join-Path $SourceDir 'peer_release_key.json')) {
+    # The extracted initial source is reviewed installation input. Keep its
+    # release authority pinned privately; later updates cannot replace the pin.
+    $adopt = @'
+import sys
+from pathlib import Path
+root=Path(sys.argv[1]); sys.path.insert(0,str(root))
+import peer_windows_launcher as native
+manifest=native._read_manifest(root)
+if not (root/'peer_installer.py').exists():
+    sys.path.insert(0,manifest['app'])
+import peer_installer
+peer_installer.adopt_windows(root,Path(sys.argv[2]),reviewed_source=True)
+peer_installer._windows_manifest(root)
+'@
+    Invoke-Python -Arguments @('-c', $adopt, $InstallDir, (Join-Path $SourceDir 'peer_release_key.json'))
+    Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'stop')
+    Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'start')
+}
 if (-not $NoStartup) {
     $startupFolder = $(if ($ShortcutRoot) { Join-Path $ShortcutRoot 'Startup' } else { [Environment]::GetFolderPath('Startup') })
     Add-Shortcut $startupFolder 'Syncslop'

@@ -2,7 +2,6 @@
 import json
 import multiprocessing
 import os
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -255,39 +254,27 @@ class PlatformTests(TemporaryRootTests):
         self.assertNotEqual(paths.state, paths.secrets)
         self.assertNotIn(self.root, paths.root.parents)
         if platform.WINDOWS:
-            # Read the actual descriptor independently of the setter. PowerShell
-            # module autoload is not evidence of filesystem ACL protection.
-            import csv
-            from ctypes import wintypes
-            ctypes = platform.ctypes
-            advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-            get = advapi.GetNamedSecurityInfoW
-            get.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD] + [ctypes.c_void_p] * 5
-            get.restype = wintypes.DWORD
-            control = advapi.GetSecurityDescriptorControl
-            control.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD)]
-            control.restype = wintypes.BOOL
-            convert = advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW
-            convert.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
-                                ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p]
-            convert.restype = wintypes.BOOL
-            descriptor, rendered = ctypes.c_void_p(), wintypes.LPWSTR()
-            error = get(platform._win_path(paths.secrets), 1, 4, None, None, None, None, ctypes.byref(descriptor))
-            self.assertEqual(error, 0, "Native DACL read failed")
-            try:
-                bits, revision = wintypes.WORD(), wintypes.DWORD()
-                self.assertTrue(control(descriptor, ctypes.byref(bits), ctypes.byref(revision)))
-                self.assertTrue(bits.value & 0x1000, "Private DACL must be protected from inheritance")
-                self.assertTrue(convert(descriptor, 1, 4, ctypes.byref(rendered), None))
-                rules = re.findall(r"\(([^)]+)\)", rendered.value)
-                own_sid = next(csv.reader([subprocess.check_output(
-                    ["whoami", "/user", "/fo", "csv", "/nh"], text=True).strip()]))[1]
-                self.assertEqual(set(rules), {"A;OICI;FA;;;SY", "A;OICI;FA;;;" + own_sid})
-            finally:
-                if rendered:
-                    platform._kernel.LocalFree(ctypes.cast(rendered, ctypes.c_void_p))
-                if descriptor:
-                    platform._kernel.LocalFree(descriptor)
+            # Read actual ACL rules through .NET, independent of the native
+            # setter. SDDL may abbreviate our numeric SID as LA (Administrator).
+            program = ("$ErrorActionPreference='Stop'; $env:PSModulePath=[System.IO.Path]::Combine($PSHOME,'Modules'); "
+                "$a=[System.IO.Directory]::GetAccessControl('" + str(paths.secrets).replace("'", "''") + "'); "
+                "$rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]) | "
+                "ForEach-Object {[pscustomobject]@{Sid=$_.IdentityReference.Value;Rights=[int]$_.FileSystemRights;"
+                "Kind=[int]$_.AccessControlType;Inheritance=[int]$_.InheritanceFlags;"
+                "Propagation=[int]$_.PropagationFlags;Inherited=$_.IsInherited}}); "
+                "[pscustomobject]@{Protected=$a.AreAccessRulesProtected;"
+                "User=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Rules=$rules}|ConvertTo-Json -Depth 4 -Compress")
+            value = json.loads(subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive",
+                                                       "-Command", program], text=True))
+            self.assertTrue(value["Protected"])
+            self.assertEqual(len(value["Rules"]), 2)
+            self.assertEqual({rule["Sid"] for rule in value["Rules"]}, {value["User"], "S-1-5-18"})
+            for rule in value["Rules"]:
+                self.assertEqual(rule["Rights"], 0x1F01FF)  # FullControl
+                self.assertEqual(rule["Kind"], 0)  # Allow
+                self.assertEqual(rule["Inheritance"], 3)  # Container/ObjectInherit
+                self.assertEqual(rule["Propagation"], 0)
+                self.assertFalse(rule["Inherited"])
         else:
             self.assertEqual(paths.secrets.stat().st_mode & 0o777, 0o700)
 

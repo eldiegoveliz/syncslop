@@ -11,7 +11,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
   SharedPreferences prefs=ReportService.prefs(context);
   prefs.edit().putLong("peer_running_until",0).apply();
   try{
-   if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",TermuxResult.commandFailure(value)+". Return to Syncslop and retry Install standalone sync.").apply();return;}
+   if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){SharedPreferences.Editor edit=prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",TermuxResult.commandFailure(value)+". Return to Syncslop and retry Install standalone sync. Use More controls → Repair Termux access if permission is blocked.");if(value.getInt("err",-1)!=-1)edit.putBoolean("peer_access_recheck",true);edit.apply();return;}
    if("prepare".equals(intent.getStringExtra("peer_action"))){PeerTermuxAccess.send(context,"bootstrap");return;}
    if("prerequisites".equals(intent.getStringExtra("peer_action"))){prefs.edit().putString("peer_status","Python and OpenSSL installed. Tap Install standalone peer.").apply();return;}
    String stdout=value.getString("stdout","");if(stdout.length()>256*1024)throw new IllegalArgumentException();

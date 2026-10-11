@@ -243,6 +243,17 @@ def main():
         manifest = activate(root, value)
         print(json.dumps({"rolled_back": True, "version": manifest["version"]}))
         return 0
+    if args.action == "start" and (root / "peer-update-activation.json").exists():
+        sys.path.insert(0, str(root))
+        from peer_platform import validate_root
+        validate_root(root)
+        from peer_installer import recover_windows
+        recovered = recover_windows(root)
+        if recovered.get("busy"):
+            # A live updater owns this activation. It will start its selected
+            # release; startup must not roll it back or race another process.
+            print(json.dumps({"update_in_progress": True}))
+            return 0
     manifest = _read_manifest(root)
     result = _run(manifest, args.action, capture=True)
     if result.stdout:

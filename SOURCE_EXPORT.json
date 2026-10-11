@@ -5,9 +5,10 @@
         "device-peer-runtime-and-native-platform-proof",
         "native-windows-resource-diagnostics",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "Add repeatable official Headscale enrollment verification to Linux and Windows checks"
+        "Add repeatable official Headscale enrollment verification to Linux and Windows checks",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "6a729200b64158455c10fbd4edb07df8ed85d3159da9bd74cf822deab6632cbf",
+      "export_sha256": "66f81d691deddf383e8c1f973efcf21d16e67af64f115b7eb2775c69c12045eb",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -15,9 +16,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "c2eff32bbe9187358ac0a3652e8b68dfd91683f7cd83d908423862cb80ef7adc",
+      "export_sha256": "50192fb2da66a00ac057274c268c38dc69d6ac0a226b5645cce150f44495ba10",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/release.yml",
       "source_sha256": "1083341816c9ea4d9f606065433802fccf6570f2bc1b2ccb351d915212968bf0"
@@ -43,9 +45,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f",
+      "export_sha256": "39130387a65e51bd10573e27076683d9453bca3e426cfb3a145dc45d3d3846a9",
       "origin": "reviewed-new-source",
       "path": "README.md",
       "source_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f"
@@ -83,9 +86,10 @@
     {
       "changes": [
         "portable-configuration-and-release-trust",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "c72e5b38b34917f1402eba1d2ae224d676792cd169c62bd3de8b0d44013e0dab",
+      "export_sha256": "caaad26ce2210d7bd75312c304f37054d81c5136746347e5815c6f966aaed143",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/MainActivity.java",
       "source_sha256": "a536effaa19f5702eab37858f91063b703266ce7a1b5617442357743f1a3563f"
@@ -108,9 +112,10 @@
     },
     {
       "changes": [
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47",
+      "export_sha256": "7762361af123061abf38158acd2ac7e3bc7b88adf3b7f051aef179bed47dc6fd",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxResult.java",
       "source_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47"
@@ -237,9 +242,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "5fcaa87b25a41af617af7bec3c1d007b7cc38438c078d219aef021e99bd26881",
+      "export_sha256": "d612f7e8dfeda3b2f2bd657d7408f16f2da9973bba1f633cc2a3e15b205a1a5d",
       "origin": "reviewed-new-source",
       "path": "docs/device-peer-setup.md",
       "source_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4"
@@ -255,9 +261,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "ac377afe4857fe732c5cc3a0e4679e5df03a91ff1c2823308df6dab758a81fcf",
+      "export_sha256": "330425b3eb9f979272f4df024c659a2082bd9ae59b0b9741bfd9c4b1f37b5e6f",
       "origin": "reviewed-new-source",
       "path": "docs/roadmap.md",
       "source_sha256": "ac377afe4857fe732c5cc3a0e4679e5df03a91ff1c2823308df6dab758a81fcf"
@@ -319,9 +326,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "1fdda328d62076956a1d2654531b1e662c514c05e6baa1ec7d5f1a2618000ae8",
+      "export_sha256": "bb35e1f5011dcf080977dbaa95fd049136bea050c90aa8bf63d88b8460b6c347",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"
@@ -425,9 +433,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "4ef9ff4880e2f35e307060979bd4ed20c43849fc7e5a3db1f0b7e304edd6a083",
+      "export_sha256": "3ee3b6f5644f2daaca5e470072c23fac84861e77f8c565d4e38650d7e4968101",
       "origin": "reviewed-new-source",
       "path": "peer_app.py",
       "source_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51"
@@ -475,9 +484,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "ec4a7efbca3d00753dfbb3dc1efc7dcfcc4ded56760ed9eafbc786aa588c15e8",
+      "export_sha256": "5a1c1b6d24714a59fb944de4beee7c22e1be709a844b215f12bfc16df9253e4b",
       "origin": "reviewed-new-source",
       "path": "peer_installer.py",
       "source_sha256": "3008618911642a7ad277bacaf4abfd59e9816dd8f33cf37bd213a8abead632bb"
@@ -551,9 +561,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "4444dcb78db91089d4d5ced3950bb906ebf40f46811eba19bc059d9eae99a0b7",
+      "export_sha256": "dafa07daa1991fe3eccee01486f28559c6decd65943346ff8eeb4fc0b3af857e",
       "origin": "reviewed-new-source",
       "path": "peer_windows_launcher.py",
       "source_sha256": "6644536e890bad05817d01a8d51427b5bdde5efb59b82d98382e5e6fea26eb84"
@@ -709,9 +720,10 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "device-peer-runtime-and-native-platform-proof",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "f6278c5aa1280197a7fe3e6b98297e5346b599efb489834380afcefb16cc8fb6",
+      "export_sha256": "24b4cca15c0cf3389e8a82c9e38bf5fbd360c9c6250bc81dfbadf88fc9ceaf62",
       "origin": "reviewed-new-source",
       "path": "test_peer_app.py",
       "source_sha256": "f6278c5aa1280197a7fe3e6b98297e5346b599efb489834380afcefb16cc8fb6"
@@ -728,9 +740,10 @@
     },
     {
       "changes": [
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "5b6f6fbb41392f918ea340c81886c958522b5a2aeca6fcff72a5ae3a05cd91ad",
+      "export_sha256": "14a8bb4146f5e37ab07179f79aa922b496c688bba70878d820e415dfe16b9699",
       "origin": "reviewed-new-source",
       "path": "test_peer_network.py",
       "source_sha256": "5b6f6fbb41392f918ea340c81886c958522b5a2aeca6fcff72a5ae3a05cd91ad"
@@ -738,9 +751,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "10f823dfef9640ee8ee7d2906f939d73d552d2394197a42d7b94e215356c726f",
+      "export_sha256": "bb16b7c49421d50174c1e8b7a4e042068f32783662452a28ad7d7d6102be28a2",
       "origin": "reviewed-new-source",
       "path": "test_peer_platform.py",
       "source_sha256": "313ed6cd9911c33082cb4131e951b83a9d2bf9ffa00edf9cb8eb9a421400da21"
@@ -955,9 +969,10 @@
     },
     {
       "changes": [
-        "Add repeatable official Headscale enrollment verification to Linux and Windows checks"
+        "Add repeatable official Headscale enrollment verification to Linux and Windows checks",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "953445706bafbc30e4a6075da4671a4e2bc140f149d4c6eb35c43c6a4e9df985",
+      "export_sha256": "9976685e2726cfcba06eaf74bbdcc8d6de6503c1fc463b99230fa4cb2e0774f8",
       "origin": "reviewed-new-source",
       "path": "tools/verify_network_enrollment.py",
       "source_sha256": "953445706bafbc30e4a6075da4671a4e2bc140f149d4c6eb35c43c6a4e9df985"
@@ -1001,6 +1016,15 @@
     },
     {
       "changes": [
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
+      ],
+      "export_sha256": "34e94a07c9443c595c3d69b1fb523f2d397ad2bacab666b7063afee03cb86224",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_peer_release.py",
+      "source_sha256": "34e94a07c9443c595c3d69b1fb523f2d397ad2bacab666b7063afee03cb86224"
+    },
+    {
+      "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
       ],
       "export_sha256": "f36e7ec5b9d95b487d7f462a1e773986e4afbdaacf81a74f41a29f7634483bb8",
@@ -1020,9 +1044,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates"
+        "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
+        "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures"
       ],
-      "export_sha256": "2a31872d77c86b34250be1ff66766ceb7cd94342e7fd0aa82cfea93181dba17a",
+      "export_sha256": "a3b05cb1ef14be6689a952696b3845730927ad6fa68b928542f97bd7adf8917f",
       "origin": "reviewed-new-source",
       "path": "tools/verify_release_artifacts.py",
       "source_sha256": "531a4fbd96ee74326456476a7ffed4fc34682f7d157b755b71efa14991f5f8ca"

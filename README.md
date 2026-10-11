@@ -56,9 +56,9 @@ multi-user deployments.
 The initial Linux deployment target is Debian 12 or newer, or Ubuntu 24.04,
 with Python 3.11 or newer, OpenSSH, and systemd. CI targets Ubuntu x86-64.
 Termux remains experimental, and fresh-host installation, Android storage,
-screen-off, and reboot behavior need physical validation. Native Windows,
-native Android sync, direct peer sync, and managed Headscale are described in
-the [roadmap](docs/roadmap.md).
+screen-off, and reboot behavior need physical validation. The
+[roadmap](docs/roadmap.md) distinguishes implemented standalone features from
+remaining device checks and planned improvements.
 
 Run the portable tests from the source directory:
 

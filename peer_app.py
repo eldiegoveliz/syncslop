@@ -213,7 +213,13 @@ class PeerApplication:
         from peer_installer import release_update_request
         for identifier in self.journal.call('accepted_updates'):
             if identifier:
-                release_update_request(state, identifier)
+                try:
+                    release_update_request(state, identifier)
+                except (OSError, RuntimeError):
+                    # A candidate can start before its activating updater
+                    # commits the installation manifest. Durable acceptance
+                    # remains available for the next coherent app start.
+                    self.error = 'Accepted update waits for the installer to restart'
 
     def open_backend(self):
         from peer_engine import PeerEngine

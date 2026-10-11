@@ -39,6 +39,8 @@ jobs:
           printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
           python tools/verify_public_candidate.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          python tools/fetch_windows_tls.py --output vendor/windows
+          python tools/verify_peer_release.py --fetch-embedded "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip"
       - name: Install the Android SDK explicitly
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
@@ -73,6 +75,8 @@ jobs:
           PY
           python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
           python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
+          python tools/verify_peer_release.py --bundle dist/syncslop-peer.zip --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --windows-output dist/syncslop-windows.zip --embedded-archive "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip" --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/syncslop-signing/public.json" --output dist/syncslop-reporter-unsigned.apk
           python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/syncslop-signing/public.json" --keystore "$RUNNER_TEMP/syncslop-signing/helper.keystore" --password-file "$RUNNER_TEMP/syncslop-signing/password.txt" --alias "$SYNCSLOP_APK_KEY_ALIAS"
           python tools/build_web_release.py
           python tools/build_laptop_launcher.py

@@ -666,6 +666,11 @@ def rollback(state_dir):
 
 def update_bundle(state_dir, bundle_path, metadata_path, trusted_public_key=None):
     state = _plain(state_dir)
+    # A native pointer/sidecar mismatch may be the interrupted commit that this
+    # adapter must recover. Do not require a coherent manifest before taking
+    # its lease and restoring the known predecessor.
+    if (state / 'peer-updates.json').exists():
+        return _windows_update(state, bundle_path, metadata_path, trusted_public_key)
     previous = _manifest(state)
     if previous.get('platform') == 'windows':
         return _windows_update(state, bundle_path, metadata_path, trusted_public_key)
@@ -805,14 +810,24 @@ def _worker(state, identifier):
         request['phase'] = 'preparing'
         _json(directory / 'request.json', request)
         try:
-            manifest = _manifest(state)
+            if (state / 'peer-updates.json').exists():
+                # Native activation and its version sidecar can disagree after
+                # a crash. Preflight needs only the immutable external authority;
+                # update_bundle recovers and validates the active version under
+                # the installation lease before it can change any source.
+                saved = _read(state / 'peer-updates.json', MAX_FILE)
+                if saved.get('format') != 1 or saved.get('package') != PACKAGE:
+                    raise InstallError('Unsupported native updater state')
+                trusted_key = _key(saved['trusted_key'])
+            else:
+                trusted_key = _manifest(state)['trusted_key']
             metadata = _read(directory / 'metadata.json')
-            release = verify_metadata(metadata, manifest['trusted_key'])
+            release = verify_metadata(metadata, trusted_key)
             bundle = request.get('bundle_path')
             if not bundle:
                 bundle = directory / release['bundle_name']
                 _write(bundle, _download(release['bundle_url'], MAX_BUNDLE))
-            _bundle(bundle, release, manifest['trusted_key'])
+            _bundle(bundle, release, trusted_key)
             request['phase'] = 'activating'
             _json(directory / 'request.json', request)
             request['result'] = update_bundle(state, bundle, directory / 'metadata.json')
@@ -930,13 +945,24 @@ def _windows_recover(state):
 def recover_windows(state_dir):
     """Call at native startup after an interrupted update, before reading status."""
     state = _plain(state_dir)
-    with _lock(state):
-        _windows_recover(state)
-    return {'recovered': True}
+    from peer_platform import exclusive_lock, LockBusy
+    try:
+        # LockFileEx and CRT _locking share the same native byte-range lock;
+        # POSIX uses the same flock as _lock. A live updater is not a crash.
+        with exclusive_lock(state / 'installation.lock'):
+            existed = (state / 'peer-update-activation.json').exists()
+            _windows_recover(state)
+    except LockBusy:
+        return {'recovered': False, 'busy': True}
+    return {'recovered': existed, 'busy': False}
 
 def _windows_control(state, action):
     if action not in ('start', 'stop', 'status', 'open'):
         raise InstallError('Unknown native peer action')
+    if action in ('start', 'open') and (Path(state) / 'peer-update-activation.json').exists():
+        recovery = recover_windows(state)
+        if recovery.get('busy'):
+            return {'update_in_progress': True}
     manifest = _windows_manifest(state)
     native = _windows_launcher(state)
     result = native._run(manifest['native'], 'start' if action == 'open' else action, capture=True)

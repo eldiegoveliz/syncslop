@@ -109,7 +109,7 @@ class PeerNetworkTests(unittest.TestCase):
 
     def test_plan_consent_is_read_only_and_does_not_remove_other_blockers(self):
         cfg=n.NetworkConfig(choice='connect',state_dir=self.root/'not-created',server_url='https://headscale.example.com',
-            allow_install=True,allow_login=True,platform='linux')
+            allow_install=True,allow_login=True,platform='windows' if os.name=='nt' else 'linux')
         plan={'version':1,'config':n._config(cfg),'discovery':{},'steps':[],
             'blockers':[{'kind':'administrator_required'},{'kind':'server_unreachable'}],'actions':[]}
         with patch.object(n,'plan_network',return_value=plan),patch.object(p,'_linux_programs',return_value=('/usr/bin/pkexec','/usr/bin/python3')):

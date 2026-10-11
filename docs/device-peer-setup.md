@@ -29,6 +29,26 @@ To choose an empty destination during the first install, pass
 `--data-root /absolute/path/Syncslop`. The selected destination must be writable.
 Rerunning the installer retains the saved destination and identity.
 
+## Install on Windows
+
+1. Obtain the reviewed x64 Windows release kit and verify its signed metadata
+   with the external release public key.
+2. Extract the entire ZIP into a new folder.
+3. Open `Install-Syncslop.cmd`. Keep its companion files in the extracted folder.
+4. Choose a separate destination for Syncslop data.
+5. Open the local setup page after installation, choose a network, and pair the other device.
+
+The kit includes the pinned embedded Python runtime and its pinned TLS
+dependencies. Installation creates a private per-user application, a desktop
+shortcut, and a startup entry. Folder data, bridge objects, and trash use the
+Syncslop directory. Installing a missing VPN client requires Windows'
+administrator approval; ordinary peer installation uses your user account.
+
+Windows can join an existing Headscale server or use a reachable local network.
+Automatic Headscale hosting currently requires Linux. A Windows laptop and an
+Android phone can sync directly when both are reachable without hosting a
+Headscale server or using a VPS.
+
 ## Install on Android
 
 The APK packages the complete signed peer bundle, its signed metadata, the
