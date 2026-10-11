@@ -448,7 +448,9 @@ def activation_proof(source, *, native_windows, crash_only=False):
                     # downgrade release two or invalidate the updater sidecar.
                     if native_windows:
                         rerun = subprocess.run(command, capture_output=True, text=True, timeout=120)
-                        assert rerun.returncode == 0, "Signed installer rerun failed"
+                        if rerun.returncode:
+                            raise AssertionError("Signed installer rerun failed:\n" +
+                                re.sub(r"[A-Za-z0-9_-]{40,}", "[fixture-token]", rerun.stderr[-6000:]))
                         assert installer._read(state / "peer-updates.json", installer.MAX_FILE)["release_version"] == 2
                         helper.eventually(healthy, timeout=35, description="signed rerun retains healthy release")
             finally:

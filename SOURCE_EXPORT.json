@@ -330,9 +330,10 @@
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
-        "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier"
+        "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier",
+        "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics"
       ],
-      "export_sha256": "0f843a43f8e705e6bf245eb7641c8f5daf6779bb8468296e36922e21b7fbf319",
+      "export_sha256": "52363214322865aabbbe249b837d1a5e0c693b5f7668ab192b933c68c449f239",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"
@@ -1021,9 +1022,10 @@
     {
       "changes": [
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
-        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics"
+        "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
+        "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics"
       ],
-      "export_sha256": "78b556aa0440256c8e6e768b7e9c27d72bbf41a9d0a1e2f20cbb101a27eb3496",
+      "export_sha256": "99ab7659b6f3722aa12eee80b1c8e67e9c5496d1fa054e2e1faa59392bcb4878",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_release.py",
       "source_sha256": "34e94a07c9443c595c3d69b1fb523f2d397ad2bacab666b7063afee03cb86224"

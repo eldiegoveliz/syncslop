@@ -184,7 +184,11 @@ foreach ($name in @('peer_platform.py', 'peer_windows_launcher.py', 'peer_window
     $file = [System.IO.File]::Open($staged, 'Open', 'ReadWrite', 'None')
     try { $file.Flush($true) } finally { $file.Dispose() }
     $target = Join-Path $InstallDir $name
-    if (Test-Path -LiteralPath $target) { [System.IO.File]::Replace($staged, $target, $null) }
+    if (Test-Path -LiteralPath $target) {
+        # Windows PowerShell converts $null to an empty string for a string
+        # parameter. File.Replace needs a real null when no backup is wanted.
+        [System.IO.File]::Replace($staged, $target, [System.Management.Automation.Language.NullString]::Value)
+    }
     else { [System.IO.File]::Move($staged, $target) }
 }
 $launcher = Join-Path $InstallDir 'peer_windows_launcher.py'
