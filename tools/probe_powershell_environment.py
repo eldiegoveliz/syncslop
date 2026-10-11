@@ -12,19 +12,29 @@ import shutil
 import subprocess
 
 
-def probe(executable, environment):
-    script = """+$ErrorActionPreference='Stop'
-$value=@{version=$PSVersionTable.PSVersion.ToString(); available=@{}}
+def probe(executable, environment, *, inbox_only=False):
+    script = """$ErrorActionPreference='Stop'
+[Console]::WriteLine('version'+[char]9+$PSVersionTable.PSVersion.ToString())
 foreach ($name in @('Get-FileHash','Expand-Archive','Set-Acl')) {
-    $value.available[$name]=[bool](Get-Command -Name $name -ErrorAction SilentlyContinue)
+    try {
+        $command=Get-Command -Name $name -ErrorAction Stop
+        [Console]::WriteLine($name+[char]9+'yes')
+    } catch {
+        [Console]::WriteLine($name+[char]9+'no')
+    }
 }
-$value | ConvertTo-Json -Depth 4 -Compress
 """
+    # The census cannot depend on ConvertTo-Json: its Utility module is one of
+    # the modules being measured. Console output uses no optional module.
+    if inbox_only:
+        script = "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules');\n" + script
     result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-Command', script],
                             env=environment, capture_output=True, text=True, timeout=30)
-    if result.returncode:
-        return {'available': {}, 'failed': True}
-    return json.loads(result.stdout)
+    rows = dict(line.split('\t', 1) for line in result.stdout.splitlines() if '\t' in line)
+    names = ('Get-FileHash', 'Expand-Archive', 'Set-Acl')
+    return {'version': rows.get('version'), 'exit_code': result.returncode,
+            'available': {name: rows.get(name) == 'yes' for name in names},
+            'complete': all(name in rows for name in names)}
 
 
 def main():
@@ -33,13 +43,17 @@ def main():
     inherited = dict(os.environ)
     isolated = {key: value for key, value in inherited.items() if key.upper() != 'PSMODULEPATH'}
     actors = {'windows_inherited': probe('powershell.exe', inherited),
-              'windows_isolated': probe('powershell.exe', isolated)}
+              'windows_isolated': probe('powershell.exe', isolated),
+              'windows_installer_inbox': probe('powershell.exe', inherited, inbox_only=True)}
     if shutil.which('pwsh'):
         actors['pwsh_inherited'] = probe('pwsh', inherited)
     for value in actors.values():
         value['available_count'] = sum(value['available'].values())
     print(json.dumps({'actors': actors}))
-    return 0 if actors['windows_isolated']['available_count'] == 3 else 1
+    # Gate the environment used by the real installer. Other actors are a
+    # measurement, including a parent's deliberately incompatible defaults.
+    installer = actors['windows_installer_inbox']
+    return 0 if installer['complete'] and installer['exit_code'] == 0 and installer['available_count'] == 3 else 1
 
 
 if __name__ == '__main__':

@@ -929,9 +929,10 @@
     },
     {
       "changes": [
-        "Isolate native installer inbox modules and compare actual PowerShell parent environments"
+        "Isolate native installer inbox modules and compare actual PowerShell parent environments",
+        "Measure PowerShell actors without optional serialization modules and gate the actual installer environment"
       ],
-      "export_sha256": "0e2e18c1e2fad6869c6bfee51ad3a1cab5013d212f96847764e3d3efbce9e2e6",
+      "export_sha256": "5335fbd809f6d14beb43a6969ab6bb9d47eebaf1ffd958653ac0239e863f6133",
       "origin": "reviewed-new-source",
       "path": "tools/probe_powershell_environment.py",
       "source_sha256": "0e2e18c1e2fad6869c6bfee51ad3a1cab5013d212f96847764e3d3efbce9e2e6"
