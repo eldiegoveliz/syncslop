@@ -34,9 +34,18 @@ function renderFolders(status){
     header.append(button(paused?'Resume':'Pause',async b=>{await action(paused?'sync.resume':'sync.pause',{collection:folder.id},b);root.dataset.signature='';await refresh();}));
     item.append(header,node('p',folder.root,'path'));
     const phase=status.progress?.[folder.id];
-    item.append(node('p',phase?.phase==='scanning'?`Preparing files · ${phase.scanned} found`:paused?'Paused · incoming files wait here':'Files transfer after they have been prepared','muted'));
+    item.append(node('p',phase?.phase==='blocked'?`Preparation needs attention · ${phase.blocked_path||folder.id}: ${phase.error||'Check available storage and folder access.'}`:phase?.phase==='scanning'?`Preparing files · ${phase.scanned} found`:paused?'Paused · incoming files wait here':'Files transfer after they have been prepared','muted'));
     const form=node('form',undefined,'folder-rules'),label=node('label','Skip these names or patterns, one per line'),area=node('textarea');
     area.rows=3;area.value=(folder.excludes||[]).join('\n');label.append(area);form.append(label);
+    const modeLabel=node('label','Folder use'),mode=node('select');
+    mode.setAttribute('aria-label','Folder use');
+    for(const [value,text] of [['sync','Sync between devices and optionally archive'],['vault','Archive to vaults only']]){const option=node('option',text);option.value=value;mode.append(option);}
+    mode.value=folder.mode||'sync';modeLabel.append(mode);form.append(modeLabel);
+    const bridgeLabel=node('label',undefined,'archive-choice'),bridge=node('input');bridge.type='checkbox';bridge.checked=folder.sender_bridge!==false;
+    bridgeLabel.append(bridge,node('span','Keep a sender bridge copy'));
+    const bridgeHelp=node('p',undefined,'muted');
+    const updateBridge=()=>{bridge.disabled=mode.value!=='vault';if(bridge.disabled)bridge.checked=true;bridgeHelp.textContent=bridge.checked?'Keeps a local transfer copy so prepared photos can reach the vault even after the originals are deleted. Uses additional storage.':'Sends directly from the original photos, without an extra sender copy. Keep originals unchanged until every chosen vault confirms receipt. Earlier bridge copies are retained under their existing rules.';};
+    mode.addEventListener('change',updateBridge);bridge.addEventListener('change',updateBridge);updateBridge();form.append(bridgeLabel,bridgeHelp);
     const targets=node('fieldset',undefined,'archive-targets');targets.append(node('legend','Archive every captured version to'));
     const selected=new Set(folder.archive_targets||[]),peerIds=[...new Set([...Object.keys(status.peers||{}),...selected])];
     if(!peerIds.length)targets.append(node('p','Pair a device to choose a vault destination.','muted'));
@@ -46,9 +55,9 @@ function renderFolders(status){
     form.addEventListener('change',()=>{form.dataset.dirty='true';root.dataset.dirty='true';});
     form.addEventListener('submit',async event=>{event.preventDefault();try{
       const archive_targets=[...targets.querySelectorAll('input:checked')].map(input=>input.value);
-      const savedInput=JSON.stringify([area.value,archive_targets]);
-      const collections=latest.collections.map(value=>value.id===folder.id?{...value,excludes:area.value.split('\n').map(value=>value.trim()).filter(Boolean),archive_targets}:value);
-      await action('settings.save',{collections},$('button',form));form.dataset.dirty=String(savedInput!==JSON.stringify([area.value,[...targets.querySelectorAll('input:checked')].map(input=>input.value)]));root.dataset.dirty=String([...root.querySelectorAll('form')].some(value=>value.dataset.dirty==='true'));root.dataset.signature='';notice('Folder rules and vault destinations saved. Archive transfers still need a receipt from each destination.');await refresh();
+      const savedInput=JSON.stringify([area.value,archive_targets,mode.value,bridge.checked]);
+      const collections=latest.collections.map(value=>value.id===folder.id?{...value,excludes:area.value.split('\n').map(value=>value.trim()).filter(Boolean),archive_targets,mode:mode.value,sender_bridge:bridge.checked}:value);
+      await action('settings.save',{collections},$('button',form));form.dataset.dirty=String(savedInput!==JSON.stringify([area.value,[...targets.querySelectorAll('input:checked')].map(input=>input.value),mode.value,bridge.checked]));root.dataset.dirty=String([...root.querySelectorAll('form')].some(value=>value.dataset.dirty==='true'));root.dataset.signature='';notice('Folder settings saved. Archive transfers still need a receipt from each destination.');await refresh();
     }catch{}});
     item.append(form);root.append(item);
   }
@@ -76,7 +85,7 @@ function renderVaultSettings(status){
 function renderArchiveSummary(status){
   if(status.engine_ready===false){$('#archive-outbox-summary').textContent='Reconnect storage to read archive receipt counts.';return;}
   const captured=status.archive_captured_count??0,pending=status.archive_pending_count??0,archived=status.archive_archived_count??0;
-  $('#archive-outbox-summary').textContent=`${captured} captured versions · ${archived} received by all selected vaults · ${pending} awaiting complete receipts`;
+  $('#archive-outbox-summary').textContent=`${captured} discovered versions · ${archived} received by all selected vaults · ${pending} awaiting complete receipts`;
 }
 function archiveTime(value){const parsed=new Date(Number(value)*1000);return Number.isFinite(parsed.getTime())?parsed.toLocaleString(): 'Time unavailable';}
 function archiveProvenance(record){
@@ -131,11 +140,12 @@ async function loadArchives(){
   finally{if(request===archiveRequest){root.removeAttribute('aria-busy');$('#archives-refresh').disabled=false;}}
 }
 function archiveReceipt(id,receipt){
-  const labels={pending:'Waiting for receipt',archived:'Received by vault',purged:'Purged at vault',unsupported:'Vault not supported',paused:'Receiving paused',error:'Needs attention'};
+  const labels={pending:'Waiting for receipt',archived:'Received by vault',purged:'Purged at vault',unsupported:'Vault not supported',paused:'Receiving paused',error:'Needs attention',source_unavailable:'Original unavailable'};
   const state=receipt.state||'pending',item=node('li',undefined,'archive-receipt'),header=node('div',undefined,'archive-receipt-heading');
   header.append(node('span',peerName(id),'path'),node('span',labels[state]||'Receipt not confirmed','pill'+(state==='archived'?'':' waiting')));item.append(header);
   if(state==='archived'&&receipt.received_at)item.append(node('p','Received '+archiveTime(receipt.received_at),'muted'));
   if(receipt.error)item.append(node('p',String(receipt.error),'archive-error'));
+  if(state==='source_unavailable')item.append(node('p','The original changed or disappeared before this vault confirmed receipt. This version is not protected here. Restore the original bytes to retry.','muted'));
   if(state==='purged')item.append(node('p','Explicitly deleted at this vault. No retained copy is confirmed here.','muted'));
   if(state==='unsupported')item.append(node('p','This device has not confirmed vault support. This version is not archived there.','muted'));
   if(state==='paused')item.append(node('p','Allow this source under Archives on the destination to accept deposits.','muted'));
@@ -147,10 +157,11 @@ async function loadArchiveOutbox(){
   try{
     const result=await api('/api/archive-outbox?'+new URLSearchParams({offset:String(archiveOutboxOffset),limit:String(archivePageSize)}));if(request!==archiveOutboxRequest)return;
     const records=result.records||[];archiveOutboxTotal=result.total??result.captured_count??records.length;archiveOutboxLoaded=true;
-    if(!records.length)empty(root,'No captured versions on this page. Select archive destinations for a folder to begin.');else{
+    if(!records.length)empty(root,'No discovered versions on this page. Select archive destinations for a folder to begin.');else{
       root.replaceChildren();for(const record of records){
         const item=node('article',undefined,'archive-record'),targets=Object.entries(record.targets||{}),received=targets.filter(([,value])=>value.state==='archived').length;
         item.append(node('h3',record.path||'Unknown path','path'),archiveProvenance(record),node('p',targets.length?`${received} of ${targets.length} vault receipts confirmed`:'No vault receipts confirmed','archive-availability'+(targets.length&&received===targets.length?'':' archive-waiting')));
+        if(record.sender_bridge===false)item.append(node('p',record.source_available===false?'Direct sending · original unavailable. Only confirmed vault receipts protect this version.':'Direct sending · no sender bridge copy. Keep the original until every vault confirms receipt.','muted'));
         const list=node('ul',undefined,'archive-receipts');for(const [id,receipt]of targets)list.append(archiveReceipt(id,receipt));item.append(list);root.append(item);
       }
     }
@@ -178,13 +189,14 @@ function render(status){
   const peers=Object.values(status.peers||{}),collections=status.collections||[],archivePending=status.archive_pending_count||0;
   const pending=peers.reduce((sum,peer)=>sum+(peer.pending||0),0)+(status.pending_apply||0);
   const scanning=Object.values(status.progress||{}).some(value=>value.phase==='scanning'||value.phase==='not-scanned');
+  const needsAttention=Boolean(status.runtime_error)||Object.keys(status.local_errors||{}).length>0||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
   const paused=pausedCollections(status),allPaused=collections.length>0&&paused.length===collections.length;
   const waiting=peers.some(peer=>peer.waiting||peer.pending);
   $('#pending-count').textContent=pending;$('#bridge-size').textContent=bytes(status.bridge_bytes);$('#trash-count').textContent=status.trash_count??status.trash?.length??0;
   $('#pause-all').textContent=!collections.length?'No synced folders':allPaused?'Resume sync':'Pause sync';
-  $('#scan-progress').hidden=!scanning;$('#state-dot').classList.toggle('waiting',waiting||archivePending>0||allPaused||Boolean(status.runtime_error));
-  $('#sync-state').textContent=status.runtime_error?'Sync needs attention':allPaused?'Sync paused':!collections.length?'Archive vault ready':scanning?'Preparing your folders':status.conflict_count||status.conflicts?.length?'Versions need your choice':status.held_deletion_count||status.held_deletions?.length?'Deletions need approval':archivePending?'Waiting for vault receipts':waiting?'Waiting for the other device':peers.length?'Your devices are caught up':'Ready to connect a device';
-  $('#sync-detail').textContent=status.runtime_error?'Your saved changes remain on this device. Check folders and available storage.':scanning?'Files are being saved locally. You can keep using this app.':allPaused?'Your saved transfers remain here until you resume.':!collections.length?'Allowed devices may deposit versions here. Open Archives to manage receiving and stored copies.':archivePending?`${archivePending} captured versions still need vault receipts. Open Archives to see each destination; pending copies stay on this device.`:waiting?'Pending files stay in the local bridge until another device is reachable.':peers.length?'Existing files and their recovery copies are protected locally.':'Choose your network and pair a phone or laptop.';
+  $('#scan-progress').hidden=!scanning;$('#state-dot').classList.toggle('waiting',waiting||archivePending>0||allPaused||needsAttention);
+  $('#sync-state').textContent=needsAttention?'Sync needs attention':allPaused?'Sync paused':!collections.length?'Archive vault ready':scanning?'Preparing your folders':status.conflict_count||status.conflicts?.length?'Versions need your choice':status.held_deletion_count||status.held_deletions?.length?'Deletions need approval':archivePending?'Waiting for vault receipts':waiting?'Waiting for the other device':peers.length?'Your devices are caught up':'Ready to connect a device';
+  $('#sync-detail').textContent=needsAttention?'Some files could not be prepared or received. Check folder access and available storage; sync will retry. Already saved copies remain protected.':scanning?'Files are being checked and prepared for transfer. You can keep using this app.':allPaused?'Transfers will continue when you resume. Keep original photos used for direct sending.':!collections.length?'Allowed devices may deposit versions here. Open Archives to manage receiving and stored copies.':archivePending?`${archivePending} discovered versions still need vault receipts. Open Archives to see each destination. For direct sending, keep the original photos until all receipts are confirmed.`:waiting?'Pending files stay in the local bridge until another device is reachable.':peers.length?'No transfers are currently pending. Check Archives for confirmed vault receipts.':'Choose your network and pair a phone or laptop.';
   renderPeers(status);renderFolders(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderAvailability(status);
 }
 async function refresh(){try{const status=await api('/api/status'+(trashOffset?'?offset='+trashOffset:''));authenticated=true;$('#signed-out').hidden=true;render(status);}catch(error){if(!authenticated){$('#signed-out').hidden=false;document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=true);}else notice('Local app is restarting or stopped. Reopen Syncslop if it does not return.',true);}}

@@ -8,7 +8,7 @@ from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
-from peer_platform import stat_path, stat_read
+from peer_platform import SecureRoot, StaleFile, stat_path, stat_read
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -28,6 +28,14 @@ SHA = re.compile(r'[0-9a-f]{64}')
 
 class PeerError(Exception):
     pass
+
+
+class PeerCapacityError(PeerError):
+    """A file remains pending while other independent files can proceed."""
+
+
+class PeerSourceUnavailable(PeerError):
+    """A direct archive's original bytes are no longer available to send."""
 
 
 def canonical(value):
@@ -139,7 +147,10 @@ class PeerStore:
         self.platform, self.fault_hook = platform, fault_hook
         self.mutex = threading.RLock()
         self._object_cache = {}
+        self._object_readers = {}
+        self._upload_hashes = {}
         self._usage_bytes = None
+        self._reserved_bytes = 0
         self.cancellation=None
         self.private = ensure_directory(config['private_dir'], True)
         if platform and hasattr(platform,'make_private_directory'):
@@ -191,6 +202,9 @@ class PeerStore:
           CREATE TABLE IF NOT EXISTS receipts(peer TEXT,id TEXT REFERENCES versions(id),applied INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(peer,id));
           CREATE TABLE IF NOT EXISTS incoming(peer TEXT,id TEXT,value TEXT NOT NULL,PRIMARY KEY(peer,id));
+          CREATE TABLE IF NOT EXISTS incoming_content(peer TEXT,id TEXT,digest TEXT,size INTEGER,PRIMARY KEY(peer,id));
+          CREATE INDEX IF NOT EXISTS incoming_content_object ON incoming_content(peer,digest,size);
+          CREATE TABLE IF NOT EXISTS delivery_attempts(peer TEXT,id TEXT,attempts INTEGER NOT NULL,PRIMARY KEY(peer,id));
           CREATE TABLE IF NOT EXISTS applications(id TEXT PRIMARY KEY REFERENCES versions(id),status TEXT NOT NULL,
             updated INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS path_status(collection TEXT,path TEXT,conflict INTEGER,pending INTEGER,
@@ -204,6 +218,15 @@ class PeerStore:
             reason TEXT,deleted_at INTEGER,expires_at INTEGER,payload TEXT,state TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS nonces(peer TEXT,nonce TEXT,expires INTEGER,PRIMARY KEY(peer,nonce));
         ''')
+        # Rebuild after every open: an older executable may have added or
+        # accepted offers while it did not know about this derived index.
+        with self.db:
+            self.db.execute('DELETE FROM incoming_content')
+            for peer,identity,raw in self.db.execute('SELECT peer,id,value FROM incoming'):
+                version=json.loads(raw)
+                if version.get('kind')=='file':
+                    self.db.execute('INSERT INTO incoming_content VALUES(?,?,?,?)',
+                        (peer,identity,version['digest'],version['size']))
         row=self.db.execute("SELECT value FROM metadata WHERE key='storage_root'").fetchone()
         binding=json.loads(row[0]) if row else None
         if binding:
@@ -276,7 +299,7 @@ class PeerStore:
         # Interrupted remote restores have no published destination and no
         # custody receipt. Remove only our exact owned temporary namespace.
         for temporary in self.staging.iterdir():
-            if re.fullmatch(r'restore-[0-9a-f]{32}',temporary.name):
+            if re.fullmatch(r'(?:restore|local)-[0-9a-f]{32}',temporary.name):
                 item=stat_path(temporary)
                 if stat.S_ISREG(item.st_mode) and not stat.S_ISLNK(item.st_mode):
                     temporary.unlink()
@@ -307,6 +330,22 @@ class PeerStore:
     def fault(self, boundary):
         if self.fault_hook:
             self.fault_hook(boundary)
+
+    @contextmanager
+    def unlocked_io(self):
+        """Let metadata requests proceed during I/O outside DB transactions.
+
+        Filesystem callers serialize mutations separately. RLock's save/restore
+        operations preserve recursion, as they do for threading.Condition.
+        """
+        state=None
+        if self.mutex._is_owned() and not self.db.in_transaction:
+            state=self.mutex._release_save()
+        try:
+            yield
+        finally:
+            if state is not None:
+                self.mutex._acquire_restore(state)
 
     def fsync_directory(self, path):
         if self.platform:
@@ -340,7 +379,7 @@ class PeerStore:
             raise PeerError('Object must not be a symlink')
         return target
 
-    def object_valid(self, digest, size, *, verify=True, force=False):
+    def object_valid(self, digest, size, *, verify=True, force=False, retain_lock=False):
         target = self.object_path(digest)
         try:
             item = stat_path(target)
@@ -353,12 +392,41 @@ class PeerStore:
         identity=stat_key(item)
         if not force and self._object_cache.get(digest)==identity:
             return True
-        verified=digest_file(target,self.cancellation)==digest and stat_key(stat_path(target))==identity
+        self._object_readers[digest]=self._object_readers.get(digest,0)+1
+        try:
+            # GC's forced verification is part of a single retention decision;
+            # keep its lock until unlink so a new head/offer cannot appear in
+            # the gap between proving collectability and removing bytes.
+            with nullcontext() if retain_lock else self.unlocked_io():
+                verified=digest_file(target,self.cancellation)==digest
+            # The metadata lock is held again before trusting the filesystem
+            # identity. GC keeps this digest pinned throughout the read.
+            try:
+                verified=verified and stat_key(stat_path(target))==identity
+            except FileNotFoundError:
+                verified=False
+        finally:
+            self._object_readers[digest]-=1
+            if not self._object_readers[digest]:
+                del self._object_readers[digest]
         if verified:
             self._object_cache[digest]=identity
         else:
             self._object_cache.pop(digest,None)
         return verified
+
+    @contextmanager
+    def pin_objects(self, digests):
+        digests=set(digests)
+        for digest in digests:
+            self._object_readers[digest]=self._object_readers.get(digest,0)+1
+        try:
+            yield
+        finally:
+            for digest in digests:
+                self._object_readers[digest]-=1
+                if not self._object_readers[digest]:
+                    del self._object_readers[digest]
 
     def storage_usage(self):
         if self._usage_bytes is not None:
@@ -386,10 +454,10 @@ class PeerStore:
     def require_space(self, size):
         if size < 0 or size > self.max_object_bytes:
             raise PeerError('Object exceeds configured size limit')
-        if self.storage_budget_bytes is not None and self.storage_usage() + size > self.storage_budget_bytes:
-            raise PeerError('Syncslop storage budget is exhausted; change remains pending')
-        if shutil.disk_usage(self.root).free < size + 1024 * 1024:
-            raise PeerError('Insufficient disk space; change remains pending')
+        if self.storage_budget_bytes is not None and self.storage_usage() + self._reserved_bytes + size > self.storage_budget_bytes:
+            raise PeerCapacityError('Syncslop storage budget is exhausted; change remains pending')
+        if shutil.disk_usage(self.root).free < size + self._reserved_bytes + 1024 * 1024:
+            raise PeerCapacityError('Insufficient disk space; change remains pending')
 
     def copy_stream(self, source, output):
         for chunk in iter(lambda:source.read(CHUNK_BYTES),b''):
@@ -403,23 +471,33 @@ class PeerStore:
         if not stat.S_ISREG(before.st_mode):
             raise PeerError('Only regular files become content objects')
         self.require_space(before.st_size)
+        # Account the in-flight allocation before releasing the metadata lock.
+        self.storage_usage()
+        self._reserved_bytes += before.st_size
         temporary = self.staging / ('local-' + uuid.uuid4().hex)
         digest = hashlib.sha256()
         try:
             flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
             reader = secure_root.open_read(relative) if secure_root else os.fdopen(os.open(source,flags),'rb')
-            with reader as input_file, open(temporary, 'xb') as output:
-                if stat_key(stat_read(input_file)) != stat_key(before):
-                    raise PeerError('File changed before capture')
-                for chunk in iter(lambda: input_file.read(CHUNK_BYTES), b''):
-                    if self.cancellation and self.cancellation.is_set():
-                        raise PeerError('Operation cancelled; local change remains pending')
-                    output.write(chunk)
-                    digest.update(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-                if stat_key(stat_read(input_file)) != stat_key(before):
-                    raise PeerError('File changed during capture')
+            with self.unlocked_io():
+                with reader as input_file, open(temporary, 'xb') as output:
+                    if stat_key(stat_read(input_file)) != stat_key(before):
+                        raise PeerError('File changed before capture')
+                    copied=0
+                    for chunk in iter(lambda: input_file.read(CHUNK_BYTES), b''):
+                        if self.cancellation and self.cancellation.is_set():
+                            raise PeerError('Operation cancelled; local change remains pending')
+                        copied+=len(chunk)
+                        if copied>before.st_size:
+                            raise PeerError('File changed during capture')
+                        output.write(chunk)
+                        digest.update(chunk)
+                    output.flush()
+                    os.fsync(output.fileno())
+                    temporary_identity=stat_key(stat_read(output))
+                    if stat_key(stat_read(input_file)) != stat_key(before):
+                        raise PeerError('File changed during capture')
+            self.check_roots()
             if stat_key(stat_path(source)) != stat_key(before):
                 raise PeerError('File changed during capture')
             value = digest.hexdigest()
@@ -431,11 +509,13 @@ class PeerStore:
                 replaced=stat_path(destination).st_size if destination.exists() else 0
                 self.replace(temporary, destination)
                 self.adjust_usage(before.st_size-replaced)
+                self._object_cache[value]=temporary_identity
             self.register_object(value,before.st_size)
             self.fault('object_committed')
             return value, before.st_size, stat_key(before)
         finally:
             temporary.unlink(missing_ok=True)
+            self._reserved_bytes -= before.st_size
 
     def validate_version(self, version):
         if not isinstance(version, dict) or set(version) != {'id','collection','path','kind','digest','size','clock','origin'}:
@@ -556,6 +636,9 @@ class PeerStore:
                 if version['collection'] not in allowed_collections:
                     raise PeerError('Unpaired collection')
                 self.db.execute('INSERT OR REPLACE INTO incoming VALUES(?,?,?)', (peer,version['id'],canonical(version).decode()))
+                if version['kind']=='file':
+                    self.db.execute('INSERT OR REPLACE INTO incoming_content VALUES(?,?,?,?)',
+                        (peer,version['id'],version['digest'],version['size']))
                 if version['kind'] == 'file' and not self.object_valid(version['digest'],version['size']):
                     missing[version['digest']] = version['size']
         self.fault('offer_committed')
@@ -575,7 +658,12 @@ class PeerStore:
             # object promotion. Recover that checkpoint before advertising a
             # complete offset; otherwise the sender would skip the last chunk
             # while the receiver still had no acknowledgeable object.
-            if digest_file(target) != digest:
+            identity=stat_key(stat_path(target))
+            with self.unlocked_io():
+                verified=digest_file(target,self.cancellation)==digest
+            if stat_key(stat_path(target))!=identity:
+                raise PeerError('Upload checkpoint changed during verification')
+            if not verified:
                 target.unlink()
                 self.adjust_usage(-current)
                 self.fsync_directory(target.parent)
@@ -586,6 +674,7 @@ class PeerStore:
             self.replace(target,destination)
             self.adjust_usage(-replaced)
             self.register_object(digest,size)
+            self._object_cache[digest]=identity
         return current
 
     def upload(self, peer, digest, size, offset, chunk, *, archive=False):
@@ -593,9 +682,9 @@ class PeerStore:
             raise PeerError('Invalid object chunk')
         if offset < 0 or size < 0 or offset + len(chunk) > size:
             raise PeerError('Invalid object range')
-        authorized = self.vault.upload_authorized(peer,digest,size) if archive else any(
-            v['digest'] == digest and v['size'] == size for (raw,) in self.db.execute(
-            'SELECT value FROM incoming WHERE peer=?', (peer,)) for v in [json.loads(raw)])
+        authorized = self.vault.upload_authorized(peer,digest,size) if archive else self.db.execute(
+            'SELECT 1 FROM incoming_content WHERE peer=? AND digest=? AND size=? LIMIT 1',
+            (peer,digest,size)).fetchone() is not None
         if not authorized:
             raise PeerError('Object was not offered by this peer')
         current = self.upload_offset(digest,size)
@@ -603,18 +692,50 @@ class PeerStore:
             return {'offset':size,'complete':True}
         if offset != current:
             return {'offset':current,'complete':False}
-        self.require_space(len(chunk))
+        # Do not strand the budget in a file that cannot finish. Existing
+        # checkpoints remain intact until capacity becomes available again.
+        self.require_space(size-current)
         staging = self.staging / (digest + '.part')
+        identity=stat_key(stat_path(staging)) if staging.exists() else None
+        cached=self._upload_hashes.get(digest)
+        if cached and cached[0]==identity:
+            digest_state=cached[1].copy()
+        else:
+            digest_state=hashlib.sha256()
+            if current:
+                with self.unlocked_io():
+                    with open(staging,'rb') as source:
+                        for prefix in iter(lambda:source.read(CHUNK_BYTES),b''):
+                            if self.cancellation and self.cancellation.is_set():
+                                raise PeerError('Operation cancelled; upload remains pending')
+                            digest_state.update(prefix)
+                if stat_key(stat_path(staging))!=identity:
+                    raise PeerError('Upload checkpoint changed during verification')
+                # A concurrent capture can reserve capacity while hashing a
+                # restarted prefix. Recheck after regaining the metadata lock
+                # before this upload allocates any more bytes.
+                self.require_space(size-current)
         with open(staging, 'ab') as target:
             target.write(chunk)
             target.flush()
             os.fsync(target.fileno())
         self.fsync_directory(staging.parent)
         self.adjust_usage(len(chunk))
+        digest_state.update(chunk)
+        identity=stat_key(stat_path(staging))
+        self._upload_hashes[digest]=(identity,digest_state)
         self.fault('chunk_committed')
         current += len(chunk)
         if current == size:
-            if digest_file(staging) != digest:
+            self._upload_hashes.pop(digest,None)
+            # Incoming-byte hashes cannot prove the staged bytes survived an
+            # external write. Some filesystems also preserve the complete stat
+            # key for rapid same-size writes, so verify the actual payload.
+            with self.unlocked_io():
+                verified=digest_file(staging,self.cancellation)==digest
+            if stat_key(stat_path(staging))!=identity:
+                raise PeerError('Upload checkpoint changed during verification')
+            if digest_state.hexdigest() != digest or not verified:
                 staging.unlink()
                 self.adjust_usage(-current)
                 self.fsync_directory(staging.parent)
@@ -625,13 +746,24 @@ class PeerStore:
             self.replace(staging,destination)
             self.adjust_usage(-replaced)
             self.register_object(digest,size)
+            self._object_cache[digest]=identity
             self.fault('object_committed')
         return {'offset':current,'complete':current == size}
 
     def accept(self, peer, ids):
+        if (not isinstance(ids,list) or len(ids) > MAX_VERSIONS
+                or any(not isinstance(identity,str) or not SHA.fullmatch(identity) for identity in ids)):
+            raise PeerError('Invalid receipt batch')
+        slots=','.join('?' for identity in ids)
+        digests=[row[0] for row in self.db.execute('''SELECT digest FROM incoming_content WHERE peer=? AND id IN ('''+slots+
+            ') UNION SELECT digest FROM object_refs WHERE id IN ('+slots+')',(peer,*ids,*ids))]
+        with self.pin_objects(digests):
+            return self._accept(peer,ids)
+
+    def _accept(self, peer, ids):
         if not isinstance(ids,list) or len(ids) > MAX_VERSIONS:
             raise PeerError('Invalid receipt batch')
-        versions = []
+        versions,verified = [],set()
         for identity in ids:
             if not isinstance(identity,str) or not SHA.fullmatch(identity):
                 raise PeerError('Invalid version ID')
@@ -642,18 +774,26 @@ class PeerStore:
                     raise PeerError('Version was not offered')
                 row = existing
             version = json.loads(row[0])
-            if version['kind'] == 'file' and not self.object_valid(version['digest'],version['size'],force=True):
-                raise PeerError('Cannot acknowledge missing or corrupt immutable content')
+            if version['kind'] == 'file':
+                content=(version['digest'],version['size'])
+                if content not in verified:
+                    acknowledged=self.db.execute('SELECT 1 FROM receipts WHERE peer=? AND id=?',
+                        (peer,identity)).fetchone() is not None
+                    if not self.object_valid(*content,force=not acknowledged):
+                        raise PeerError('Cannot acknowledge missing or corrupt immutable content')
+                    if not acknowledged:
+                        verified.add(content)
             versions.append(version)
         with self.db:
             for version in versions:
                 self._insert_version(version)
                 self.db.execute('INSERT OR IGNORE INTO receipts(peer,id,applied) VALUES(?,?,0)', (peer,version['id']))
                 self.db.execute('DELETE FROM incoming WHERE peer=? AND id=?', (peer,version['id']))
+                self.db.execute('DELETE FROM incoming_content WHERE peer=? AND id=?', (peer,version['id']))
         self.fault('receipt_committed')
         return [version['id'] for version in versions]
 
-    def pending(self, peer, limit=MAX_VERSIONS, *, collections=None):
+    def pending(self, peer, limit=MAX_VERSIONS, *, collections=None, advance=False):
         if collections is not None and not collections:
             return []
         query='''SELECT value FROM versions
@@ -663,7 +803,8 @@ class PeerStore:
         if collections is not None:
             query+=' AND collection IN ('+','.join('?' for collection in collections)+')'
             arguments.extend(sorted(collections))
-        query+=' ORDER BY seq LIMIT ?'
+        query+=' ORDER BY coalesce((SELECT attempts FROM delivery_attempts WHERE peer=? AND id=versions.id),0),seq LIMIT ?'
+        arguments.append(peer)
         arguments.append(min(limit,MAX_VERSIONS))
         candidates = [json.loads(row[0]) for row in self.db.execute(query,arguments)]
         batch = []
@@ -671,6 +812,11 @@ class PeerStore:
             if len(canonical([*batch,version])) > MAX_METADATA_BYTES-1024:
                 break
             batch.append(version)
+        if advance:
+            with self.db:
+                for version in batch:
+                    self.db.execute('''INSERT INTO delivery_attempts VALUES(?,?,1) ON CONFLICT(peer,id)
+                        DO UPDATE SET attempts=attempts+1''',(peer,version['id']))
         return batch
 
     def pending_count(self, peer, *, collections=None):
@@ -704,7 +850,7 @@ class PeerStore:
         incoming={json.loads(row[0])['digest'] for row in self.db.execute('SELECT value FROM incoming')}
         trash={row[0] for row in self.db.execute("SELECT digest FROM trash WHERE state IN ('retained','purging')")}
         for digest,size,retired_at in candidates:
-            if self.vault.pinned(digest) or digest in incoming or digest in trash or self.db.execute('''SELECT 1 FROM heads JOIN object_refs
+            if digest in self._object_readers or self.vault.pinned(digest) or digest in incoming or digest in trash or self.db.execute('''SELECT 1 FROM heads JOIN object_refs
                     ON heads.id=object_refs.id WHERE digest=? LIMIT 1''',(digest,)).fetchone():
                 retained+=1; continue
             references=list(self.db.execute('''SELECT versions.seq,versions.value,applications.status FROM object_refs
@@ -740,7 +886,7 @@ class PeerStore:
                 with self.db:
                     self.db.execute('DELETE FROM object_catalog WHERE digest=?',(digest,))
                 collected.append(digest); continue
-            if not safe or not self.object_valid(digest,size,force=True):
+            if not safe or not self.object_valid(digest,size,force=True,retain_lock=True):
                 retained+=1; continue
             with self.db:
                 # A durable collection intent tolerates a kill after unlink;
@@ -968,6 +1114,9 @@ class VaultStore:
             CREATE INDEX IF NOT EXISTS vault_content_digest ON vault_content(digest);
             CREATE TABLE IF NOT EXISTS vault_restores(id TEXT PRIMARY KEY,collection TEXT,path TEXT,
                 digest TEXT,size INTEGER,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS vault_local_sources(collection TEXT,path TEXT,id TEXT,value TEXT NOT NULL,
+                PRIMARY KEY(collection,path));
+            CREATE TABLE IF NOT EXISTS vault_source_files(id TEXT PRIMARY KEY,value TEXT NOT NULL);
         ''')
         if not self.db.execute("SELECT 1 FROM metadata WHERE key='vault_compat_holds'").fetchone():
             with self.db:
@@ -1045,11 +1194,145 @@ class VaultStore:
                 ('vault_backfill:'+version['collection']+':'+target,str(sequence)))
         self.sync_hold(version['digest'])
 
+    def local_source(self, collection, path):
+        row=self.db.execute('SELECT value FROM vault_local_sources WHERE collection=? AND path=?',
+            (collection,path)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def source_file(self, identity):
+        row=self.db.execute('SELECT value FROM vault_source_files WHERE id=?',(identity,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def capture_source(self, collection, path, digest, size, stat_identity, source_path, *, bridged=True,
+                       root_path=None, root_identity=None):
+        """Journal an archive-only file without creating an ordinary sync head."""
+        identifier(collection,'collection ID'); relative_path(path)
+        source_path=Path(os.path.abspath(source_path))
+        if root_path is None:
+            binding=self.db.execute('SELECT value FROM metadata WHERE key=?',('collection_root:'+collection,)).fetchone()
+            if not binding:
+                raise PeerError('Archive source has no bound collection root')
+            binding=json.loads(binding[0])
+            root_path,root_identity=binding['path'],binding['identity']
+        root_path=Path(os.path.abspath(root_path))
+        root_identity=list(root_identity) if root_identity is not None else stat_key(stat_path(root_path))[:2]
+        if source_path!=root_path/path or stat_key(stat_path(root_path))[:2]!=root_identity:
+            raise PeerSourceUnavailable('Archive source no longer belongs to its original collection root')
+        descriptor={'path':str(source_path),'stat':list(stat_identity),'bridged':bridged,
+                    'root':str(root_path),'root_identity':root_identity,'relative':path}
+        # Save only an identity that was still true after hashing/capture. An
+        # unbridged record must never describe a newer file than its digest.
+        if not bridged:
+            self._source_path(descriptor)
+        if bridged and not self.store.object_valid(digest,size):
+            raise PeerError('Archive version lacks verified durable content')
+        targets=self.targets.get(collection,())
+        with self.db:
+            count=int(self.db.execute("SELECT value FROM metadata WHERE key='counter'").fetchone()[0])+1
+            version={'collection':collection,'path':path,'kind':'file','digest':digest,'size':size,
+                'clock':{self.store.device_id:count},'origin':self.store.device_id}
+            version['id']=hashlib.sha256(canonical(version)).hexdigest()
+            self.store.validate_version(version)
+            self.db.execute("UPDATE metadata SET value=? WHERE key='counter'",(str(count),))
+            identity=self.identity(self.store.device_id,version['id'])
+            record={'id':identity,'source':self.store.device_id,'collection':collection,'path':path,
+                'version_id':version['id'],'digest':digest,'size':size,'captured_at':int(time.time()),'version':version}
+            self.db.execute('INSERT INTO vault_outbox(id,value) VALUES(?,?)',(identity,canonical(record).decode()))
+            self.db.execute('INSERT INTO vault_content VALUES(?,?,?)',(identity,digest,size))
+            self.db.execute('INSERT INTO vault_source_files VALUES(?,?)',(identity,canonical(descriptor).decode()))
+            local={'kind':'file','digest':digest,'size':size,'stat':stat_identity,'id':identity}
+            self.db.execute('INSERT OR REPLACE INTO vault_local_sources VALUES(?,?,?,?)',
+                (collection,path,identity,canonical(local).decode()))
+            for target in targets:
+                self.db.execute('INSERT INTO vault_deliveries(id,target,state) VALUES(?,?,?)',(identity,target,'pending'))
+            self.sync_hold(digest)
+        self.store.fault('archive_source_committed')
+        return record
+
+    def refresh_source(self, identity, stat_identity, *, bridged=None):
+        descriptor=self.source_file(identity)
+        if not descriptor:
+            return
+        if bridged is True and not descriptor['bridged']:
+            row=self.db.execute('SELECT value FROM vault_outbox WHERE id=?',(identity,)).fetchone()
+            record=json.loads(row[0])
+            if not self.store.object_valid(record['digest'],record['size']):
+                raise PeerError('Archive source promotion lacks verified durable content')
+            descriptor['bridged']=True
+        elif bridged is False:
+            descriptor['bridged']=False
+        descriptor['stat']=list(stat_identity)
+        if not descriptor['bridged']:
+            self._source_path(descriptor)
+        with self.db:
+            self.db.execute('UPDATE vault_source_files SET value=? WHERE id=?',(canonical(descriptor).decode(),identity))
+            row=self.db.execute('SELECT collection,path,value FROM vault_local_sources WHERE id=?',(identity,)).fetchone()
+            if row:
+                local=json.loads(row[2]); local['stat']=stat_identity
+                self.db.execute('UPDATE vault_local_sources SET value=? WHERE collection=? AND path=?',
+                    (canonical(local).decode(),row[0],row[1]))
+
+    def _source_path(self, descriptor):
+        """Validate the saved binding, never a newly configured folder."""
+        root=Path(descriptor['root'])
+        if stat_key(stat_path(root))[:2]!=descriptor['root_identity']:
+            raise PeerSourceUnavailable('Original archive collection root was replaced')
+        path=SecureRoot(root).path(descriptor['relative'])
+        item=stat_path(path)
+        if (str(path)!=descriptor['path'] or not stat.S_ISREG(item.st_mode)
+                or stat_key(item)!=descriptor['stat']):
+            raise PeerSourceUnavailable('Original archive source is missing or changed')
+        return path
+
+    def source_available(self, record):
+        descriptor=self.source_file(record['id'])
+        if not descriptor or descriptor['bridged']:
+            return self.store.object_valid(record['digest'],record['size'],verify=False)
+        try:
+            self._source_path(descriptor)
+            return True
+        except (OSError,ValueError,KeyError,StaleFile,PeerError):
+            return False
+
+    def source_chunk(self, record, offset):
+        """Read one bounded original-file range, checking both sides of I/O."""
+        descriptor=self.source_file(record['id'])
+        if not descriptor or descriptor['bridged']:
+            raise PeerError('Archive does not use a direct source')
+        if type(offset) is not int or not 0<=offset<=record['size']:
+            raise PeerError('Invalid archive source range')
+        try:
+            self._source_path(descriptor)
+            with self.store.unlocked_io():
+                with SecureRoot(descriptor['root']).open_read(descriptor['relative']) as source:
+                    if stat_key(stat_read(source))!=descriptor['stat']:
+                        raise PeerSourceUnavailable('Original archive source changed before reading')
+                    source.seek(offset)
+                    chunk=source.read(min(CHUNK_BYTES,record['size']-offset))
+                    if stat_key(stat_read(source))!=descriptor['stat']:
+                        raise PeerSourceUnavailable('Original archive source changed while reading')
+            self._source_path(descriptor)
+            if len(chunk)!=min(CHUNK_BYTES,record['size']-offset):
+                raise PeerSourceUnavailable('Original archive source ended before its recorded size')
+            return chunk
+        except (OSError,ValueError,KeyError,StaleFile) as error:
+            raise PeerSourceUnavailable('Original archive source is missing or changed') from error
+
     def backfill(self):
         active={collection:targets for collection,targets in self.targets.items() if targets}
         if not active:
             return
         with self.db:
+            # Archive-only journals have no ordinary version sequence to
+            # backfill. Newly selected destinations still inherit their saved
+            # identities; existing pending and received deliveries stay intact.
+            for raw, in self.db.execute('''SELECT vault_outbox.value FROM vault_outbox
+                    JOIN vault_source_files ON vault_source_files.id=vault_outbox.id''').fetchall():
+                record=json.loads(raw)
+                for target in active.get(record['collection'],()):
+                    self.db.execute('INSERT OR IGNORE INTO vault_deliveries(id,target,state) VALUES(?,?,?)',
+                        (record['id'],target,'pending'))
+                self.sync_hold(record['digest'])
             for collection,targets in active.items():
                 cursors=[]
                 for target in targets:
@@ -1093,7 +1376,7 @@ class VaultStore:
         return records
 
     def state(self, target, ids, state, error=None):
-        if state not in ('pending','unsupported','error','archived','purged'):
+        if state not in ('pending','unsupported','error','source_unavailable','archived','purged'):
             raise PeerError('Invalid archive delivery state')
         with self.db:
             for identity in ids:
@@ -1175,9 +1458,16 @@ class VaultStore:
         return values
 
     def accept(self, peer, ids):
+        self.ids(ids)
+        slots=','.join('?' for identity in ids)
+        digests=[row[0] for row in self.db.execute('SELECT digest FROM vault_content WHERE id IN ('+slots+')',ids)]
+        with self.store.pin_objects(digests):
+            return self._accept(peer,ids)
+
+    def _accept(self, peer, ids):
         self.authorize(peer)
         self.ids(ids)
-        records, purged = [], []
+        records, purged, verified = [], [], set()
         for identity in ids:
             old=self.db.execute('SELECT value,state,source FROM vault_records WHERE id=?',(identity,)).fetchone()
             if old and old[2] != peer:
@@ -1188,8 +1478,12 @@ class VaultStore:
             if not incoming and not old:
                 raise PeerError('Archive was not offered')
             record=self.validate(json.loads(incoming[0] if incoming else old[0]),peer)
-            if not self.store.object_valid(record['digest'],record['size'],force=True):
-                raise PeerError('Cannot acknowledge missing or corrupt archive content')
+            content=(record['digest'],record['size'])
+            if content not in verified:
+                if not self.store.object_valid(*content,force=not old):
+                    raise PeerError('Cannot acknowledge missing or corrupt archive content')
+                if not old:
+                    verified.add(content)
             records.append(record)
         with self.db:
             for record in records:
@@ -1222,7 +1516,7 @@ class VaultStore:
     def status(self, limit, offset, paused, include_records=True):
         captured=self.db.execute('SELECT count(*) FROM vault_outbox').fetchone()[0]
         pending=self.db.execute("SELECT count(*) FROM vault_outbox WHERE EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_outbox.id AND state NOT IN ('archived','purged'))").fetchone()[0]
-        archived=self.db.execute("SELECT count(*) FROM vault_outbox WHERE NOT EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_outbox.id AND state!='archived')").fetchone()[0]
+        archived=self.db.execute("SELECT count(*) FROM vault_outbox WHERE EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_outbox.id) AND NOT EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_outbox.id AND state!='archived')").fetchone()[0]
         targets=dict(self.db.execute("SELECT target,count(*) FROM vault_deliveries WHERE state NOT IN ('archived','purged') GROUP BY target"))
         records=[]
         if include_records:
@@ -1232,7 +1526,9 @@ class VaultStore:
                     'received_at':received,'error':error} for target,state,received,error in self.db.execute(
                     'SELECT target,state,received_at,error FROM vault_deliveries WHERE id=? ORDER BY target',(record['id'],))}
                 records.append({**self.public(record),'targets':deliveries,
-                    'complete':all(d['state'] == 'archived' for d in deliveries.values())})
+                    'sender_bridge':(self.source_file(record['id']) or {}).get('bridged',True),
+                    'source_available':self.source_available(record),
+                    'complete':bool(deliveries) and all(d['state'] == 'archived' for d in deliveries.values())})
         return {'captured_count':captured,'pending_count':pending,'archived_count':archived,
             'targets_pending':targets,'records':records,'limit':limit,'offset':offset}
 
@@ -1272,7 +1568,7 @@ class VaultEngineMixin:
     def purge_archives(self, record_ids, confirm=None):
         if confirm != 'PURGE':
             raise PeerError('Explicit archive purge requires PURGE confirmation')
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             return self.store.vault.purge(record_ids)
 
     def _archive_target(self, target):
@@ -1303,6 +1599,10 @@ class VaultEngineMixin:
             self._publish_archive_file(record,source,target)
             return {'restored':str(target),'archive_id':record['id'],'version':None}
         name,relative=collection_path
+        if self.collections[name].get('mode','sync')=='vault':
+            self._publish_archive_file(record,source,target)
+            self._observe_vault(name,relative)
+            return {'restored':str(target),'archive_id':record['id'],'version':None}
         self._register_path(name,relative)
         immutable=self.store.object_path(record['digest'])
         if not self.store.object_valid(record['digest'],record['size']):
@@ -1386,9 +1686,10 @@ class VaultEngineMixin:
                     except FileNotFoundError:
                         pass
     def _recover_vault_restores(self):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             for identity,name,relative,digest,size,raw in list(self.store.db.execute('SELECT * FROM vault_restores')):
-                if name not in self.collections or not self.collections[name]['root'] or self.paused[name]:
+                if (name not in self.collections or not self.collections[name]['root'] or self.paused[name]
+                        or self.collections[name].get('mode','sync')=='vault'):
                     continue
                 intent=json.loads(raw)
                 record,target=intent['record'],Path(intent['target'])
@@ -1410,7 +1711,7 @@ class VaultEngineMixin:
                     self._errors['archive-restore']=type(error).__name__
 
     def restore_archive(self, record_id, target):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             record=self.store.vault.get(record_id)
             return self._restore_archive_file(record,self.store.object_path(record['digest']),target)
 
@@ -1421,9 +1722,10 @@ class VaultEngineMixin:
 
     def restore_remote_archive(self, peer_id, record_id, target):
         from peer_transport import PeerClient
-        with self.lock:
-            self._archive_target(target)
-        return PeerClient(self,peer_id).archive_restore(record_id,target)
+        with self._filesystem_lock:
+            with self.lock:
+                self._archive_target(target)
+            return PeerClient(self,peer_id).archive_restore(record_id,target)
 
 
 @contextmanager

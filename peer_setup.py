@@ -286,11 +286,22 @@ class SetupController:
                     len(p) > 1024 or p.startswith(('/', '\\')) or '..' in p.replace('\\', '/').split('/') for p in excluded)):
                 raise ValueError('Invalid folder exclusion rules')
             targets = devices(value.get('archive_targets', current.get(name, {}).get('archive_targets', [])), 'archive destinations')
-            final.append({'id': name, 'root': str(root), 'excludes': excluded, 'archive_targets': targets})
+            mode = value.get('mode', current.get(name, {}).get('mode', 'sync'))
+            sender_bridge = value.get('sender_bridge', current.get(name, {}).get('sender_bridge', True))
+            if mode not in ('sync', 'vault') or type(sender_bridge) is not bool:
+                raise ValueError('Choose a valid folder mode and sender bridge setting')
+            if mode != 'vault' and not sender_bridge:
+                raise ValueError('Direct sending without a bridge requires vault-only mode')
+            final.append({'id': name, 'root': str(root), 'excludes': excluded, 'archive_targets': targets,
+                          'mode': mode, 'sender_bridge': sender_bridge})
         if len({v['id'] for v in final}) != len(final) or not set(current).issubset({v['id'] for v in final}):
             raise ValueError('Preserve existing folders and use pause to stop a folder')
         self.config['collections'] = final
         self.config['vault_sources'] = sources
+        if any(value['mode'] == 'vault' for value in final):
+            # Older runtimes must refuse this configuration, not silently
+            # turn archive-only sources back into ordinary synced folders.
+            self.config['version'] = 2
         self.save()
         return {'saved': True, '_reload': True}
 

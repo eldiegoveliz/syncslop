@@ -20,7 +20,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 import uuid
 
-from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, SHA, canonical, identifier, digest_file
+from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, PeerCapacityError, PeerSourceUnavailable, SHA, canonical, identifier, digest_file
 
 
 def request_signature(key, method, path, device, timestamp, nonce, body):
@@ -74,6 +74,7 @@ class PeerClient:
         if self.pin is not None and (self.url.scheme != 'https' or not isinstance(self.pin,str) or not SHA.fullmatch(self.pin)):
             raise PeerError('Invalid TLS certificate pin')
         self.timeout = min(15,max(1,float(self.peer.get('timeout',15))))
+        self._remote_waiting = False
 
     def request(self, method, path, body=b'', *, json_result=True):
         if self.engine._cancel.is_set():
@@ -103,6 +104,8 @@ class PeerClient:
             if len(value) > limit or not hmac.compare_digest(response.getheader('X-Syncslop-Response',''),response_signature(self.key,nonce,response.status,value)):
                 raise PeerError('Unauthenticated or oversized peer response')
             if response.status != 200:
+                if _json(value).get('error') == 'PeerCapacityError':
+                    raise PeerCapacityError('Peer storage is full; file remains pending')
                 raise PeerError('Peer rejected request')
             return _json(value) if json_result else value
         except (http.client.HTTPException,ssl.SSLError) as error:
@@ -112,12 +115,13 @@ class PeerClient:
 
     def _push(self, collections):
         with self.engine.lock:
-            versions = self.engine.store.pending(self.peer_id,collections=collections)
+            versions = self.engine.store.pending(self.peer_id,collections=collections,advance=True)
         if not versions:
             return 0
         result = self.request('POST','/v1/offer',canonical({'versions':versions}))
         objects = {v['digest']:v for v in versions if v['kind']=='file'}
-        for wanted in result['missing']:
+        failed = set()
+        for wanted in sorted(result['missing'],key=lambda wanted:wanted['size']):
             digest,size,offset = wanted['digest'],wanted['size'],wanted['offset']
             if digest not in objects or objects[digest]['size'] != size or type(offset) is not int or not 0 <= offset <= size:
                 raise PeerError('Peer requested an unoffered object')
@@ -125,20 +129,13 @@ class PeerClient:
                 if not self.engine.store.object_valid(digest,size):
                     raise PeerError('Outgoing immutable content is missing or corrupt')
                 path = self.engine.store.object_path(digest)
-            with open(path,'rb') as source:
-                # Empty immutable files still need a verified complete object.
-                first = True
-                while offset < size or first and size == 0:
-                    first = False
-                    source.seek(offset)
-                    chunk = source.read(min(CHUNK_BYTES,size-offset))
-                    endpoint = '/v1/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
-                    response = self.request('PUT',endpoint,chunk)
-                    next_offset = response['offset']
-                    if type(next_offset) is not int or not 0 <= next_offset <= size or next_offset == offset and len(chunk):
-                        raise PeerError('Peer upload made no progress')
-                    offset = next_offset
-                    self.engine.store.fault('transfer_chunk_sent')
+            try:
+                self._send_object(path,digest,size,offset)
+            except PeerCapacityError:
+                failed.add(digest)
+        versions=[v for v in versions if v['kind']!='file' or v['digest'] not in failed]
+        if not versions:
+            return 0
         identities = [v['id'] for v in versions]
         with self.engine.lock:
             source_applied=self.engine.store.source_applied(versions)
@@ -153,9 +150,28 @@ class PeerClient:
             self.request('POST','/v1/notices',canonical({'ids':response['applied']}))
         return len(identities)
 
+    def _send_object(self, path, digest, size, offset, *, archive=False):
+        with open(path,'rb') as source:
+            # Empty immutable files still need a verified complete object.
+            first = True
+            while offset < size or first and size == 0:
+                first = False
+                source.seek(offset)
+                chunk = source.read(min(CHUNK_BYTES,size-offset))
+                if not chunk and offset<size:
+                    raise PeerError('Outgoing immutable content ended before expected size')
+                endpoint = ('/v1/archive/object/' if archive else '/v1/object/')+digest+'?'+urlencode({'size':size,'offset':offset})
+                response = self.request('PUT',endpoint,chunk)
+                next_offset = response['offset']
+                if type(next_offset) is not int or not 0 <= next_offset <= size or next_offset == offset and len(chunk):
+                    raise PeerError('Peer upload made no progress')
+                offset = next_offset
+                self.engine.store.fault('transfer_chunk_sent')
+
     def _pull(self, collections):
         response = self.request('POST','/v1/changes',canonical({'collections':sorted(collections)}))
         versions = response['versions']
+        self._remote_waiting=response.get('waiting',len(versions)==MAX_VERSIONS) is True
         if not isinstance(versions,list) or len(versions) > MAX_VERSIONS:
             raise PeerError('Peer version batch exceeds bounds')
         if response.get('applied'):
@@ -165,26 +181,36 @@ class PeerClient:
         if not versions:
             return 0
         missing = self.engine.offer(self.peer_id,versions)
-        for wanted in missing:
+        failed=set()
+        for wanted in sorted(missing,key=lambda wanted:wanted['size']):
             digest,size,offset = wanted['digest'],wanted['size'],wanted['offset']
-            first = True
-            while offset < size or first and size == 0:
-                first = False
-                endpoint = '/v1/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
-                chunk = self.request('GET',endpoint,json_result=False)
-                if not chunk and offset < size:
-                    raise PeerError('Peer object ended before expected size')
+            try:
                 with self.engine.lock:
-                    result = self.engine.store.upload(self.peer_id,digest,size,offset,chunk)
-                offset = result['offset']
-                self.engine.store.fault('transfer_chunk_received')
+                    self.engine.store.require_space(size-offset)
+                first = True
+                while offset < size or first and size == 0:
+                    first = False
+                    endpoint = '/v1/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
+                    chunk = self.request('GET',endpoint,json_result=False)
+                    if not chunk and offset < size:
+                        raise PeerError('Peer object ended before expected size')
+                    with self.engine.lock:
+                        result = self.engine.store.upload(self.peer_id,digest,size,offset,chunk)
+                    offset = result['offset']
+                    self.engine.store.fault('transfer_chunk_received')
+            except PeerCapacityError:
+                failed.add(digest)
+        self._remote_waiting=self._remote_waiting or bool(failed)
+        versions=[v for v in versions if v['kind']!='file' or v['digest'] not in failed]
+        if not versions:
+            return 0
         identities = [v['id'] for v in versions]
         received = self.engine.accept(self.peer_id,identities)
         with self.engine.lock:
             source_applied=response.get('source_applied',[])
-            if not set(source_applied)<=set(identities):
+            if not set(source_applied)<=set(v['id'] for v in response['versions']):
                 raise PeerError('Applied source IDs differ from offered versions')
-            self.engine.store.mark_receipts(self.peer_id,source_applied,True)
+            self.engine.store.mark_receipts(self.peer_id,[identity for identity in source_applied if identity in identities],True)
         response = self.request('POST','/v1/receipts',canonical({'ids':received['received'],'applied':False}))
         if response.get('recorded') != len(identities):
             raise PeerError('Peer failed to record durable receipts')
@@ -194,33 +220,53 @@ class PeerClient:
         if not isinstance(missing,list) or len(missing)>MAX_VERSIONS:
             raise PeerError('Invalid archive object request')
         objects={record['digest']:record for record in records}
-        for wanted in missing:
+        failed={}
+        for wanted in sorted(missing,key=lambda wanted:wanted['size']):
             digest,size,offset=wanted['digest'],wanted['size'],wanted['offset']
             if digest not in objects or objects[digest]['size']!=size or type(offset) is not int or not 0<=offset<=size:
                 raise PeerError('Peer requested an unoffered archive object')
+            try:
+                candidates=[record for record in records if record['digest']==digest]
+                for record in candidates:
+                    try:
+                        with self.engine.lock:
+                            descriptor=self.engine.store.vault.source_file(record['id'])
+                            direct=descriptor is not None and not descriptor['bridged']
+                            if not direct:
+                                if not self.engine.store.object_valid(digest,size):
+                                    raise PeerSourceUnavailable('Outgoing archive content is missing or corrupt')
+                                path=self.engine.store.object_path(digest)
+                        if direct:
+                            self._send_archive_source(record,offset)
+                        else:
+                            self._send_object(path,digest,size,offset,archive=True)
+                        break
+                    except PeerSourceUnavailable:
+                        if record is candidates[-1]:
+                            raise
+            except PeerCapacityError:
+                failed[digest]='error'
+            except PeerSourceUnavailable:
+                failed[digest]='source_unavailable'
+        return failed
+
+    def _send_archive_source(self, record, offset):
+        first=True
+        while offset<record['size'] or first and record['size']==0:
+            first=False
             with self.engine.lock:
-                if not self.engine.store.object_valid(digest,size,force=True):
-                    raise PeerError('Outgoing archive content is missing or corrupt')
-                path=self.engine.store.object_path(digest)
-            with open(path,'rb') as source:
-                first=True
-                while offset<size or first and size==0:
-                    first=False
-                    source.seek(offset)
-                    chunk=source.read(min(CHUNK_BYTES,size-offset))
-                    if not chunk and offset<size:
-                        raise PeerError('Outgoing archive ended before expected size')
-                    endpoint='/v1/archive/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
-                    result=self.request('PUT',endpoint,chunk)
-                    next_offset=result['offset']
-                    if type(next_offset) is not int or not 0<=next_offset<=size or next_offset==offset and chunk:
-                        raise PeerError('Archive upload made no progress')
-                    offset=next_offset
-                    self.engine.store.fault('transfer_chunk_sent')
+                chunk=self.engine.store.vault.source_chunk(record,offset)
+            endpoint='/v1/archive/object/'+record['digest']+'?'+urlencode({'size':record['size'],'offset':offset})
+            response=self.request('PUT',endpoint,chunk)
+            next_offset=response['offset']
+            if type(next_offset) is not int or not 0<=next_offset<=record['size'] or next_offset==offset and chunk:
+                raise PeerError('Peer upload made no progress')
+            offset=next_offset
+            self.engine.store.fault('transfer_chunk_sent')
 
     def _push_archives(self, hello):
         vault=self.engine.store.vault
-        reconciled_purges=0
+        reconciled_purges=reconciled_archives=0
         if hello.get('vault_version') != 1:
             # Previously verified custody is no longer supported after a peer
             # downgrade. Re-pin surviving source bytes and show this honestly.
@@ -250,22 +296,43 @@ class PeerClient:
             if hello.get('vault_version') != 1:
                 vault.state(self.peer_id,ids,'unsupported','Peer does not support vault archives')
                 return {'archived':0,'purged':0,'error':'unsupported'}
-            if hello.get('vault_accepting') is not True:
-                vault.state(self.peer_id,ids,'error','Vault receiving is disabled for this source')
-                return {'archived':0,'purged':0,'error':'receiving-disabled'}
-            available=[]
-            for record in records:
-                if self.engine.store.object_valid(record['digest'],record['size'],force=True):
-                    available.append(record)
-                else:
-                    vault.state(self.peer_id,[record['id']],'error','Source archive bytes are missing or corrupt')
-            records=available
-        if not records:
-            return {'archived':0,'purged':0,'error':'source-content-unavailable'}
         ids=[record['id'] for record in records]
         try:
+            # A remote commit may have succeeded before its response was lost.
+            # Reconcile that receipt before consulting originals, which users
+            # may already have moved or deleted after the remote commit.
+            receipt=self.request('POST','/v1/archive/receipts',canonical({'ids':ids}))
+            groups=[receipt.get(state) for state in ('archived','purged','missing','corrupt')]
+            for group in groups:
+                vault.ids(group)
+            if sum(map(len,groups))!=len(ids) or set(identity for group in groups for identity in group)!=set(ids):
+                raise PeerError('Invalid archive receipt reconciliation')
+            with self.engine.lock:
+                vault.state(self.peer_id,receipt['archived'],'archived')
+                vault.state(self.peer_id,receipt['purged'],'purged')
+            reconciled_archives=len(receipt['archived'])
+            reconciled_purges+=len(receipt['purged'])
+            done=set(receipt['archived'])|set(receipt['purged'])
+            records=[record for record in records if record['id'] not in done]
+            ids=[record['id'] for record in records]
+            if not ids:
+                return {'archived':reconciled_archives,'purged':reconciled_purges}
+            if hello.get('vault_accepting') is not True:
+                with self.engine.lock:
+                    vault.state(self.peer_id,ids,'error','Vault receiving is disabled for this source')
+                return {'archived':reconciled_archives,'purged':reconciled_purges,'error':'receiving-disabled'}
             result=self.request('POST','/v1/archive/offer',canonical({'records':records}))
-            self._archive_objects(records,result['missing'])
+            failed=self._archive_objects(records,result['missing'])
+            with self.engine.lock:
+                for state in ('error','source_unavailable'):
+                    failed_ids=[record['id'] for record in records if failed.get(record['digest'])==state]
+                    if failed_ids:
+                        vault.state(self.peer_id,failed_ids,state,'Peer storage is full' if state=='error' else 'Original archive source is missing or changed')
+            records=[record for record in records if record['digest'] not in failed]
+            ids=[record['id'] for record in records]
+            if not ids:
+                return {'archived':reconciled_archives,'purged':reconciled_purges,
+                    'error':'source_unavailable' if 'source_unavailable' in failed.values() else 'PeerCapacityError'}
             response=self.request('POST','/v1/archive/commit',canonical({'ids':ids}))
             archived,purged=response['archived'],response['purged']
             vault.ids(archived); vault.ids(purged)
@@ -274,11 +341,11 @@ class PeerClient:
             with self.engine.lock:
                 vault.state(self.peer_id,archived,'archived')
                 vault.state(self.peer_id,purged,'purged')
-            return {'archived':len(archived),'purged':len(purged)}
+            return {'archived':len(archived)+reconciled_archives,'purged':len(purged)+reconciled_purges}
         except (OSError,PeerError,ValueError,KeyError,TypeError) as error:
             with self.engine.lock:
                 vault.state(self.peer_id,ids,'error',type(error).__name__)
-            return {'archived':0,'purged':0,'error':type(error).__name__}
+            return {'archived':reconciled_archives,'purged':reconciled_purges,'error':type(error).__name__}
 
     def archive_list(self, limit, offset):
         response=self.request('GET','/v1/archive/list?'+urlencode({'limit':limit,'offset':offset}))
@@ -333,7 +400,7 @@ class PeerClient:
             raise PeerError('Peer identity or capabilities do not match pairing')
         for collection in offered:
             identifier(collection,'remote collection ID')
-        shared=set(self.engine.collections)&set(offered)
+        shared=self.engine.sync_collections()&set(offered)
         with self.engine.lock,self.engine.store.db:
             capability={'collections':offered,'sampled_at':int(time.time()),
                 'vault_version':hello.get('vault_version'),'vault_accepting':hello.get('vault_accepting') is True}
@@ -342,7 +409,7 @@ class PeerClient:
         archives=self._push_archives(hello)
         receipts = self._push(shared)
         received = self._pull(shared)
-        result = self.engine.apply_pending()
+        result = self._apply_available()
         with self.engine.lock:
             applied_ids = self.engine.store.applied_ids(self.peer_id)
         if applied_ids:
@@ -352,10 +419,25 @@ class PeerClient:
         with self.engine.lock:
             waiting = bool(self.engine.store.pending(self.peer_id,1,collections=shared))
             archive_waiting=self.engine.store.db.execute("SELECT 1 FROM vault_deliveries WHERE target=? AND state NOT IN ('archived','purged') LIMIT 1",(self.peer_id,)).fetchone() is not None
-        return {'received':received,'receipts':receipts,'applied':result['applied'],'waiting':waiting,
+        return {'received':received,'receipts':receipts,'applied':result['applied'],'waiting':waiting or self._remote_waiting,
+                'transfer_pending':(waiting or self._remote_waiting or archive_waiting) and bool(received or receipts or archives.get('archived')),
                 'archives':archives,'archive_waiting':archive_waiting,
                 'conflicts':result['conflicts'],'blocked':result['blocked'],
                 'unshared_collections':sorted(set(self.engine.collections)-shared)}
+
+    def _apply_available(self):
+        return _apply_available(self.engine)
+
+
+def _apply_available(engine):
+    # A long local capture must not delay durable network receipts. The local
+    # worker applies received heads when it next acquires the filesystem lock.
+    if not engine._filesystem_lock.acquire(blocking=False):
+        return {'applied':0,'conflicts':0,'blocked':0}
+    try:
+        return engine.apply_pending()
+    finally:
+        engine._filesystem_lock.release()
 
 
 class _HTTPServer(ThreadingHTTPServer):
@@ -467,10 +549,23 @@ class PeerServer:
     def dispatch(self, peer, method, endpoint, body):
         parsed = urlsplit(endpoint)
         path, query = parsed.path,parse_qs(parsed.query,strict_parsing=True)
+        if method=='POST' and path=='/v1/commit' and not query:
+            value=_json(body)
+            with self.engine.lock:
+                store=self.engine.store
+                source_applied=value.get('source_applied',[])
+                if not set(source_applied)<=set(value['ids']):
+                    raise PeerError('Applied source IDs differ from offered versions')
+                result=self.engine.accept(peer,value['ids'])
+                store.mark_receipts(peer,source_applied,True)
+            _apply_available(self.engine)
+            with self.engine.lock:
+                result['applied']=store.applied_ids(peer)
+            return canonical(result),'application/json'
         with self.engine.lock:
             store = self.engine.store
             if method=='GET' and path=='/v1/hello' and not query:
-                return canonical({'version':1,'device_id':self.engine.device_id,'collections':sorted(self.engine.collections),
+                return canonical({'version':1,'device_id':self.engine.device_id,'collections':sorted(self.engine.sync_collections()),
                     'mode':self.engine.mode,'vault_version':1,
                     'vault_accepting':peer in store.vault.sources}),'application/json'
             if method=='POST' and path=='/v1/archive/offer' and not query:
@@ -498,32 +593,22 @@ class PeerServer:
                 size,offset=int(query['size'][0]),int(query['offset'][0])
                 return canonical(store.upload(peer,digest,size,offset,body,archive=True)),'application/json'
             if method=='GET' and path=='/v1/changes' and not query:
-                versions=store.pending(peer)
+                shared=self.engine.sync_collections()
+                versions=store.pending(peer,collections=shared,advance=True)
                 return canonical({'versions':versions,'applied':store.applied_ids(peer),
-                    'source_applied':store.source_applied(versions)}),'application/json'
+                    'source_applied':store.source_applied(versions),'waiting':store.pending_count(peer,collections=shared)>len(versions)}),'application/json'
             if method=='POST' and path=='/v1/changes' and not query:
                 collections=_json(body)['collections']
                 if not isinstance(collections,list) or len(collections)>1024:
                     raise PeerError('Invalid collection capabilities')
                 for collection in collections:
                     identifier(collection,'requested collection ID')
-                versions=store.pending(peer,collections=set(collections)&set(self.engine.collections))
+                shared=set(collections)&self.engine.sync_collections()
+                versions=store.pending(peer,collections=shared,advance=True)
                 return canonical({'versions':versions,'applied':store.applied_ids(peer),
-                    'source_applied':store.source_applied(versions)}),'application/json'
+                    'source_applied':store.source_applied(versions),'waiting':store.pending_count(peer,collections=shared)>len(versions)}),'application/json'
             if method=='POST' and path=='/v1/offer' and not query:
                 return canonical({'missing':self.engine.offer(peer,_json(body)['versions'])}),'application/json'
-            if method=='POST' and path=='/v1/commit' and not query:
-                value=_json(body)
-                result = self.engine.accept(peer,value['ids'])
-                source_applied=value.get('source_applied',[])
-                if not set(source_applied)<=set(value['ids']):
-                    raise PeerError('Applied source IDs differ from offered versions')
-                store.mark_receipts(peer,source_applied,True)
-                # Filesystem apply can fail independently; durable receipt must
-                # still be returned and its state remains explicitly pending.
-                self.engine.apply_pending()
-                result['applied'] = store.applied_ids(peer)
-                return canonical(result),'application/json'
             if method=='POST' and path=='/v1/receipts' and not query:
                 value = _json(body)
                 if type(value.get('applied')) is not bool:
@@ -540,11 +625,20 @@ class PeerServer:
                 if not SHA.fullmatch(digest) or size < 0 or offset < 0 or offset > size or size > store.max_object_bytes:
                     raise PeerError('Invalid object request')
                 if method=='PUT':
+                    allowed=self.engine.sync_collections()
+                    offers=store.db.execute('''SELECT incoming.value FROM incoming_content JOIN incoming
+                        ON incoming_content.peer=incoming.peer AND incoming_content.id=incoming.id
+                        WHERE incoming_content.peer=? AND incoming_content.digest=? AND incoming_content.size=?''',
+                        (peer,digest,size))
+                    if not any(json.loads(raw)['collection'] in allowed for raw, in offers):
+                        raise PeerError('Object is unavailable for ordinary synchronization')
                     return canonical(store.upload(peer,digest,size,offset,body)),'application/json'
                 # An authenticated peer can only read immutable objects from
                 # paired collections, never arbitrary bridge paths or commands.
-                authorized = any(v['digest']==digest and v['size']==size and v['collection'] in self.engine.collections
-                    for (raw,) in store.db.execute('SELECT value FROM versions') for v in [json.loads(raw)])
+                collections=sorted(self.engine.sync_collections())
+                authorized = bool(collections) and store.db.execute('''SELECT 1 FROM object_refs JOIN versions
+                    ON object_refs.id=versions.id WHERE digest=? AND size=? AND collection IN ('''+
+                    ','.join('?' for collection in collections)+') LIMIT 1',(digest,size,*collections)).fetchone() is not None
                 if not authorized or not store.object_valid(digest,size):
                     raise PeerError('Object is unavailable or unpaired')
                 with open(store.object_path(digest),'rb') as source:

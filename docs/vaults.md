@@ -38,8 +38,10 @@ approval, battery restrictions, and background execution still apply.
 
 A received archive receipt means that the destination verified and durably
 stored that version. An ordinary sync receipt does not confirm an archive.
-Each selected vault must confirm its own copy. Pending work survives peer
-restarts, source deletion, and the normal 30-day trash expiry.
+Each selected vault must confirm its own copy. With the sender bridge enabled,
+pending work survives peer restarts, source deletion, and the normal 30-day
+trash expiry. Direct sending survives restarts but still needs the original
+bytes until the vault confirms receipt.
 
 An offline, full, unauthorized, or incompatible destination remains pending.
 Paused source folders wait until you resume them. Interrupted transfers resume
@@ -83,7 +85,8 @@ Remote recovery requires the original paired source identity and its pair key.
 
 On the source, clear a folder's selected archive targets and save its folder
 settings to stop new captures for those targets. Existing pending deliveries
-remain queued and keep their source bytes until the vault confirms receipt.
+remain queued. Bridged deliveries keep their saved bytes until the vault
+confirms receipt; direct deliveries still depend on the original files.
 On a destination, clear the permitted source and save receiving permissions to
 block further deposits from that device, including its pending deliveries.
 Existing local archives remain available for local recovery and keep their
@@ -111,3 +114,79 @@ free space while another retained record still needs those bytes.
 
 For a disposable end-to-end check of deletion, two vaults, offline delivery,
 30-day cleanup, recovery, and purge, see [testing](testing.md).
+
+## A large first sync
+
+With the sender bridge enabled, the first sync prepares a durable local copy
+of each file. Both modes send bounded chunks and verify the received bytes
+before acknowledging them. Interrupted
+transfers resume from saved chunks. Files that cannot fit remain pending;
+other files that fit can continue. Keep the original photos until their vault
+receipts appear in Archives.
+
+Allow for the copies on each device. For 10 GB of distinct photos:
+
+- The sender needs about 10 GB of additional space for its local bridge, beyond
+  the original photos.
+- A normal receiving folder needs about 20 GB of free space: 10 GB in its bridge
+  and 10 GB for the visible photos.
+- A vault-only receiver needs about 10 GB for the archived bytes.
+
+These estimates exclude existing data, retained older versions, recovery trash,
+and temporary files. Leave additional free space. A configured bridge storage
+budget must also accommodate the retained data. Space on the destination drive
+matters even when the bridge is on another drive.
+
+For a long transfer on Android, keep the peer running and its storage and
+network available. Battery management or a disconnected drive can interrupt a
+transfer; durable pending work allows it to continue when the peer returns.
+A successful desktop stress test does not establish throughput or background
+uptime on a particular phone.
+
+A repeatable generated-image proof is available:
+
+```sh
+python3 tools/verify_peer_bulk_sync.py --total-bytes 2GiB --files 1024 --direction push
+```
+
+It uses disposable files and real HTTP transfers, checks file hashes, and
+exercises interruptions and storage limits. Larger runs require space for all
+fixture copies; a 10 GB normal-sync proof needs roughly 40 GB plus reserve.
+
+### Choose whether the sender keeps a bridge copy
+
+In **Folders**, choose **Archive to vaults only** and set **Keep a sender bridge
+copy**:
+
+- **On** (the default): prepare a durable sender copy. A captured version can
+  still reach its selected vaults after the original is changed or deleted.
+- **Off**: hash and send the original directly. This avoids the extra sender
+  payload copy. Keep the original unchanged until every selected vault has
+  confirmed receipt in **Archives**.
+
+With direct sending, a missing or changed original cannot supply an unfinished
+archive. The app reports that destination as **Original unavailable**; a receipt
+from another vault does not protect the unfinished destination. Received vault
+copies remain retained independently of the source. Interrupted transfers can
+resume when the original is still available and unchanged.
+
+Ordinary two-way synchronization requires the sender bridge. Vault-only folders
+do not exchange ordinary file changes, even if a peer has a folder with the same
+identity. Changing this option preserves earlier pending work and receipts; it
+does not automatically remove existing bridge data.
+
+The equivalent per-folder configuration is:
+
+```json
+{
+  "mode": "vault",
+  "sender_bridge": false
+}
+```
+
+Omitted settings retain ordinary sync mode and an enabled sender bridge. Keep
+`archive_targets` configured with the paired vault devices as described above.
+Vault-only configurations use top-level `"version": 2`. The app upgrades this
+field when vault-only mode is enabled so older runtimes refuse the configuration
+instead of treating the folder as ordinary sync. Keep a compatible app version
+installed, including when restoring an earlier installation.

@@ -64,6 +64,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes openssh-server
+          sudo install -d -m 0755 /run/sshd
           sudo -- "$(command -v python)" tools/verify_sftp_transfer.py
       - name: Check queue behavior and startup diagnostics
         run: |
@@ -199,7 +200,7 @@ jobs:
         if: '!cancelled()'
         run: |
           $engineLog = Join-Path $env:RUNNER_TEMP 'native-engine.log'
-          python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_peer_vault test_peer_vault_lifecycle test_peer_vault_app test_network_setup test_peer_network -v > $engineLog 2>&1
+          python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_peer_vault test_peer_vault_lifecycle test_peer_vault_app test_peer_bulk_transfer test_peer_bulk_runtime test_peer_bulk_lifecycle test_peer_direct_transfer test_peer_direct_runtime test_peer_direct_lifecycle test_peer_direct_app test_network_setup test_peer_network -v > $engineLog 2>&1
           $engineResult = $LASTEXITCODE
           Get-Content -LiteralPath $engineLog
           exit $engineResult

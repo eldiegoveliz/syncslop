@@ -44,7 +44,7 @@ def encoded(value):
 
 def load_config(path):
     value = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    if not isinstance(value, dict) or value.get('version', 1) != 1:
+    if not isinstance(value, dict) or value.get('version', 1) not in (1, 2):
         raise ValueError('Unsupported app configuration')
     if not value.get('private_dir') or not value.get('syncslop_root'):
         raise ValueError('Configuration needs private state and Syncslop storage')
@@ -53,6 +53,21 @@ def load_config(path):
                    Path(value.get('secrets_dir', Path(value['private_dir']) / 'secrets')).absolute()):
         if folder == data or folder in data.parents or data in folder.parents:
             raise ValueError('Private state and Syncslop storage must be separate')
+    collections = value.get('collections', [])
+    if not isinstance(collections, list) or any(not isinstance(item, dict) for item in collections):
+        raise ValueError('Collections must be a list of folder settings')
+    for collection in collections:
+        mode, bridge = collection.get('mode', 'sync'), collection.get('sender_bridge', True)
+        if mode not in ('sync', 'vault'):
+            raise ValueError('Collection mode must be sync or vault')
+        if type(bridge) is not bool or mode == 'sync' and not bridge:
+            raise ValueError('Only vault collections may disable the sender bridge')
+    if value.get('version', 1) == 1 and any(item.get('mode') == 'vault' for item in collections):
+        from peer_platform import durable_write_json
+        # Older runtimes ignore folder modes. Persist their rejection marker
+        # before any engine can observe or transfer an archive-only source.
+        value['version'] = 2
+        durable_write_json(path, value)
     return value
 
 
@@ -179,6 +194,9 @@ class PeerApplication:
         self.status_lock = threading.Lock()
         self.snapshot = {}
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='syncslop-transfer')
+        self.local_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='syncslop-files')
+        self.local_work = None
+        self.next_local_attempt = 0
         self.transfers, self.last_sync = {}, {}
         self.http = None
         self.peer = None
@@ -458,7 +476,8 @@ class PeerApplication:
         value.update({'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None,
             'device_name': self.config.get('device_name') or __import__('socket').gethostname(),
             'syncslop_root': self.config['syncslop_root'],
-            'collections': [{k: v for k, v in collection.items() if k in ('id', 'root', 'excludes', 'archive_targets')}
+            'collections': [{**{k: v for k, v in collection.items() if k in ('id', 'root', 'excludes', 'archive_targets')},
+                'mode': collection.get('mode', 'sync'), 'sender_bridge': collection.get('sender_bridge', True)}
                 for collection in self.config.get('collections', [])],
             'vault_sources': self.config.get('vault_sources', []),
             'network': self.config.get('network', {'choice': 'existing'}),
@@ -477,6 +496,9 @@ class PeerApplication:
         stop_event = getattr(self.engine, 'stop_event', None) if self.engine else None
         if stop_event:
             stop_event.set()
+        # No worker may retain the engine after reload closes its database.
+        self.local_executor.shutdown(wait=True, cancel_futures=True)
+        self.local_work = None
         self.executor.shutdown(wait=True, cancel_futures=True)
         self.transfers.clear()
 
@@ -505,6 +527,8 @@ class PeerApplication:
             failure = error
         # Keep the existing advertised port stable across pairing/rule changes.
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='syncslop-transfer')
+        self.local_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='syncslop-files')
+        self.next_local_attempt = 0
         self.last_sync.clear()
         if self.engine:
             self.engine.start_watching()
@@ -606,6 +630,50 @@ class PeerApplication:
             self.reload()
         return result
 
+    def _work_local(self):
+        """One filesystem worker advances discovery and apply independently."""
+        engine = self.engine
+        scanning = any(v['phase'] in ('not-scanned', 'scanning', 'blocked')
+            for v in engine.progress.values())
+        failure = None
+        try:
+            # Polling also records watcher events durably before inventory.
+            # A single rotating scan shares the budget across collections.
+            changes = engine.process_events(timeout=0.01 if scanning else 0.25,
+                max_entries=64, scan=False)
+            engine.scan_once(max_entries=64)
+        except Exception as error:
+            if not (engine._cancel.is_set() and all(engine.paused.values())):
+                failure = error
+        # A blocked discovery must still allow already received versions to
+        # apply, and transfer scheduling must remain independent of both.
+        engine.apply_pending(max_entries=64)
+        now = time.time()
+        if now >= self.next_purge:
+            engine.purge_trash(expired_only=True)
+            self.next_purge = now + 3600
+        if failure:
+            raise failure
+        return changes
+
+    def _schedule_transfers(self):
+        now = time.time()
+        for peer_id in tuple(self.engine.store.peers):
+            future = self.transfers.get(peer_id)
+            if future and future.done():
+                self.transfers.pop(peer_id)
+                result = future.result()
+                if result.get('transfer_pending') and not result.get('error'):
+                    self.last_sync.pop(peer_id, None)
+            paused = self.engine.paused
+            if paused and all(paused.values()):
+                continue
+            delay = self.engine._retry.get(peer_id, {}).get('retry_at', 0)
+            if (peer_id not in self.transfers and now >= delay and
+                    now - self.last_sync.get(peer_id, 0) >= max(0.2, float(self.config.get('sync_interval', 15)))):
+                self.last_sync[peer_id] = now
+                self.transfers[peer_id] = self.executor.submit(self.engine.sync_once, peer_id)
+
     def run(self, ready_file=None):
         from peer_platform import durable_write_json
         try:
@@ -644,37 +712,25 @@ class PeerApplication:
                             self.refresh_status()
                             self.stop.wait(0.5)
                             continue
-                    if any(v['phase'] in ('not-scanned', 'scanning') for v in self.engine.progress.values()):
-                        self.engine.scan_once(max_entries=64)
-                    scanning = any(v['phase'] in ('not-scanned', 'scanning') for v in self.engine.progress.values())
-                    changes = self.engine.process_events(timeout=0.1 if scanning else 1, max_entries=64)
-                    if changes:
-                        self.last_sync.clear()
-                    self.engine.apply_pending(max_entries=64)
-                    now = time.time()
-                    if now >= self.next_purge:
-                        self.engine.purge_trash(expired_only=True)
-                        self.next_purge = now + 3600
-                    for peer_id in tuple(self.engine.store.peers):
-                        future = self.transfers.get(peer_id)
-                        if future and future.done():
-                            future.result()
-                            self.transfers.pop(peer_id)
-                        paused = self.engine.paused
-                        if paused and all(paused.values()):
-                            continue
-                        delay = self.engine._retry.get(peer_id, {}).get('retry_at', 0)
-                        if (peer_id not in self.transfers and now >= delay and
-                                now - self.last_sync.get(peer_id, 0) >= max(0.2, float(self.config.get('sync_interval', 15)))):
-                            self.last_sync[peer_id] = now
-                            self.transfers[peer_id] = self.executor.submit(self.engine.sync_once, peer_id)
-                    self.error = None
+                    self._schedule_transfers()
+                    if self.local_work and self.local_work.done():
+                        work, self.local_work = self.local_work, None
+                        try:
+                            if work.result():
+                                self.last_sync.clear()
+                            self.error = None
+                        except Exception as error:
+                            self.error = str(error)[:400]
+                            self.next_local_attempt = time.monotonic() + 1
+                    if self.local_work is None and time.monotonic() >= self.next_local_attempt:
+                        self.local_work = self.local_executor.submit(self._work_local)
                 except Exception as error:
                     self.error = type(error).__name__
                     self.stop.wait(1)
                 if time.monotonic() - last_status >= 2:
                     self.refresh_status()
                     last_status = time.monotonic()
+                self.stop.wait(0.05)
         finally:
             self.stop.set()
             self._quiesce_transfers()
