@@ -1,4 +1,41 @@
-# Test file synchronization and local trash
+# Test synchronization, trash, and vault history
+
+## Verify standalone peers
+
+Run the real-network lifecycle checks from a source checkout:
+
+```sh
+python3 tools/verify_peer_lifecycle.py
+python3 tools/verify_peer_vault.py
+```
+
+Both checks use disposable device state, generated pair keys, real directories,
+and authenticated loopback HTTP. They never load an installed configuration or
+scan your existing folders. Pass `--artifacts /absolute/path` to keep generated
+fixtures for inspection. The resulting directory includes test credentials,
+so use an isolated destination.
+
+The peer lifecycle check exercises normal synchronization, first merge,
+concurrent edits, deletion, trash recovery, crash recovery, and 30-day expiry.
+The vault check captures two versions, deletes the source file, and keeps one
+of two selected vaults offline. It restarts peers and runs cleanup beyond the
+trash retention period before bringing the second vault online. It then
+checks separate archive receipts, collects the source's old bytes, and restores
+the preserved versions from both local and remote vault access. The check also
+verifies that removing archive settings preserves history and that a confirmed
+local purge removes only the selected copy.
+
+Only cleanup receives an advanced test time. Neither check changes the system
+clock or real file retention records. The independent vault tests also cover
+authorization failures, corrupt source bytes, full storage, interrupted
+transfers, a lost receipt followed by a purge, and transfer batches larger than
+one protocol page:
+
+```sh
+python3 -m unittest -v test_peer_vault_lifecycle
+```
+
+## Verify the earlier coordinator alpha
 
 Run the automated lifecycle check from a source checkout:
 
@@ -22,9 +59,9 @@ Unrecognized files in the trash directory must survive cleanup.
 GitHub's **Check alpha** workflow runs this check for each supported CI Python
 version and includes its JSON report in the build artifacts.
 
-## Check real devices
+## Check coordinator devices
 
-An isolated check proves engine behavior. A real-device check also needs folder
+For the earlier coordinator alpha, a real-device check also needs folder
 permissions, connectivity, and background execution to work. Use a new folder
 such as `Syncslop-test-<date>` inside one synced collection. Keep the test small
 and use only generated files.
@@ -46,3 +83,12 @@ Manual deletion recovery needs a surviving peer copy. If the laptop is offline,
 wait until it reconnects before claiming that recovery has been verified.
 Do not change real trash timestamps or the system clock to accelerate expiry.
 Use the isolated automated check to verify expiry behavior immediately.
+
+## Check standalone vaults on real devices
+
+For vaults, follow [keep file history on another device](vaults.md) with a
+generated test file. Confirm a receipt from each selected vault, edit the file,
+confirm the second version, and delete it. Browse the vault history and restore
+each version to a new destination. Repeat with one vault temporarily offline,
+then check that its pending receipts settle after reconnecting. Run the
+automated vault check for accelerated expiry and purge replay behavior.

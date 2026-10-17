@@ -11,6 +11,8 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
+import os
+from pathlib import Path
 import socket
 import ssl
 import threading
@@ -18,7 +20,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 import uuid
 
-from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, SHA, canonical, identifier
+from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, SHA, canonical, identifier, digest_file
 
 
 def request_signature(key, method, path, device, timestamp, nonce, body):
@@ -58,6 +60,8 @@ def _json(body):
 class PeerClient:
     def __init__(self, engine, peer_id):
         self.engine, self.peer_id = engine,peer_id
+        if peer_id not in engine.store.peers:
+            raise PeerError('Unknown paired peer')
         self.peer = engine.store.peers[peer_id]
         self.key = self.peer['key']
         self.url = urlsplit(self.peer.get('url',''))
@@ -186,6 +190,142 @@ class PeerClient:
             raise PeerError('Peer failed to record durable receipts')
         return len(identities)
 
+    def _archive_objects(self, records, missing):
+        if not isinstance(missing,list) or len(missing)>MAX_VERSIONS:
+            raise PeerError('Invalid archive object request')
+        objects={record['digest']:record for record in records}
+        for wanted in missing:
+            digest,size,offset=wanted['digest'],wanted['size'],wanted['offset']
+            if digest not in objects or objects[digest]['size']!=size or type(offset) is not int or not 0<=offset<=size:
+                raise PeerError('Peer requested an unoffered archive object')
+            with self.engine.lock:
+                if not self.engine.store.object_valid(digest,size,force=True):
+                    raise PeerError('Outgoing archive content is missing or corrupt')
+                path=self.engine.store.object_path(digest)
+            with open(path,'rb') as source:
+                first=True
+                while offset<size or first and size==0:
+                    first=False
+                    source.seek(offset)
+                    chunk=source.read(min(CHUNK_BYTES,size-offset))
+                    if not chunk and offset<size:
+                        raise PeerError('Outgoing archive ended before expected size')
+                    endpoint='/v1/archive/object/'+digest+'?'+urlencode({'size':size,'offset':offset})
+                    result=self.request('PUT',endpoint,chunk)
+                    next_offset=result['offset']
+                    if type(next_offset) is not int or not 0<=next_offset<=size or next_offset==offset and chunk:
+                        raise PeerError('Archive upload made no progress')
+                    offset=next_offset
+                    self.engine.store.fault('transfer_chunk_sent')
+
+    def _push_archives(self, hello):
+        vault=self.engine.store.vault
+        reconciled_purges=0
+        if hello.get('vault_version') != 1:
+            # Previously verified custody is no longer supported after a peer
+            # downgrade. Re-pin surviving source bytes and show this honestly.
+            with self.engine.lock:
+                vault.invalidate_capability(self.peer_id)
+        if hello.get('vault_version') == 1:
+            with self.engine.lock:
+                checked=vault.receipt_batch(self.peer_id)
+            if checked:
+                result=self.request('POST','/v1/archive/receipts',canonical({'ids':checked}))
+                groups=[result.get(state) for state in ('archived','purged','missing','corrupt')]
+                for group in groups:
+                    vault.ids(group)
+                if sum(len(group) for group in groups)!=len(checked) or set(v for group in groups for v in group)!=set(checked):
+                    raise PeerError('Invalid archive receipt reconciliation')
+                with self.engine.lock:
+                    vault.state(self.peer_id,result['archived'],'archived')
+                    vault.state(self.peer_id,result['purged'],'purged')
+                    vault.state(self.peer_id,result['missing'],'error','Vault no longer has the acknowledged archive')
+                    vault.state(self.peer_id,result['corrupt'],'error','Vault archive bytes are missing or corrupt')
+                reconciled_purges=len(result['purged'])
+        with self.engine.lock:
+            records=vault.pending(self.peer_id,{name for name,value in self.engine.paused.items() if value})
+            ids=[record['id'] for record in records]
+            if not records:
+                return {'archived':0,'purged':reconciled_purges}
+            if hello.get('vault_version') != 1:
+                vault.state(self.peer_id,ids,'unsupported','Peer does not support vault archives')
+                return {'archived':0,'purged':0,'error':'unsupported'}
+            if hello.get('vault_accepting') is not True:
+                vault.state(self.peer_id,ids,'error','Vault receiving is disabled for this source')
+                return {'archived':0,'purged':0,'error':'receiving-disabled'}
+            available=[]
+            for record in records:
+                if self.engine.store.object_valid(record['digest'],record['size'],force=True):
+                    available.append(record)
+                else:
+                    vault.state(self.peer_id,[record['id']],'error','Source archive bytes are missing or corrupt')
+            records=available
+        if not records:
+            return {'archived':0,'purged':0,'error':'source-content-unavailable'}
+        ids=[record['id'] for record in records]
+        try:
+            result=self.request('POST','/v1/archive/offer',canonical({'records':records}))
+            self._archive_objects(records,result['missing'])
+            response=self.request('POST','/v1/archive/commit',canonical({'ids':ids}))
+            archived,purged=response['archived'],response['purged']
+            vault.ids(archived); vault.ids(purged)
+            if set(archived)&set(purged) or set(archived)|set(purged)!=set(ids):
+                raise PeerError('Vault receipts differ from offered archive records')
+            with self.engine.lock:
+                vault.state(self.peer_id,archived,'archived')
+                vault.state(self.peer_id,purged,'purged')
+            return {'archived':len(archived),'purged':len(purged)}
+        except (OSError,PeerError,ValueError,KeyError,TypeError) as error:
+            with self.engine.lock:
+                vault.state(self.peer_id,ids,'error',type(error).__name__)
+            return {'archived':0,'purged':0,'error':type(error).__name__}
+
+    def archive_list(self, limit, offset):
+        response=self.request('GET','/v1/archive/list?'+urlencode({'limit':limit,'offset':offset}))
+        records=response.get('records')
+        if (not isinstance(records,list) or len(records)>limit or type(response.get('total')) is not int
+                or response['total']<len(records) or response.get('limit')!=limit or response.get('offset')!=offset):
+            raise PeerError('Invalid archive listing response')
+        for record in records:
+            if (not isinstance(record,dict) or record.get('source')!=self.engine.device_id
+                    or not isinstance(record.get('version_id'),str) or not SHA.fullmatch(record['version_id'])
+                    or record.get('id')!=self.engine.store.vault.identity(self.engine.device_id,record['version_id'])):
+                raise PeerError('Invalid remote archive identity')
+        return response
+
+    def archive_restore(self, record_id, target):
+        self.engine.store.vault.ids([record_id])
+        response=self.request('GET','/v1/archive/record/'+record_id)
+        record=self.engine.store.vault.validate(response['record'],self.engine.device_id)
+        if record['id']!=record_id:
+            raise PeerError('Remote archive differs from restore selection')
+        store=self.engine.store
+        temporary=store.staging/('restore-'+uuid.uuid4().hex)
+        used=0
+        try:
+            with open(temporary,'xb') as output:
+                offset=0
+                while offset<record['size']:
+                    chunk=self.request('GET','/v1/archive/content/'+record_id+'?'+urlencode({'offset':offset}),json_result=False)
+                    if not chunk or offset+len(chunk)>record['size']:
+                        raise PeerError('Remote archive returned an invalid content range')
+                    with self.engine.lock:
+                        store.require_space(len(chunk))
+                        output.write(chunk)
+                        used+=len(chunk)
+                        store.adjust_usage(len(chunk))
+                    offset+=len(chunk)
+                output.flush(); os.fsync(output.fileno())
+            if digest_file(temporary,self.engine._cancel)!=record['digest']:
+                raise PeerError('Remote archive content digest differs')
+            with self.engine.lock:
+                return self.engine._restore_archive_file(record,temporary,target)
+        finally:
+            with self.engine.lock:
+                if temporary.exists():
+                    temporary.unlink()
+                    store.adjust_usage(-used)
+
     def exchange(self):
         hello=self.request('GET','/v1/hello')
         offered=hello.get('collections')
@@ -195,9 +335,11 @@ class PeerClient:
             identifier(collection,'remote collection ID')
         shared=set(self.engine.collections)&set(offered)
         with self.engine.lock,self.engine.store.db:
-            capability={'collections':offered,'sampled_at':int(time.time())}
+            capability={'collections':offered,'sampled_at':int(time.time()),
+                'vault_version':hello.get('vault_version'),'vault_accepting':hello.get('vault_accepting') is True}
             self.engine._capabilities[self.peer_id]=capability
             self.engine.store.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',('capabilities:'+self.peer_id,canonical(capability).decode()))
+        archives=self._push_archives(hello)
         receipts = self._push(shared)
         received = self._pull(shared)
         result = self.engine.apply_pending()
@@ -208,8 +350,10 @@ class PeerClient:
             with self.engine.lock:
                 self.engine.store.mark_notices(self.peer_id,applied_ids)
         with self.engine.lock:
-            waiting = bool(self.engine.store.pending(self.peer_id,1))
+            waiting = bool(self.engine.store.pending(self.peer_id,1,collections=shared))
+            archive_waiting=self.engine.store.db.execute("SELECT 1 FROM vault_deliveries WHERE target=? AND state NOT IN ('archived','purged') LIMIT 1",(self.peer_id,)).fetchone() is not None
         return {'received':received,'receipts':receipts,'applied':result['applied'],'waiting':waiting,
+                'archives':archives,'archive_waiting':archive_waiting,
                 'conflicts':result['conflicts'],'blocked':result['blocked'],
                 'unshared_collections':sorted(set(self.engine.collections)-shared)}
 
@@ -327,7 +471,32 @@ class PeerServer:
             store = self.engine.store
             if method=='GET' and path=='/v1/hello' and not query:
                 return canonical({'version':1,'device_id':self.engine.device_id,'collections':sorted(self.engine.collections),
-                    'mode':self.engine.mode}),'application/json'
+                    'mode':self.engine.mode,'vault_version':1,
+                    'vault_accepting':peer in store.vault.sources}),'application/json'
+            if method=='POST' and path=='/v1/archive/offer' and not query:
+                return canonical({'missing':store.vault.offer(peer,_json(body)['records'])}),'application/json'
+            if method=='POST' and path=='/v1/archive/commit' and not query:
+                return canonical(store.vault.accept(peer,_json(body)['ids'])),'application/json'
+            if method=='POST' and path=='/v1/archive/receipts' and not query:
+                return canonical(store.vault.receipts(peer,_json(body)['ids'])),'application/json'
+            if method=='GET' and path=='/v1/archive/list' and set(query)=={'limit','offset'} and all(len(v)==1 for v in query.values()):
+                limit,offset=int(query['limit'][0]),int(query['offset'][0])
+                self.engine._pagination(limit,offset)
+                return canonical(store.vault.list(limit,offset,peer)),'application/json'
+            if method=='GET' and path.startswith('/v1/archive/record/') and not query:
+                return canonical({'record':store.vault.get(path[len('/v1/archive/record/'):],peer)}),'application/json'
+            if method=='GET' and path.startswith('/v1/archive/content/') and set(query)=={'offset'} and len(query['offset'])==1:
+                record=store.vault.get(path[len('/v1/archive/content/'):],peer)
+                offset=int(query['offset'][0])
+                if not 0<=offset<=record['size'] or not store.object_valid(record['digest'],record['size']):
+                    raise PeerError('Archived content is missing or corrupt')
+                with open(store.object_path(record['digest']),'rb') as source:
+                    source.seek(offset)
+                    return source.read(CHUNK_BYTES),'application/octet-stream'
+            if method=='PUT' and path.startswith('/v1/archive/object/') and set(query)=={'size','offset'} and all(len(v)==1 for v in query.values()):
+                digest=path[len('/v1/archive/object/'):]
+                size,offset=int(query['size'][0]),int(query['offset'][0])
+                return canonical(store.upload(peer,digest,size,offset,body,archive=True)),'application/json'
             if method=='GET' and path=='/v1/changes' and not query:
                 versions=store.pending(peer)
                 return canonical({'versions':versions,'applied':store.applied_ids(peer),

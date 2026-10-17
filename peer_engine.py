@@ -18,7 +18,7 @@ import time
 import uuid
 from collections import deque
 
-from peer_store import (CHUNK_BYTES, PeerError, PeerStore, canonical,
+from peer_store import (CHUNK_BYTES, PeerError, PeerStore, VaultEngineMixin, canonical,
                         digest_file, ensure_directory, identifier,
                         relative_path, stat_key)
 
@@ -33,7 +33,7 @@ def _platform_default():
         return None
 
 
-class PeerEngine:
+class PeerEngine(VaultEngineMixin):
     def __init__(self, config, *, platform=None, fault_hook=None):
         self.store=None
         try:
@@ -158,8 +158,6 @@ class PeerEngine:
             row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',('capabilities:'+peer,)).fetchone()
             if row:
                 self._capabilities[peer]=json.loads(row[0])
-        if not self.collections:
-            raise PeerError('At least one collection is required')
         with self.store.db:
             for collection in rebinds:
                 # A deliberately configured new location is an initial merge.
@@ -171,6 +169,8 @@ class PeerEngine:
                     self.store.refresh_path(collection,path)
             self.store.db.executemany('INSERT OR REPLACE INTO metadata VALUES(?,?)',bindings)
         self._recover_intents()
+        self._recover_vault_restores()
+        self.store.vault.backfill()
 
     def __enter__(self):
         return self
@@ -632,6 +632,9 @@ class PeerEngine:
 
     def apply_pending(self, *, max_entries=2000):
         with self.lock:
+            if (not self._cancel.is_set() and self.store.db.execute(
+                    'SELECT 1 FROM vault_restores LIMIT 1').fetchone()):
+                self._recover_vault_restores()
             if self.mode == 'relay':
                 return {'applied':0,'conflicts':0,'blocked':0,'relay':True}
             paths = list(self.store.db.execute('''SELECT DISTINCT heads.collection,heads.path FROM heads
@@ -881,7 +884,8 @@ class PeerEngine:
             conflicts=self.list_conflicts(limit=limit,offset=offset) if include_records else []
             peers = {}
             for peer in self.store.peers:
-                waiting = self.store.pending_count(peer)
+                shared=set(self.collections)&set(self._capabilities.get(peer,{}).get('collections',self.collections))
+                waiting = self.store.pending_count(peer,collections=shared)
                 received = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=?',(peer,)).fetchone()[0]
                 applied = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=? AND applied=1',(peer,)).fetchone()[0]
                 peers[peer] = {'pending':waiting,'received':received,'applied':applied,
@@ -889,7 +893,13 @@ class PeerEngine:
                     'unshared_collections':sorted(set(self.collections)-set(self._capabilities.get(peer,{}).get('collections',self.collections))),
                     **self._retry.get(peer,{})}
             usage = self.store.storage_usage()
+            vault_status=self.archive_status(limit=limit,offset=offset,include_records=include_records)
+            archive_count=self.store.vault.list(1,0)['total']
             return {'device_id':self.device_id,'mode':self.mode,'peers':peers,'pending_apply':pending_apply,
+                'archives':self.list_archives(limit=limit,offset=offset) if include_records else [],
+                'archive_count':archive_count,'archive_pending_count':vault_status['pending_count'],
+                'archive_captured_count':vault_status['captured_count'],'archive_archived_count':vault_status['archived_count'],
+                'archive_targets_pending':vault_status['targets_pending'],
                 'paused':dict(self.paused),
                 'conflicts':conflicts,'conflict_count':conflict_count,
                 'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,

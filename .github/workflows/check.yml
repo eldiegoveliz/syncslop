@@ -53,6 +53,7 @@ jobs:
         if: matrix.python == '3.11'
         run: |
           python tools/verify_peer_lifecycle.py --artifacts dist/peer-lifecycle
+          python tools/verify_peer_vault.py
           python tools/verify_peer_installation.py
           python tools/verify_peer_update_controls.py
           python tools/verify_installed_peer_runtime.py
@@ -77,6 +78,7 @@ jobs:
           python -m playwright install --with-deps chromium
           python tools/verify_first_sync_dashboard.py
           python tools/verify_peer_app.py --browser-only
+          python tools/verify_peer_vault_browser.py
       - name: Build source, web, and disposable signed agent bundles
         shell: bash
         run: |
@@ -197,7 +199,7 @@ jobs:
         if: '!cancelled()'
         run: |
           $engineLog = Join-Path $env:RUNNER_TEMP 'native-engine.log'
-          python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_network_setup test_peer_network -v > $engineLog 2>&1
+          python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_peer_vault test_peer_vault_lifecycle test_peer_vault_app test_network_setup test_peer_network -v > $engineLog 2>&1
           $engineResult = $LASTEXITCODE
           Get-Content -LiteralPath $engineLog
           exit $engineResult

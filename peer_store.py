@@ -4,7 +4,7 @@ The database and pairing keys are private. Payloads live under the user's
 selected Syncslop/bridge and Syncslop/trash directories. No receipt is issued
 until all immutable bytes and the incoming version are durably committed.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -183,6 +183,7 @@ class PeerStore:
           CREATE TABLE IF NOT EXISTS versions(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,
             collection TEXT NOT NULL,path TEXT NOT NULL,value TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS version_paths ON versions(collection,path);
+          CREATE INDEX IF NOT EXISTS version_collection_sequence ON versions(collection,seq);
           CREATE TABLE IF NOT EXISTS heads(collection TEXT,path TEXT,id TEXT REFERENCES versions(id),
             PRIMARY KEY(collection,path,id));
           CREATE TABLE IF NOT EXISTS installed(collection TEXT,path TEXT,value TEXT NOT NULL,
@@ -271,6 +272,15 @@ class PeerStore:
                 (canonical({'path':str(self.root),'identity':self.root_identity,
                     'folders':{folder.relative_to(self.root).as_posix():identity
                                for folder,identity in self.storage_identities.items()}}).decode(),))
+        self.vault = VaultStore(self)
+        # Interrupted remote restores have no published destination and no
+        # custody receipt. Remove only our exact owned temporary namespace.
+        for temporary in self.staging.iterdir():
+            if re.fullmatch(r'restore-[0-9a-f]{32}',temporary.name):
+                item=stat_path(temporary)
+                if stat.S_ISREG(item.st_mode) and not stat.S_ISLNK(item.st_mode):
+                    temporary.unlink()
+                    self.fsync_directory(self.staging)
 
     def __del__(self):
         # Constructor rejection must release its held OS lease too. Normal
@@ -498,7 +508,7 @@ class PeerStore:
         pending=sum(self.db.execute('SELECT status FROM applications WHERE id=?',(v['id'],)).fetchone()[0]!='applied' for v in heads)
         self.db.execute('INSERT OR REPLACE INTO path_status VALUES(?,?,?,?)',(collection,path,conflicts,pending))
 
-    def local_version(self, collection, path, kind, digest=None, size=0, stat_identity=None, *, resolve=False):
+    def local_version(self, collection, path, kind, digest=None, size=0, stat_identity=None, *, resolve=False, pending_entry=None, _commit=True):
         if kind == 'file' and not self.object_valid(digest, size):
             raise PeerError('Local version lacks verified durable content')
         clock = {}
@@ -513,7 +523,7 @@ class PeerStore:
         for version in observed:
             for device, counter in version['clock'].items():
                 clock[device] = max(clock.get(device,0),counter)
-        with self.db:
+        with self.db if _commit else nullcontext():
             count = int(self.db.execute("SELECT value FROM metadata WHERE key='counter'").fetchone()[0]) + 1
             clock[self.device_id] = max(count,clock.get(self.device_id,0)+1)
             self.db.execute("UPDATE metadata SET value=? WHERE key='counter'", (str(clock[self.device_id]),))
@@ -522,11 +532,18 @@ class PeerStore:
             version['id'] = hashlib.sha256(canonical(version)).hexdigest()
             self.validate_version(version)
             self._insert_version(version)
-            self.set_installed(collection,path,{'kind':kind,'digest':digest,'size':size,'stat':stat_identity,
-                                               'id':version['id'],'clock':clock})
-            self.db.execute("UPDATE applications SET status='applied' WHERE id=?", (version['id'],))
+            self.vault.capture_version(version)
+            if pending_entry is None:
+                self.set_installed(collection,path,{'kind':kind,'digest':digest,'size':size,'stat':stat_identity,
+                                                   'id':version['id'],'clock':clock})
+                self.db.execute("UPDATE applications SET status='applied' WHERE id=?", (version['id'],))
+            else:
+                self.set_installed(collection,path,{**pending_entry,'id':version['id'],'clock':clock})
+                self.db.execute('INSERT OR REPLACE INTO apply_intents VALUES(?,?,?,?)',
+                    (version['id'],collection,path,canonical({'version':version,'clock':clock,'expected':pending_entry}).decode()))
             self.refresh_path(collection,path)
-        self.fault('version_committed')
+        if _commit:
+            self.fault('version_committed')
         return version
 
     def offer(self, peer, versions, allowed_collections):
@@ -571,12 +588,13 @@ class PeerStore:
             self.register_object(digest,size)
         return current
 
-    def upload(self, peer, digest, size, offset, chunk):
+    def upload(self, peer, digest, size, offset, chunk, *, archive=False):
         if not SHA.fullmatch(digest) or type(size) is not int or type(offset) is not int or len(chunk) > CHUNK_BYTES:
             raise PeerError('Invalid object chunk')
         if offset < 0 or size < 0 or offset + len(chunk) > size:
             raise PeerError('Invalid object range')
-        authorized = any(v['digest'] == digest and v['size'] == size for (raw,) in self.db.execute(
+        authorized = self.vault.upload_authorized(peer,digest,size) if archive else any(
+            v['digest'] == digest and v['size'] == size for (raw,) in self.db.execute(
             'SELECT value FROM incoming WHERE peer=?', (peer,)) for v in [json.loads(raw)])
         if not authorized:
             raise PeerError('Object was not offered by this peer')
@@ -655,10 +673,17 @@ class PeerStore:
             batch.append(version)
         return batch
 
-    def pending_count(self, peer):
-        return self.db.execute('''SELECT count(*) FROM versions WHERE NOT EXISTS
+    def pending_count(self, peer, *, collections=None):
+        if collections is not None and not collections:
+            return 0
+        query='''SELECT count(*) FROM versions WHERE NOT EXISTS
             (SELECT 1 FROM receipts WHERE receipts.id=versions.id AND peer=?) AND
-            (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))''',(peer,peer)).fetchone()[0]
+            (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''
+        args=[peer,peer]
+        if collections is not None:
+            query+=' AND collection IN ('+','.join('?' for collection in collections)+')'
+            args.extend(sorted(collections))
+        return self.db.execute(query,args).fetchone()[0]
 
     def source_applied(self, versions):
         return [v['id'] for v in versions if self.db.execute('SELECT status FROM applications WHERE id=?',(v['id'],)).fetchone()[0]=='applied']
@@ -679,7 +704,7 @@ class PeerStore:
         incoming={json.loads(row[0])['digest'] for row in self.db.execute('SELECT value FROM incoming')}
         trash={row[0] for row in self.db.execute("SELECT digest FROM trash WHERE state IN ('retained','purging')")}
         for digest,size,retired_at in candidates:
-            if digest in incoming or digest in trash or self.db.execute('''SELECT 1 FROM heads JOIN object_refs
+            if self.vault.pinned(digest) or digest in incoming or digest in trash or self.db.execute('''SELECT 1 FROM heads JOIN object_refs
                     ON heads.id=object_refs.id WHERE digest=? LIMIT 1''',(digest,)).fetchone():
                 retained+=1; continue
             references=list(self.db.execute('''SELECT versions.seq,versions.value,applications.status FROM object_refs
@@ -690,6 +715,9 @@ class PeerStore:
                     safe=False; break
                 version=json.loads(raw)
                 for peer in self.peers:
+                    capability=self.db.execute('SELECT value FROM metadata WHERE key=?',('capabilities:'+peer,)).fetchone()
+                    if capability and version['collection'] not in json.loads(capability[0]).get('collections',[]):
+                        continue
                     joined=self.db.execute('SELECT joined_seq FROM peer_epochs WHERE peer=?',(peer,)).fetchone()[0]
                     if sequence<joined:
                         continue
@@ -904,3 +932,525 @@ class PeerStore:
                 self.db.execute('INSERT INTO nonces VALUES(?,?,?)', (peer,value,now+240))
             except sqlite3.IntegrityError as error:
                 raise PeerError('Authenticated request was replayed') from error
+
+
+class VaultStore:
+    """Archive custody is separate from causal heads, sync receipts and trash.
+
+    Immutable bytes share the quota-accounted object store. Dedicated archive
+    tables supply permanent receiver pins and durable per-destination outbox
+    pins. A receiver's explicit purge leaves a permanent refusal tombstone.
+    """
+    # This cannot be a configured device ID (identifier() forbids ':'). Legacy
+    # runtimes already protect incoming digests during GC. A reserved custody
+    # hold preserves archive bytes if an older executable opens this store,
+    # without inventing a sync version, receipt, application or paired sender.
+    CUSTODY_PEER = ':vault-custody:'
+    def __init__(self, store):
+        self.store, self.db = store, store.db
+        self.sources = self._peers(store.config.get('vault_sources', []), 'vault source')
+        self.targets = {}
+        for collection in store.config.get('collections', []):
+            self.targets[collection['id']] = self._peers(collection.get('archive_targets', []), 'archive target')
+        self.db.executescript('''
+            CREATE TABLE IF NOT EXISTS vault_outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT UNIQUE NOT NULL,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS vault_deliveries(id TEXT REFERENCES vault_outbox(id),
+                target TEXT,state TEXT NOT NULL DEFAULT 'pending',received_at INTEGER,error TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(id,target));
+            CREATE INDEX IF NOT EXISTS vault_pending ON vault_deliveries(target,state,attempts);
+            CREATE TABLE IF NOT EXISTS vault_records(id TEXT PRIMARY KEY,source TEXT NOT NULL,
+                value TEXT NOT NULL,state TEXT NOT NULL,updated_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS vault_sources ON vault_records(source,state,id);
+            CREATE TABLE IF NOT EXISTS vault_incoming(peer TEXT,id TEXT,value TEXT NOT NULL,
+                PRIMARY KEY(peer,id));
+            CREATE TABLE IF NOT EXISTS vault_content(id TEXT PRIMARY KEY,digest TEXT NOT NULL,size INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS vault_content_digest ON vault_content(digest);
+            CREATE TABLE IF NOT EXISTS vault_restores(id TEXT PRIMARY KEY,collection TEXT,path TEXT,
+                digest TEXT,size INTEGER,value TEXT NOT NULL);
+        ''')
+        if not self.db.execute("SELECT 1 FROM metadata WHERE key='vault_compat_holds'").fetchone():
+            with self.db:
+                for digest, in self.db.execute('SELECT DISTINCT digest FROM vault_content'):
+                    self.sync_hold(digest)
+                self.db.execute("INSERT INTO metadata VALUES('vault_compat_holds','1')")
+
+    def sync_hold(self, digest):
+        if self.pinned(digest):
+            self.db.execute('INSERT OR IGNORE INTO incoming VALUES(?,?,?)',
+                (self.CUSTODY_PEER,digest,canonical({'digest':digest}).decode()))
+        else:
+            self.db.execute('DELETE FROM incoming WHERE peer=? AND id=?',(self.CUSTODY_PEER,digest))
+
+    def invalidate_capability(self, target):
+        with self.db:
+            self.db.execute("UPDATE vault_deliveries SET state='unsupported',received_at=NULL,error=? WHERE target=? AND state='archived'",
+                ('Peer no longer supports vault archives',target))
+            self.db.execute('''INSERT OR IGNORE INTO incoming(peer,id,value)
+                SELECT ?,vault_content.digest,'{"digest":"'||vault_content.digest||'"}'
+                FROM vault_content JOIN vault_deliveries ON vault_content.id=vault_deliveries.id
+                WHERE target=? AND state='unsupported' GROUP BY vault_content.digest''',(self.CUSTODY_PEER,target))
+
+    def _peers(self, values, label):
+        if not isinstance(values, list) or len(values) > 1024 or len(set(v for v in values if isinstance(v,str))) != len(values):
+            raise PeerError('Invalid '+label+' list')
+        for peer in values:
+            identifier(peer, label)
+            if peer not in self.store.peers:
+                raise PeerError('Unknown paired '+label)
+        return tuple(values)
+
+    @staticmethod
+    def identity(source, version_id):
+        return hashlib.sha256(canonical(['vault-v1', source, version_id])).hexdigest()
+
+    def validate(self, record, source=None):
+        keys = {'id','source','collection','path','version_id','digest','size','captured_at','version'}
+        if not isinstance(record,dict) or set(record) != keys:
+            raise PeerError('Invalid archive metadata')
+        version = self.store.validate_version(record['version'])
+        if version['kind'] != 'file' or version['origin'] != record['source'] or source is not None and record['source'] != source:
+            raise PeerError('Archive source does not own this file version')
+        for key in ('collection','path','digest','size'):
+            if record[key] != version[key]:
+                raise PeerError('Archive metadata differs from original version')
+        if (record['version_id'] != version['id'] or record['id'] != self.identity(record['source'],version['id'])
+                or type(record['captured_at']) is not int or not 0 <= record['captured_at'] <= 2**63-1):
+            raise PeerError('Invalid archive identity or capture time')
+        return record
+
+    @staticmethod
+    def public(record):
+        return {key:value for key,value in record.items() if key != 'version'}
+
+    def capture_version(self, version):
+        targets = self.targets.get(version['collection'], ())
+        if not targets or version['kind'] != 'file' or version['origin'] != self.store.device_id:
+            return
+        # Backfill cannot invent bytes already collected before vault selection.
+        if not self.store.object_valid(version['digest'],version['size']):
+            return
+        identity = self.identity(self.store.device_id,version['id'])
+        record = {'id':identity,'source':self.store.device_id,'collection':version['collection'],
+            'path':version['path'],'version_id':version['id'],'digest':version['digest'],
+            'size':version['size'],'captured_at':int(time.time()),'version':version}
+        self.db.execute('INSERT OR IGNORE INTO vault_outbox(id,value) VALUES(?,?)',
+            (identity,canonical(record).decode()))
+        self.db.execute('INSERT OR IGNORE INTO vault_content VALUES(?,?,?)',(identity,record['digest'],record['size']))
+        for target in targets:
+            self.db.execute('INSERT OR IGNORE INTO vault_deliveries(id,target,state) VALUES(?,?,?)',
+                (identity,target,'pending'))
+            sequence=self.db.execute('SELECT seq FROM versions WHERE id=?',(version['id'],)).fetchone()[0]
+            self.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',
+                ('vault_backfill:'+version['collection']+':'+target,str(sequence)))
+        self.sync_hold(version['digest'])
+
+    def backfill(self):
+        active={collection:targets for collection,targets in self.targets.items() if targets}
+        if not active:
+            return
+        with self.db:
+            for collection,targets in active.items():
+                cursors=[]
+                for target in targets:
+                    row=self.db.execute('SELECT value FROM metadata WHERE key=?',('vault_backfill:'+collection+':'+target,)).fetchone()
+                    cursors.append(int(row[0]) if row else 0)
+                maximum=self.db.execute('SELECT coalesce(max(seq),0) FROM versions WHERE collection=?',(collection,)).fetchone()[0]
+                for raw, in self.db.execute('SELECT value FROM versions WHERE collection=? AND seq>? AND seq<=? AND instr(value,?)>0 ORDER BY seq',
+                        (collection,min(cursors),maximum,'"origin":"'+self.store.device_id+'"')):
+                    self.capture_version(json.loads(raw))
+                for target in targets:
+                    self.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',
+                        ('vault_backfill:'+collection+':'+target,str(maximum)))
+
+    def pinned(self, digest):
+        # Indexed record identities keep independent custody separate from
+        # ordinary versions, including vaults that sync no collections.
+        return self.db.execute('''SELECT 1 FROM vault_content WHERE digest=? AND
+            (EXISTS(SELECT 1 FROM vault_records WHERE id=vault_content.id AND state='retained')
+            OR EXISTS(SELECT 1 FROM vault_incoming WHERE id=vault_content.id)
+            OR EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_content.id AND state NOT IN ('archived','purged')))
+            LIMIT 1''',(digest,)).fetchone() is not None or self.db.execute(
+                'SELECT 1 FROM vault_restores WHERE digest=? LIMIT 1',(digest,)).fetchone() is not None
+
+    def pending(self, target, paused=()):
+        rows = list(self.db.execute('''SELECT vault_outbox.value FROM vault_outbox JOIN vault_deliveries
+            ON vault_outbox.id=vault_deliveries.id WHERE target=? AND state NOT IN ('archived','purged')
+            ORDER BY attempts,seq LIMIT ?''', (target,MAX_VERSIONS)))
+        records=[]
+        with self.db:
+            for raw, in rows:
+                record=json.loads(raw)
+                # Paused entries also advance fairness so they cannot hide the
+                # next unpaused collection behind one full metadata batch.
+                self.db.execute('UPDATE vault_deliveries SET attempts=attempts+1 WHERE id=? AND target=?',
+                    (record['id'],target))
+                if record['collection'] in paused:
+                    continue
+                if len(canonical([*records,record])) > MAX_METADATA_BYTES-1024:
+                    break
+                records.append(record)
+        return records
+
+    def state(self, target, ids, state, error=None):
+        if state not in ('pending','unsupported','error','archived','purged'):
+            raise PeerError('Invalid archive delivery state')
+        with self.db:
+            for identity in ids:
+                result=self.db.execute('''UPDATE vault_deliveries SET state=?,error=?,received_at=?
+                    WHERE id=? AND target=?''',(state,error,int(time.time()) if state in ('archived','purged') else None,identity,target))
+                if result.rowcount != 1:
+                    raise PeerError('Unsolicited archive receipt')
+                digest=self.db.execute('SELECT digest FROM vault_content WHERE id=?',(identity,)).fetchone()[0]
+                self.sync_hold(digest)
+        if state in ('archived','purged'):
+            self.store.fault('archive_outbox_receipt_committed')
+
+    def authorize(self, peer):
+        if peer not in self.sources:
+            raise PeerError('This paired source is not enabled for vault deposits')
+
+    def receipt_batch(self, target):
+        rows=list(self.db.execute('''SELECT vault_deliveries.id FROM vault_deliveries JOIN vault_outbox
+            ON vault_deliveries.id=vault_outbox.id WHERE target=? AND state='archived'
+            ORDER BY attempts,seq LIMIT ?''',(target,MAX_VERSIONS)))
+        with self.db:
+            for identity, in rows:
+                self.db.execute('UPDATE vault_deliveries SET attempts=attempts+1 WHERE id=? AND target=?',(identity,target))
+        return [row[0] for row in rows]
+
+    def receipts(self, peer, ids):
+        self.ids(ids)
+        result={'archived':[],'purged':[],'missing':[],'corrupt':[]}
+        for identity in ids:
+            row=self.db.execute('SELECT source,value,state FROM vault_records WHERE id=?',(identity,)).fetchone()
+            if not row:
+                result['missing'].append(identity); continue
+            if row[0]!=peer:
+                raise PeerError('Archive belongs to another source')
+            if row[2]=='purged':
+                result['purged'].append(identity); continue
+            record=json.loads(row[1])
+            state='archived' if self.store.object_valid(record['digest'],record['size']) else 'corrupt'
+            result[state].append(identity)
+        return result
+
+    def offer(self, peer, records):
+        self.authorize(peer)
+        if not isinstance(records,list) or len(records)>MAX_VERSIONS or len(canonical(records))>MAX_METADATA_BYTES:
+            raise PeerError('Archive batch exceeds bounds')
+        missing={}
+        with self.db:
+            for record in records:
+                self.validate(record,peer)
+                old=self.db.execute('SELECT value,state FROM vault_records WHERE id=?',(record['id'],)).fetchone()
+                if old and old[1] == 'purged':
+                    continue
+                if old and json.loads(old[0]) != record:
+                    raise PeerError('Archive identity was reused with different metadata')
+                incoming=self.db.execute('SELECT value FROM vault_incoming WHERE peer=? AND id=?',(peer,record['id'])).fetchone()
+                if incoming and json.loads(incoming[0]) != record:
+                    raise PeerError('Archive offer changed while transfer was pending')
+                self.db.execute('INSERT OR REPLACE INTO vault_incoming VALUES(?,?,?)',
+                    (peer,record['id'],canonical(record).decode()))
+                self.db.execute('INSERT OR IGNORE INTO vault_content VALUES(?,?,?)',
+                    (record['id'],record['digest'],record['size']))
+                self.sync_hold(record['digest'])
+                if not self.store.object_valid(record['digest'],record['size']):
+                    missing[record['digest']]=record['size']
+        self.store.fault('archive_offer_committed')
+        return [{'digest':digest,'size':size,'offset':self.store.upload_offset(digest,size)} for digest,size in missing.items()]
+
+    def upload_authorized(self, peer, digest, size):
+        self.authorize(peer)
+        return self.db.execute('''SELECT 1 FROM vault_content JOIN vault_incoming
+            ON vault_content.id=vault_incoming.id WHERE peer=? AND digest=? AND size=? LIMIT 1''',
+            (peer,digest,size)).fetchone() is not None
+
+    @staticmethod
+    def ids(values):
+        if (not isinstance(values,list) or len(values)>MAX_VERSIONS or len(set(v for v in values if isinstance(v,str)))!=len(values)
+                or any(not isinstance(v,str) or not SHA.fullmatch(v) for v in values)):
+            raise PeerError('Invalid archive ID batch')
+        return values
+
+    def accept(self, peer, ids):
+        self.authorize(peer)
+        self.ids(ids)
+        records, purged = [], []
+        for identity in ids:
+            old=self.db.execute('SELECT value,state,source FROM vault_records WHERE id=?',(identity,)).fetchone()
+            if old and old[2] != peer:
+                raise PeerError('Archive belongs to another source')
+            if old and old[1] == 'purged':
+                purged.append(identity); continue
+            incoming=self.db.execute('SELECT value FROM vault_incoming WHERE peer=? AND id=?',(peer,identity)).fetchone()
+            if not incoming and not old:
+                raise PeerError('Archive was not offered')
+            record=self.validate(json.loads(incoming[0] if incoming else old[0]),peer)
+            if not self.store.object_valid(record['digest'],record['size'],force=True):
+                raise PeerError('Cannot acknowledge missing or corrupt archive content')
+            records.append(record)
+        with self.db:
+            for record in records:
+                self.db.execute('INSERT OR REPLACE INTO vault_records VALUES(?,?,?,?,?)',
+                    (record['id'],peer,canonical(record).decode(),'retained',int(time.time())))
+            for identity in ids:
+                self.db.execute('DELETE FROM vault_incoming WHERE peer=? AND id=?',(peer,identity))
+        self.store.fault('archive_receipt_committed')
+        return {'archived':[r['id'] for r in records],'purged':purged}
+
+    def get(self, identity, source=None):
+        if not isinstance(identity,str) or not SHA.fullmatch(identity):
+            raise PeerError('Invalid archive ID')
+        row=self.db.execute("SELECT value,source FROM vault_records WHERE id=? AND state='retained'",(identity,)).fetchone()
+        if not row or source is not None and row[1] != source:
+            raise PeerError('Unknown archive for this source')
+        return json.loads(row[0])
+
+    def list(self, limit, offset, source=None):
+        clause="state='retained'" + (' AND source=?' if source is not None else '')
+        args=() if source is None else (source,)
+        records=[]
+        for raw, in self.db.execute('SELECT value FROM vault_records WHERE '+clause+' ORDER BY id LIMIT ? OFFSET ?',(*args,limit,offset)):
+            record=json.loads(raw)
+            records.append({**self.public(record),'state':'retained',
+                'available':self.store.object_valid(record['digest'],record['size'])})
+        total=self.db.execute('SELECT count(*) FROM vault_records WHERE '+clause,args).fetchone()[0]
+        return {'records':records,'total':total,'limit':limit,'offset':offset}
+
+    def status(self, limit, offset, paused, include_records=True):
+        captured=self.db.execute('SELECT count(*) FROM vault_outbox').fetchone()[0]
+        pending=self.db.execute("SELECT count(*) FROM vault_outbox WHERE EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_outbox.id AND state NOT IN ('archived','purged'))").fetchone()[0]
+        archived=self.db.execute("SELECT count(*) FROM vault_outbox WHERE NOT EXISTS(SELECT 1 FROM vault_deliveries WHERE id=vault_outbox.id AND state!='archived')").fetchone()[0]
+        targets=dict(self.db.execute("SELECT target,count(*) FROM vault_deliveries WHERE state NOT IN ('archived','purged') GROUP BY target"))
+        records=[]
+        if include_records:
+            for raw, in self.db.execute('SELECT value FROM vault_outbox ORDER BY seq LIMIT ? OFFSET ?',(limit,offset)):
+                record=json.loads(raw)
+                deliveries={target:{'state':'paused' if record['collection'] in paused and state not in ('archived','purged') else state,
+                    'received_at':received,'error':error} for target,state,received,error in self.db.execute(
+                    'SELECT target,state,received_at,error FROM vault_deliveries WHERE id=? ORDER BY target',(record['id'],))}
+                records.append({**self.public(record),'targets':deliveries,
+                    'complete':all(d['state'] == 'archived' for d in deliveries.values())})
+        return {'captured_count':captured,'pending_count':pending,'archived_count':archived,
+            'targets_pending':targets,'records':records,'limit':limit,'offset':offset}
+
+    def purge(self, ids):
+        self.ids(ids)
+        records=[]
+        for identity in ids:
+            row=self.db.execute('SELECT value FROM vault_records WHERE id=?',(identity,)).fetchone()
+            if not row:
+                raise PeerError('Unknown archive selected for purge')
+            records.append(json.loads(row[0]))
+        with self.db:
+            for record in records:
+                self.db.execute("UPDATE vault_records SET state='purged',updated_at=? WHERE id=?",(int(time.time()),record['id']))
+                self.db.execute('DELETE FROM vault_incoming WHERE id=?',(record['id'],))
+                self.db.execute('UPDATE object_catalog SET retired_at=coalesce(retired_at,?) WHERE digest=?',
+                    (int(time.time())-RETENTION_SECONDS,record['digest']))
+                self.db.execute('UPDATE object_catalog SET retired_at=min(retired_at,?) WHERE digest=?',
+                    (int(time.time())-RETENTION_SECONDS,record['digest']))
+                self.sync_hold(record['digest'])
+        self.store.fault('archive_purge_committed')
+        return {'purged':ids,'blocked':[],'garbage_collection':self.store.collect_garbage()}
+
+
+class VaultEngineMixin:
+    """Public archive APIs; restores always create an explicitly chosen file."""
+    def list_archives(self, *, limit=100, offset=0):
+        self._pagination(limit,offset)
+        with self.lock:
+            return self.store.vault.list(limit,offset)['records']
+
+    def archive_status(self, *, limit=100, offset=0, include_records=True):
+        self._pagination(limit,offset)
+        with self.lock:
+            return self.store.vault.status(limit,offset,{name for name,value in self.paused.items() if value},include_records)
+
+    def purge_archives(self, record_ids, confirm=None):
+        if confirm != 'PURGE':
+            raise PeerError('Explicit archive purge requires PURGE confirmation')
+        with self.lock:
+            return self.store.vault.purge(record_ids)
+
+    def _archive_target(self, target):
+        if not isinstance(target,(str,Path)) or not Path(target).is_absolute():
+            raise PeerError('Archive restore requires an explicit absolute target path')
+        target=Path(os.path.abspath(target))
+        for owned in (self.store.bridge,self.store.trash,self.store.private,self.store.secrets):
+            if target == owned or owned in target.parents:
+                raise PeerError('Archive restore target cannot be internal storage')
+        ensure_directory(target.parent)
+        if target.exists() or target.is_symlink():
+            raise PeerError('Restore target already exists; choose a new path')
+        collection_path=None
+        for name,collection in self.collections.items():
+            if collection['root'] and collection['root'] in target.parents:
+                relative=target.relative_to(collection['root']).as_posix()
+                self._path(name,relative)
+                collection_path=(name,relative)
+        return target,collection_path
+
+    def _restore_archive_file(self, record, source, target, *, _intent_id=None):
+        target,collection_path=self._archive_target(target)
+        if not self.store.object_valid(record['digest'],record['size']) and source == self.store.object_path(record['digest']):
+            raise PeerError('Archived bytes are missing or corrupt')
+        if stat_path(source).st_size != record['size'] or digest_file(source,self._cancel) != record['digest']:
+            raise PeerError('Archived bytes are missing or corrupt')
+        if not collection_path:
+            self._publish_archive_file(record,source,target)
+            return {'restored':str(target),'archive_id':record['id'],'version':None}
+        name,relative=collection_path
+        self._register_path(name,relative)
+        immutable=self.store.object_path(record['digest'])
+        if not self.store.object_valid(record['digest'],record['size']):
+            # The downloaded staging file is already quota-accounted. Promote
+            # it instead of requiring another payload allocation for capture.
+            if source.parent!=self.store.staging or not re.fullmatch(r'restore-[0-9a-f]{32}',source.name):
+                raise PeerError('Restore source lacks a durable immutable object')
+            ensure_directory(immutable.parent)
+            replaced=stat_path(immutable).st_size if immutable.exists() else 0
+            self.store.replace(source,immutable)
+            self.store.adjust_usage(-replaced)
+            self.store.register_object(record['digest'],record['size'])
+        source=immutable
+        intent_id=_intent_id or uuid.uuid4().hex
+        with self.store.db:
+            self.store.db.execute('INSERT OR IGNORE INTO vault_restores VALUES(?,?,?,?,?,?)',
+                (intent_id,name,relative,record['digest'],record['size'],canonical({'record':record,'target':str(target)}).decode()))
+            self.store.vault.sync_hold(record['digest'])
+        self.store.fault('archive_restore_intent_committed')
+        try:
+            # A failed NOREPLACE publication rolls back the unobserved version,
+            # its heads and outbox together. The separately committed restore
+            # intent covers a process exit after publication before DB commit.
+            with self.store.db:
+                version=self.store.local_version(name,relative,'file',record['digest'],record['size'],resolve=True,
+                    pending_entry={'kind':'deleted','digest':None,'size':0,'stat':None},_commit=False)
+                self._publish_archive_file(record,source,target)
+                self.store.fault('archive_restore_published')
+                current=self._entry(name,relative,hash_content=True)
+                if not self._same_value(current,version):
+                    raise PeerError('Restore target changed; preserving the new file')
+                self.store.db.execute('DELETE FROM vault_restores WHERE id=?',(intent_id,))
+                self.store.vault.sync_hold(record['digest'])
+                self._finish_apply(version,version['clock'],current)
+        except BaseException:
+            # Retain a recoverable intent only if our complete publication is
+            # present. A competing target is preserved without a claimed edit.
+            try:
+                current=self._entry(name,relative,hash_content=True)
+                ours=current['kind']=='file' and current['digest']==record['digest'] and current['size']==record['size']
+            except (OSError,PeerError):
+                ours=True
+            if not ours:
+                with self.store.db:
+                    self.store.db.execute('DELETE FROM vault_restores WHERE id=?',(intent_id,))
+                    self.store.vault.sync_hold(record['digest'])
+            raise
+        return {'restored':str(target),'archive_id':record['id'],'version':version['id']}
+
+    def _publish_archive_file(self, record, source, target):
+        # A conditional check followed by os.replace can clobber a file created
+        # in the gap. Publish a complete flushed file with an atomic operation
+        # that fails if the destination exists, holding parent directories.
+        guard = self.platform._parent_guard(target) if self.platform else _fallback_parent(target)
+        with guard as parent_fd:
+            temporary=target.parent/('.syncslop-write-'+uuid.uuid4().hex)
+            flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0)
+            descriptor=os.open(temporary if os.name=='nt' or parent_fd is None else temporary.name,
+                flags,0o600,**({} if os.name=='nt' or parent_fd is None else {'dir_fd':parent_fd}))
+            try:
+                with open(source,'rb') as reader,os.fdopen(descriptor,'wb') as output:
+                    self.store.copy_stream(reader,output)
+                    output.flush(); os.fsync(output.fileno())
+                if digest_file(temporary,self._cancel)!=record['digest']:
+                    raise PeerError('Archive changed during restore')
+                if os.name=='nt':
+                    os.rename(temporary,target)  # Windows rename never replaces.
+                elif parent_fd is not None:
+                    _publish_no_replace(temporary.name,target.name,parent_fd)
+                    os.fsync(parent_fd)
+                else:
+                    os.link(temporary,target,follow_symlinks=False)
+                    self.store.fsync_directory(target.parent)
+            finally:
+                if os.name=='nt' or parent_fd is None:
+                    temporary.unlink(missing_ok=True)
+                else:
+                    try:
+                        os.unlink(temporary.name,dir_fd=parent_fd)
+                        os.fsync(parent_fd)
+                    except FileNotFoundError:
+                        pass
+    def _recover_vault_restores(self):
+        with self.lock:
+            for identity,name,relative,digest,size,raw in list(self.store.db.execute('SELECT * FROM vault_restores')):
+                if name not in self.collections or not self.collections[name]['root'] or self.paused[name]:
+                    continue
+                intent=json.loads(raw)
+                record,target=intent['record'],Path(intent['target'])
+                try:
+                    if self._path(name,relative)!=target:
+                        raise PeerError('Restore collection location changed')
+                    current=self._entry(name,relative,hash_content=True)
+                    if current['kind']=='deleted':
+                        self._restore_archive_file(record,self.store.object_path(digest),target,_intent_id=identity)
+                        continue
+                    with self.store.db:
+                        if current['kind']=='file' and current['digest']==digest and current['size']==size:
+                            self.store.local_version(name,relative,'file',digest,size,current['stat'],resolve=True,_commit=False)
+                        # A different file belongs to its creator. No restore
+                        # version is emitted for a publication that never won.
+                        self.store.db.execute('DELETE FROM vault_restores WHERE id=?',(identity,))
+                        self.store.vault.sync_hold(digest)
+                except (OSError,PeerError,ValueError) as error:
+                    self._errors['archive-restore']=type(error).__name__
+
+    def restore_archive(self, record_id, target):
+        with self.lock:
+            record=self.store.vault.get(record_id)
+            return self._restore_archive_file(record,self.store.object_path(record['digest']),target)
+
+    def list_remote_archives(self, peer_id, *, limit=100, offset=0):
+        self._pagination(limit,offset)
+        from peer_transport import PeerClient
+        return PeerClient(self,peer_id).archive_list(limit,offset)
+
+    def restore_remote_archive(self, peer_id, record_id, target):
+        from peer_transport import PeerClient
+        with self.lock:
+            self._archive_target(target)
+        return PeerClient(self,peer_id).archive_restore(record_id,target)
+
+
+@contextmanager
+def _fallback_parent(target):
+    ensure_directory(target.parent)
+    yield None
+
+
+def _publish_no_replace(source, target, parent_fd):
+    """Atomic create on Linux FAT/exFAT and native filesystems, without clobber."""
+    import ctypes
+    import errno
+    import sys
+    if sys.platform.startswith('linux'):
+        libc=ctypes.CDLL(None,use_errno=True)
+        rename=getattr(libc,'renameat2',None)
+        if rename:
+            rename.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+            rename.restype=ctypes.c_int
+            if rename(parent_fd,os.fsencode(source),parent_fd,os.fsencode(target),1)==0:
+                return
+            failure=ctypes.get_errno()
+            if failure not in (errno.ENOSYS,errno.EINVAL,errno.ENOTSUP):
+                raise OSError(failure,os.strerror(failure))
+    try:
+        os.link(source,target,src_dir_fd=parent_fd,dst_dir_fd=parent_fd,follow_symlinks=False)
+    except OSError as error:
+        if error.errno in (errno.EPERM,errno.ENOTSUP,errno.EOPNOTSUPP):
+            raise PeerError('This filesystem does not support atomic no-overwrite restore') from error
+        raise

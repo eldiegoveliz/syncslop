@@ -4,7 +4,7 @@
 <body>
 <header><a class="brand" href="/" aria-label="Syncslop home"><span class="mark">s</span>syncslop</a><span class="private-label">On this device</span></header>
 <div class="shell">
-<nav aria-label="Syncslop pages"><button class="active" data-page="overview">Overview</button><button data-page="folders">Folders</button><button data-page="recovery">Trash &amp; conflicts</button><button data-page="setup">Connect devices</button></nav>
+<nav aria-label="Syncslop pages"><button class="active" data-page="overview" aria-current="page">Overview</button><button data-page="folders">Folders</button><button data-page="recovery">Trash &amp; conflicts</button><button data-page="archives">Archives</button><button data-page="setup">Connect devices</button></nav>
 <main>
 <div id="notice" role="status" hidden></div>
 <div id="signed-out" class="card" hidden><h1>Open Syncslop on this device</h1><p>Use its installed shortcut or the phone app to sign in to these local controls.</p></div>
@@ -28,6 +28,18 @@
 <h2>Deletions awaiting approval</h2><div id="deletion-approvals" class="card"><p>No deletion batches awaiting approval.</p></div>
 <h2>Choose a version</h2><div id="conflicts" class="card"><p>No conflicting files.</p></div>
 <div class="section-row"><h2>Local trash</h2><button id="purge-expired" class="secondary">Clean expired trash</button></div><div id="trash" class="card"><p>No retained files.</p></div><div class="pagination"><button id="trash-prev" class="secondary" disabled>Previous</button><span id="trash-page"></span><button id="trash-next" class="secondary" disabled>Next</button></div>
+</section>
+<section data-panel="archives" hidden>
+<p class="eyebrow">INDEPENDENT VAULT COPIES</p><h1>Archives</h1><p class="intro">Keep every captured version on a chosen device, even after the original changes or is deleted. Select vault destinations in Folders, then allow this source on each destination.</p>
+<div class="note archive-policy"><strong>All versions, kept indefinitely</strong><p>Archives have no automatic expiry. Deleting an original, removing a vault destination, or turning off receiving does not delete stored archives. Only an explicit permanent deletion on the vault removes them. Files deleted before Syncslop sees and captures them cannot be archived.</p></div>
+<div class="card"><h2>Allow archives on this device</h2><p class="muted" id="vault-consent-help">Choose which paired devices may store their versions here. This device needs enough free space and does not need a matching synced folder.</p><form id="vault-sources-form"><fieldset id="vault-source-options" aria-describedby="vault-consent-help"><legend class="sr-only">Devices allowed to deposit archives</legend><p>Loading paired devices…</p></fieldset><button id="save-vault-sources">Save receiving permissions</button></form><p class="muted">Turning receiving off pauses future deposits. Versions already received remain here.</p></div>
+<div class="section-row"><h2>Browse stored versions</h2><button id="archives-refresh" class="secondary">Refresh versions</button></div>
+<div class="card"><label class="archive-location" for="archive-location">Vault device<select id="archive-location"><option value="">This device</option></select></label><p id="archive-location-help" class="muted">Versions stored on this device, from permitted sources.</p><p id="archive-browser-state" class="muted" role="status" aria-live="polite"></p><div id="archives"><p>Open Archives to load stored versions.</p></div></div>
+<div class="pagination" aria-label="Stored version pages"><button id="archives-prev" class="secondary" disabled>Previous</button><span id="archives-page"></span><button id="archives-next" class="secondary" disabled>Next</button></div>
+<div class="section-row"><h2>Versions sent from this device</h2><button id="archive-outbox-refresh" class="secondary">Refresh receipts</button></div>
+<p class="intro archive-intro">A version is archived only after every selected vault confirms receipt. Offline devices, storage errors, and receiving permission can leave a transfer waiting. Pending bytes stay on this device until receipts arrive.</p>
+<p id="archive-outbox-summary" class="muted" role="status" aria-live="polite">Loading receipt counts…</p><div id="archive-outbox" class="card"><p>Open Archives to load receipts.</p></div>
+<div class="pagination" aria-label="Outgoing version pages"><button id="archive-outbox-prev" class="secondary" disabled>Previous</button><span id="archive-outbox-page"></span><button id="archive-outbox-next" class="secondary" disabled>Next</button></div>
 </section>
 <section data-panel="setup" hidden>
 <p class="eyebrow">SET UP ONCE</p><h1>Connect your devices</h1><p class="intro">Pick how your devices can reach each other, then pair them. A VPS is optional.</p>

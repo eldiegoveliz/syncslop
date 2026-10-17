@@ -35,6 +35,7 @@ ACTIONS = {'sync.pause', 'sync.resume', 'trash.restore', 'trash.purge',
            'pairing.create', 'pairing.import', 'pairing.confirm', 'settings.save'}
 ACTIONS.update({'updates.check', 'updates.install', 'updates.stage'})
 ACTIONS.add('sync.retry')
+ACTIONS.update({'archive.restore', 'archive.purge'})
 
 
 def encoded(value):
@@ -314,6 +315,35 @@ class PeerApplication:
                     return self._reply(200, (HERE / name).read_bytes(), content_type=mime)
                 if not self._auth():
                     return self._reply(401, {'error': 'Open Syncslop from its installed shortcut'})
+                if self.path.split('?', 1)[0] in ('/api/archives', '/api/archive-outbox'):
+                    import urllib.parse
+                    try:
+                        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+                        if any(len(values) != 1 for values in query.values()) or set(query) - {'limit', 'offset', 'peer'}:
+                            raise ValueError('Invalid archive page')
+                        limit, offset = int(query.get('limit', ['100'])[0]), int(query.get('offset', ['0'])[0])
+                        if not 1 <= limit <= 100 or not 0 <= offset <= 10000000:
+                            raise ValueError('Invalid archive page')
+                        engine = application.engine
+                        if not engine:
+                            return self._reply(503, {'message': 'Reconnect this device storage to view archives'})
+                        if self.path.split('?', 1)[0] == '/api/archive-outbox':
+                            if 'peer' in query:
+                                raise ValueError('Choose a vault in the archive browser')
+                            value = engine.archive_status(limit=limit, offset=offset)
+                        elif 'peer' in query:
+                            value = engine.list_remote_archives(query['peer'][0], limit=limit, offset=offset)
+                        else:
+                            with engine.lock:
+                                records = engine.list_archives(limit=limit, offset=offset)
+                                total = engine.status(include_records=False)['archive_count']
+                            value = {'records': records, 'total': total, 'limit': limit, 'offset': offset}
+                        return self._reply(200, value)
+                    except (ValueError, TypeError, KeyError) as error:
+                        return self._reply(400, {'message': str(error)[:400]})
+                    except Exception as error:
+                        message = str(error)[:400] if type(error).__module__ == 'peer_store' else 'This vault is unavailable; retry when its device is reachable'
+                        return self._reply(503, {'message': message})
                 if self.path == '/api/status' or self.path.startswith('/api/status?'):
                     import urllib.parse
                     try:
@@ -428,8 +458,9 @@ class PeerApplication:
         value.update({'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None,
             'device_name': self.config.get('device_name') or __import__('socket').gethostname(),
             'syncslop_root': self.config['syncslop_root'],
-            'collections': [{k: v for k, v in collection.items() if k in ('id', 'root', 'excludes')}
+            'collections': [{k: v for k, v in collection.items() if k in ('id', 'root', 'excludes', 'archive_targets')}
                 for collection in self.config.get('collections', [])],
+            'vault_sources': self.config.get('vault_sources', []),
             'network': self.config.get('network', {'choice': 'existing'}),
             'runtime_error': self.error or self.backend_error})
         names = {peer['id']: peer.get('name') for peer in self.config.get('peers', [])}
@@ -547,6 +578,16 @@ class PeerApplication:
             if not self.engine:
                 raise ValueError('Reconnect this device storage to manage trash')
             return self.engine.restore_trash(args['id'], args.get('target'))
+        if action == 'archive.restore':
+            if not self.engine:
+                raise ValueError('Reconnect this device storage to restore archives')
+            if args.get('peer'):
+                return self.engine.restore_remote_archive(args['peer'], args['id'], args['target'])
+            return self.engine.restore_archive(args['id'], args['target'])
+        if action == 'archive.purge':
+            if not self.engine:
+                raise ValueError('Reconnect this device storage to manage archives')
+            return self.engine.purge_archives(args.get('record_ids'), confirm=args.get('confirm'))
         if action == 'trash.purge':
             if not self.engine:
                 raise ValueError('Reconnect this device storage to manage trash')
