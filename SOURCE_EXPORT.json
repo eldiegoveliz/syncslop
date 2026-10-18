@@ -358,9 +358,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route"
       ],
-      "export_sha256": "2f1267bb2cb091ac64e47c4b2ed663405b77b3c15c979e3e3aa3daa12e9d6ec7",
+      "export_sha256": "b6da66b8bf78e4aeb45f49e7bfb119c4345a3a16cda5726bd8420cd83d62d577",
       "origin": "reviewed-new-source",
       "path": "docs/updates.md",
       "source_sha256": "2f1267bb2cb091ac64e47c4b2ed663405b77b3c15c979e3e3aa3daa12e9d6ec7"
@@ -418,9 +419,10 @@
         "Transfer native installer configuration through isolated private UTF-8 files and verify setup earlier",
         "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics",
         "Isolate native installer inbox modules and compare actual PowerShell parent environments",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route"
       ],
-      "export_sha256": "efc651f776c129d943da5eeeb5ee4ebfa2b0c03e4cb3f43920ba90980f0ba2fc",
+      "export_sha256": "6c4fc13a8c723f759e494ed7291bb4c44e54c904e8ae273d0f55165b9e97f381",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"

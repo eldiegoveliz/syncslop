@@ -266,7 +266,7 @@ for path in source.glob('*.json'):
 if len(releases)>1:
     raise ValueError('Choose one signed engine in the initial Windows kit')
 inputs={}
-if releases:
+if releases and not (root/'peer-updates.json').exists():
     metadata,release=releases[0]
     inputs={'bundle_path':source/release['bundle_name'],'metadata_path':metadata}
 peer_installer.adopt_windows(root,Path(sys.argv[2]),reviewed_source=True,**inputs)

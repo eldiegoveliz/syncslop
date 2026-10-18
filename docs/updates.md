@@ -21,6 +21,12 @@ TLS wheels. `syncslop-source.tar.gz` contains the corresponding source and build
 scripts for all devices. `syncslop-agent.zip`, `syncslop-web.zip`, and
 `syncslop-install-laptop` support existing dashboard deployments.
 
+The Windows ZIP bootstraps a new installation. To update an existing signed
+Windows installation, open its local page, choose **Updates**, and upload
+`syncslop-linux.json` followed by `syncslop-linux.zip` from the new release.
+This portable engine update uses the existing Windows runtime and trust pin.
+Rerunning the original bootstrap keeps the active signed release in place.
+
 ## Verify a download
 
 1. Obtain the release public key through a channel you trust independently.
