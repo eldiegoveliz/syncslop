@@ -657,7 +657,7 @@ class PeerEngine(VaultEngineMixin):
                         # Deletions are considered only after a complete inventory.
                         # Interrupted first discovery therefore cannot delete data.
                         query=('SELECT path FROM (SELECT path FROM installed WHERE collection=? '
-                            'UNION SELECT path FROM vault_discovery WHERE collection=?)'
+                            'UNION SELECT path FROM vault_discovery WHERE collection=?) WHERE 1=1'
                             if value['mode']=='vault' else 'SELECT path FROM installed WHERE collection=?')
                         arguments=[name,name] if value['mode']=='vault' else [name]
                         if scan['prefixes']:

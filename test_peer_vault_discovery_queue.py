@@ -51,6 +51,27 @@ def configure_direct(lab, targets=('b',)):
 
 
 class VaultDiscoveryQueueTests(unittest.TestCase):
+    def test_targeted_deletion_sweep_stays_within_requested_prefix(self):
+        with laboratory() as lab:
+            source=configure_direct(lab)
+            first=lab.write('a','album/photo.jpg',b'first')
+            other=lab.write('a','album-other/photo.jpg',b'other')
+            source.scan_complete()
+            first.unlink()
+            other.unlink()
+            with source_reads(lab.file('a','')) as reads:
+                source.scan_once('shared',paths=['album'],max_entries=100)
+                while source.progress['shared']['phase']!='idle':
+                    source.scan_once('shared',max_entries=100)
+                rows={row['path']:row for row in source.archive_status()['discovery_records']}
+                self.assertEqual(rows['album/photo.jpg']['state'],'source_unavailable')
+                self.assertEqual(rows['album-other/photo.jpg']['state'],'pending')
+                source.scan_once('shared',paths=['album-other/photo.jpg'],max_entries=100)
+                while source.progress['shared']['phase']!='idle':
+                    source.scan_once('shared',max_entries=100)
+                self.assertEqual(source.archive_status()['discovery_unavailable_count'],2)
+                self.assertEqual(reads['bytes'],0)
+
     def test_offline_discovery_and_restart_walk_never_open_original_payloads(self):
         with laboratory() as lab:
             source=configure_direct(lab)
