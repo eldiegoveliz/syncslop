@@ -47,11 +47,53 @@ def verify_browser(test_peer_app, executable):
                 second.locator("#folders").get_by_role("button", name="Pause", exact=True).click()
                 second.locator("#folders").get_by_role("button", name="Resume", exact=True).wait_for()
                 (left.files / "browser-paused.txt").write_bytes(b"browser pause preserved bytes")
-                test_peer_app.eventually(lambda: any(p["pending"] for p in left.status()["peers"].values()),
+                test_peer_app.eventually(lambda: any(p["pending"] for p in left.status()["peers"].values()) or right.status()["pending_apply"],
                                          description="browser paused pending bytes")
                 assert not (right.files / "browser-paused.txt").exists()
                 second.locator("#folders").get_by_role("button", name="Resume", exact=True).click()
                 fixture.wait_bytes(right, "browser-paused.txt", b"browser pause preserved bytes")
+                first.locator('[data-page="folders"]').click()
+                first.get_by_label('Folder use', exact=True).select_option('vault')
+                first.get_by_label('Keep a sender bridge copy', exact=True).uncheck()
+                first.locator('#folders fieldset input').check()
+                first.get_by_role('button', name='Save folder settings', exact=True).click()
+                test_peer_app.eventually(lambda: left.status()['collections'][0].get('sender_bridge') is False,
+                                         description='browser saves direct vault mode')
+                direct_bytes = b'photo sent directly through browser-selected vault mode'
+                (left.files / 'direct-browser.jpg').write_bytes(direct_bytes)
+                test_peer_app.eventually(lambda: any(record['path']=='direct-browser.jpg' for record in left.status().get('archive_discovery',[])),
+                                         description='photo queued before vault permits preparation')
+                first.locator('[data-page="archives"]').click()
+                first.locator('#archive-discovery').get_by_text('direct-browser.jpg',exact=True).wait_for()
+                right.action('settings.save', {'vault_sources': [left.status()['device_id']]})
+                def direct_record():
+                    status, result, _ = right.request('GET', '/api/archives')
+                    return next((record for record in result.get('records', [])
+                                 if record['path'] == 'direct-browser.jpg'), None) if status == 200 else None
+                test_peer_app.eventually(direct_record, description='browser-selected direct photo reaches vault')
+                assert not (right.files / 'direct-browser.jpg').exists()
+                second.locator('[data-page="archives"]').click()
+                record_card=second.locator('#archives article').filter(has=second.get_by_role('heading',name='direct-browser.jpg',exact=True))
+                record_card.get_by_role('button',name='Check file integrity',exact=True).click()
+                second.get_by_text('File check finished. Review its integrity status.',exact=True).wait_for()
+                assert direct_record()['integrity']=='verified'
+                first.locator('[data-page="overview"]').click()
+                # Exercise the shipped renderer with a blocked first inventory,
+                # even when the global runtime error and peer queues are empty.
+                first.evaluate("""() => {
+                    const status = structuredClone(latest);
+                    status.runtime_error = null;
+                    status.local_errors = {'scan:photos': 'Storage budget exceeded'};
+                    status.progress[status.collections[0].id] = {
+                        phase: 'blocked', scanned: 12, blocked_count: 1,
+                        blocked_path: 'photo.jpg', error: 'Storage budget exceeded'
+                    };
+                    render(status);
+                    if (document.querySelector('#sync-state').textContent !== 'Sync needs attention')
+                        throw new Error('Blocked discovery reported completion');
+                    if (!document.querySelector('#folders').textContent.includes('photo.jpg'))
+                        throw new Error('Blocked photo is missing from folder status');
+                }""")
                 for page in pages:
                     page.set_viewport_size({"width": 390, "height": 844})
                     assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1")
@@ -59,7 +101,10 @@ def verify_browser(test_peer_app, executable):
             finally:
                 browser.close()
         return {"dashboard_javascript": True, "browser_pairing": True,
-                "native_watched_transfer": True, "browser_pause_resume": True, "mobile_overflow": False}
+                "native_watched_transfer": True, "browser_pause_resume": True,
+                "direct_vault_selection_and_transfer": True, "blocked_discovery_status": True,
+                "metadata_queue_visible": True, "explicit_integrity_check": True,
+                "mobile_overflow": False}
     finally:
         fixture.tearDown()
 

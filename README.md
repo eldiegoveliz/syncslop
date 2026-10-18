@@ -25,6 +25,14 @@ Files deleted after they have been captured locally are recoverable in local
 trash for 30 days. This includes manual deletions. Independent edits become
 conflicts for review. Large deletion batches wait for approval.
 
+For longer history, select paired devices as vaults for a folder. Each selected
+vault keeps every captured version indefinitely, independently of ordinary
+sync and source deletion. Pending archive copies stay queued through restarts
+and trash expiry until the selected vaults receive them. A vault can retain
+history without syncing that folder. Use the local **Archives** page to check
+per-device receipts, restore a version, or explicitly purge local archives.
+Read [keep file history on another device](docs/vaults.md) for setup and recovery.
+
 The earlier coordinator/SFTP alpha remains available for existing installations.
 Keep its folders and state separate while testing the standalone peer.
 
@@ -72,6 +80,9 @@ configuration, key, and payload in disposable directories. See
 [Build and verify the alpha](docs/build.md) for signed bundles and Android builds.
 The [file lifecycle check](docs/testing.md) automatically exercises creation,
 deletion, local trash recovery, and 30-day expiry using disposable test folders.
+The peer vault check in that guide also verifies two real network destinations,
+offline delivery, preserved versions, and recovery after the source's old bytes
+have been collected.
 
 The source is distributed under the [MIT license](LICENSE). See [NOTICE](NOTICE)
 for provenance and external build inputs. Syncslop is a separate project from

@@ -18,7 +18,7 @@ import time
 import uuid
 from collections import deque
 
-from peer_store import (CHUNK_BYTES, PeerError, PeerStore, canonical,
+from peer_store import (CHUNK_BYTES, MAX_VERSIONS, PeerError, PeerStore, VaultEngineMixin, canonical,
                         digest_file, ensure_directory, identifier,
                         relative_path, stat_key)
 
@@ -33,7 +33,15 @@ def _platform_default():
         return None
 
 
-class PeerEngine:
+class _CollectionCancellation:
+    def __init__(self, engine, collection):
+        self.engine,self.collection=engine,collection
+
+    def is_set(self):
+        return self.engine._cancel.is_set() or self.engine.paused[self.collection]
+
+
+class PeerEngine(VaultEngineMixin):
     def __init__(self, config, *, platform=None, fault_hook=None):
         self.store=None
         try:
@@ -44,7 +52,7 @@ class PeerEngine:
             raise
 
     def _initialize(self, config, *, platform=None, fault_hook=None):
-        if config.get('version',1) != 1 or config.get('mode','device') not in ('device','relay'):
+        if config.get('version',1) not in (1,2) or config.get('mode','device') not in ('device','relay'):
             raise PeerError('Unsupported peer configuration')
         self.config = dict(config)
         self.mode = config.get('mode','device')
@@ -52,12 +60,16 @@ class PeerEngine:
         self.store = PeerStore(config,platform=self.platform,fault_hook=fault_hook)
         self.device_id = self.store.device_id
         self.lock = self.store.mutex
+        # Local observations and filesystem publication must stay ordered even
+        # when slow I/O releases the metadata mutex for HTTP and controls.
+        self._filesystem_lock = threading.RLock()
         self.collections = {}
         self.progress = {}
         self._scans = {}
         self._scan_cursor=0
         self._watcher = None
         self._errors = {}
+        self._local_errors = {}
         self._retry = {}
         self._capabilities={}
         self._servers = []
@@ -75,6 +87,9 @@ class PeerEngine:
                 PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS path_names(collection TEXT,folded TEXT,path TEXT,
                 PRIMARY KEY(collection,folded));
+            CREATE TABLE IF NOT EXISTS vault_discovery(collection TEXT,path TEXT,value TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending',error TEXT,attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS held_versions(id TEXT PRIMARY KEY,batch TEXT,collection TEXT,path TEXT);
             CREATE INDEX IF NOT EXISTS held_deletion_status ON held_deletions(status);
             CREATE INDEX IF NOT EXISTS held_version_paths ON held_versions(collection,path);
@@ -109,6 +124,12 @@ class PeerEngine:
             collection = identifier(value['id'],'collection ID')
             if collection in self.collections:
                 raise PeerError('Duplicate collection ID')
+            collection_mode=value.get('mode','sync')
+            sender_bridge=value.get('sender_bridge',True)
+            if collection_mode not in ('sync','vault'):
+                raise PeerError('Collection mode must be sync or vault')
+            if type(sender_bridge) is not bool or collection_mode=='sync' and not sender_bridge:
+                raise PeerError('Only vault collections may disable the sender bridge')
             root = None if self.mode == 'relay' and not value.get('root') else Path(os.path.abspath(value['root']))
             binding_key='collection_root:'+collection
             row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',(binding_key,)).fetchone()
@@ -144,6 +165,7 @@ class PeerEngine:
                 raise PeerError('Invalid collection excludes')
             internal = self.store.root.relative_to(root).as_posix() if root and root in self.store.root.parents else None
             self.collections[collection] = {'id':collection,'root':root,'excludes':tuple(excludes),
+                'mode':collection_mode,'sender_bridge':sender_bridge,
                 'internal':internal,'identity':stat_key(stat_path(root))[:2] if root else None,
                 'secure':self.platform.SecureRoot(root) if root and self.platform and hasattr(self.platform,'SecureRoot') else None}
             if moved:
@@ -158,8 +180,6 @@ class PeerEngine:
             row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',('capabilities:'+peer,)).fetchone()
             if row:
                 self._capabilities[peer]=json.loads(row[0])
-        if not self.collections:
-            raise PeerError('At least one collection is required')
         with self.store.db:
             for collection in rebinds:
                 # A deliberately configured new location is an initial merge.
@@ -171,6 +191,8 @@ class PeerEngine:
                     self.store.refresh_path(collection,path)
             self.store.db.executemany('INSERT OR REPLACE INTO metadata VALUES(?,?)',bindings)
         self._recover_intents()
+        self._recover_vault_restores()
+        self.store.vault.backfill()
 
     def __enter__(self):
         return self
@@ -194,7 +216,7 @@ class PeerEngine:
             server.close()
         if self._watcher:
             self._watcher.close()
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             for name in list(self._scans):
                 self._close_scan(name)
             self.store.close()
@@ -208,6 +230,9 @@ class PeerEngine:
         if root and (root.is_symlink() or stat_key(stat_path(root))[:2] != result['identity']):
             raise PeerError('Collection root was replaced')
         return result
+
+    def sync_collections(self):
+        return {name for name,value in self.collections.items() if value['mode']=='sync'}
 
     def _excluded(self, collection, relative):
         value = self._collection(collection)
@@ -250,7 +275,7 @@ class PeerEngine:
             raise PeerError('Target is a symlink')
         return result
 
-    def _entry(self, collection, relative, *, hash_content=False):
+    def _entry(self, collection, relative, *, hash_content=False, cancellation=None):
         target = self._path(collection,relative)
         try:
             item = stat_path(target)
@@ -264,21 +289,23 @@ class PeerEngine:
             raise PeerError('Special files are unsupported')
         digest = None
         if hash_content:
-            secure = self._collection(collection)['secure']
-            if secure:
-                value = hashlib.sha256()
-                with secure.open_read(relative) as stream:
-                    if stat_key(stat_read(stream)) != stat_key(item):
-                        raise PeerError('File changed before checking precondition')
-                    for chunk in iter(lambda:stream.read(CHUNK_BYTES),b''):
-                        if self._cancel.is_set():
-                            raise PeerError('Operation cancelled; saved work remains pending')
-                        value.update(chunk)
-                    if stat_key(stat_read(stream)) != stat_key(item):
-                        raise PeerError('File changed while checking precondition')
-                digest = value.hexdigest()
-            else:
-                digest = digest_file(target,self._cancel)
+            cancellation=cancellation or self._cancel
+            with self.store.unlocked_io():
+                secure = self._collection(collection)['secure']
+                if secure:
+                    value = hashlib.sha256()
+                    with secure.open_read(relative) as stream:
+                        if stat_key(stat_read(stream)) != stat_key(item):
+                            raise PeerError('File changed before checking precondition')
+                        for chunk in iter(lambda:stream.read(CHUNK_BYTES),b''):
+                            if cancellation.is_set():
+                                raise PeerError('Operation cancelled; saved work remains pending')
+                            value.update(chunk)
+                        if stat_key(stat_read(stream)) != stat_key(item):
+                            raise PeerError('File changed while checking precondition')
+                    digest = value.hexdigest()
+                else:
+                    digest = digest_file(target,cancellation)
         if hash_content and stat_key(stat_path(target)) != stat_key(item):
             raise PeerError('File changed while checking precondition')
         return {'kind':'file','digest':digest,'size':item.st_size,'stat':stat_key(item)}
@@ -328,6 +355,8 @@ class PeerEngine:
                             queue.append((child,False))
 
     def _observe(self, collection, relative, item=None):
+        if self._collection(collection)['mode']=='vault':
+            return self._observe_vault(collection,relative)
         baseline = self.store.installed(collection,relative)
         current = self._entry(collection,relative)
         if current['kind'] == 'deleted':
@@ -362,6 +391,201 @@ class PeerEngine:
             self.store.local_version(collection,relative,'directory',stat_identity=current['stat'])
         return True
 
+    def _observe_vault(self, collection, relative):
+        value=self._collection(collection)
+        if not value['sender_bridge']:
+            return self._discover_vault_source(collection,relative)
+        current=self._entry(collection,relative)
+        discovery=self.store.db.execute('SELECT value FROM vault_discovery WHERE collection=? AND path=?',
+            (collection,relative)).fetchone()
+        discovery_identity=discovery[0] if discovery else None
+        # Archives retain file versions independently of live folder entries.
+        # A removed file or directory never creates a sync tombstone or head.
+        if current['kind']!='file':
+            if discovery_identity:
+                self._unavailable_discovery(collection,relative,discovery_identity,
+                    'Discovered archive source is missing or is no longer a regular file')
+            return False
+        self._register_path(collection,relative)
+        baseline=self.store.vault.local_source(collection,relative)
+        descriptor=self.store.vault.source_file(baseline['id']) if baseline else None
+        same_binding=bool(descriptor and descriptor['root']==str(value['root'])
+            and descriptor['root_identity']==value['identity'])
+        bridged=value['sender_bridge']
+        materialized=bool(baseline and self.store.object_valid(baseline['digest'],baseline['size'],verify=False))
+        if baseline and same_binding and baseline['stat']==current['stat']:
+            if (not bridged and (not descriptor['bridged'] or materialized)
+                    or bridged and descriptor['bridged'] and materialized):
+                if discovery_identity:
+                    self.store.vault.refresh_source(baseline['id'],current['stat'],
+                        discovery_identity=discovery_identity)
+                return False
+        if bridged and (not baseline or not materialized):
+            digest,size,identity=self.store.capture(self._path(collection,relative),
+                secure_root=value['secure'],relative=relative)
+        else:
+            inspected=self._entry(collection,relative,hash_content=True,
+                cancellation=_CollectionCancellation(self,collection))
+            digest,size,identity=inspected['digest'],inspected['size'],inspected['stat']
+            if bridged and (not baseline or digest!=baseline['digest'] or size!=baseline['size']):
+                digest,size,identity=self.store.capture(self._path(collection,relative),
+                    secure_root=value['secure'],relative=relative)
+        if self.paused[collection] or self._cancel.is_set():
+            raise PeerError('Operation cancelled; local change remains pending')
+        if baseline and same_binding and (baseline['digest'],baseline['size'])==(digest,size):
+            source_bridge=True if bridged else False if descriptor['bridged'] and not materialized else None
+            self.store.vault.refresh_source(baseline['id'],identity,bridged=source_bridge,
+                discovery_identity=discovery_identity)
+            return False
+        self.store.vault.capture_source(collection,relative,digest,size,identity,self._path(collection,relative),
+            bridged=bridged,root_path=str(value['root']),root_identity=value['identity'],
+            discovery_identity=discovery_identity)
+        return True
+
+    def _discover_vault_source(self, collection, relative):
+        """Remember an original's metadata without opening its payload."""
+        value=self._collection(collection)
+        current=self._entry(collection,relative)
+        row=self.store.db.execute('SELECT value,state FROM vault_discovery WHERE collection=? AND path=?',
+            (collection,relative)).fetchone()
+        if current['kind']!='file':
+            if row:
+                self._unavailable_discovery(collection,relative,row[0],
+                    'Discovered archive source is missing or is no longer a regular file')
+            return False
+        self._register_path(collection,relative)
+        baseline=self.store.vault.local_source(collection,relative)
+        descriptor=self.store.vault.source_file(baseline['id']) if baseline else None
+        same_binding=bool(descriptor and descriptor['root']==str(value['root'])
+            and descriptor['root_identity']==value['identity'])
+        if baseline and same_binding and baseline['stat']==current['stat']:
+            materialized=self.store.object_valid(baseline['digest'],baseline['size'],verify=False)
+            if row or descriptor['bridged'] and not materialized:
+                # Restoring an already captured identity needs no payload read.
+                # Clear an obsolete discovery in the same durable transition.
+                self.store.vault.refresh_source(baseline['id'],current['stat'],
+                    bridged=False if descriptor['bridged'] and not materialized else None,
+                    discovery_identity=row[0] if row else None)
+            return False
+        metadata=canonical({'root':str(value['root']),'root_identity':value['identity'],
+            'stat':current['stat'],'size':current['size']}).decode()
+        if row and row[0]==metadata and row[1]=='pending':
+            return False
+        with self.store.db:
+            self.store.db.execute('''INSERT INTO vault_discovery(collection,path,value,state,error,attempts)
+                VALUES(?,?,?,'pending',NULL,0) ON CONFLICT(collection,path) DO UPDATE SET
+                value=excluded.value,state='pending',error=NULL,
+                attempts=CASE WHEN vault_discovery.value=excluded.value THEN vault_discovery.attempts ELSE 0 END''',
+                (collection,relative,metadata))
+        return True
+
+    def _unavailable_discovery(self, collection, path, identity, message):
+        with self.store.db:
+            self.store.db.execute('''UPDATE vault_discovery SET state='source_unavailable',error=?
+                WHERE collection=? AND path=? AND value=?''',(message[:400],collection,path,identity))
+
+    def _vault_discovery_status(self, *, limit=100, offset=0, include_records=True, peer=None):
+        eligible=[name for name,value in self.collections.items() if value['mode']=='vault'
+            and (peer is None or peer in self.store.vault.targets.get(name,()))]
+        clause='collection IN ('+(','.join('?' for _ in eligible) or 'NULL')+')'
+        total,unavailable=self.store.db.execute('''SELECT count(*),coalesce(sum(state='source_unavailable'),0)
+            FROM vault_discovery WHERE '''+clause,eligible).fetchone()
+        targets={}
+        for collection,count in self.store.db.execute(
+                'SELECT collection,count(*) FROM vault_discovery WHERE '+clause+' GROUP BY collection',eligible):
+            for target in self.store.vault.targets.get(collection,()):
+                targets[target]=targets.get(target,0)+count
+        records=[]
+        if include_records:
+            for collection,path,raw,state,error in self.store.db.execute(
+                    'SELECT collection,path,value,state,error FROM vault_discovery WHERE '+clause+
+                    ' ORDER BY collection,path LIMIT ? OFFSET ?',(*eligible,limit,offset)):
+                metadata=json.loads(raw)
+                records.append({'collection':collection,'path':path,'size':metadata['size'],
+                    'stat':metadata['stat'],'state':'paused' if self.paused[collection] else state,
+                    'source_available':state!='source_unavailable','error':error})
+        return {'discovery_pending_count':total,'discovery_unavailable_count':unavailable,
+            'discovery_records':records,'discovery_total':total,'targets_pending':targets}
+
+    def archive_status(self, *, limit=100, offset=0, include_records=True):
+        self._pagination(limit,offset)
+        with self.lock:
+            result=super().archive_status(limit=limit,offset=offset,include_records=include_records)
+            discovery=self._vault_discovery_status(limit=limit,offset=offset,include_records=include_records)
+            for target,count in discovery.pop('targets_pending').items():
+                result['targets_pending'][target]=result['targets_pending'].get(target,0)+count
+            result['pending_count']+=discovery['discovery_pending_count']
+            result.update(discovery)
+            return result
+
+    def prepare_vault_sources(self, peer, *, max_entries=64):
+        """Hash a bounded queue batch after an authenticated vault accepts it.
+
+        Discovery and watcher recovery use metadata only. This is the sole
+        direct-source hashing phase; its journal serves every selected vault.
+        """
+        if type(max_entries) is not int or not 1<=max_entries<=1000:
+            raise PeerError('Invalid archive preparation budget')
+        if peer not in self.store.peers:
+            raise PeerError('Unknown paired peer')
+        prepared,refreshed,unavailable,checked_bytes=0,0,0,0
+        with self._filesystem_lock,self.lock:
+            eligible=[name for name,value in self.collections.items() if value['mode']=='vault'
+                and not value['sender_bridge'] and not self.paused[name]
+                and peer in self.store.vault.targets.get(name,())]
+            query='''SELECT collection,path,value FROM vault_discovery WHERE collection IN ('''+(
+                ','.join('?' for _ in eligible) or 'NULL')+') ORDER BY attempts,collection,path LIMIT ?'
+            rows=list(self.store.db.execute(query,(*eligible,max_entries)))
+            for collection,path,identity in rows:
+                if self._cancel.is_set():
+                    break
+                if self.paused[collection]:
+                    continue
+                with self.store.db:
+                    self.store.db.execute('''UPDATE vault_discovery SET attempts=attempts+1
+                        WHERE collection=? AND path=? AND value=?''',(collection,path,identity))
+                try:
+                    self._discover_vault_source(collection,path)
+                    row=self.store.db.execute('SELECT value,state FROM vault_discovery WHERE collection=? AND path=?',
+                        (collection,path)).fetchone()
+                    if not row:
+                        refreshed+=1
+                        continue
+                    identity=row[0]
+                    if row[1]=='source_unavailable':
+                        unavailable+=1
+                        continue
+                    value=self._collection(collection)
+                    inspected=self._entry(collection,path,hash_content=True,
+                        cancellation=_CollectionCancellation(self,collection))
+                    if inspected['kind']!='file':
+                        raise PeerError('Discovered archive source is missing or is no longer a regular file')
+                    checked_bytes+=inspected['size']
+                    if self.paused[collection] or self._cancel.is_set():
+                        break
+                    baseline=self.store.vault.local_source(collection,path)
+                    descriptor=self.store.vault.source_file(baseline['id']) if baseline else None
+                    same_binding=bool(descriptor and descriptor['root']==str(value['root'])
+                        and descriptor['root_identity']==value['identity'])
+                    if baseline and same_binding and (baseline['digest'],baseline['size'])==(
+                            inspected['digest'],inspected['size']):
+                        self.store.vault.refresh_source(baseline['id'],inspected['stat'],
+                            bridged=False,discovery_identity=identity)
+                        refreshed+=1
+                    else:
+                        self.store.vault.capture_source(collection,path,inspected['digest'],inspected['size'],
+                            inspected['stat'],self._path(collection,path),bridged=False,
+                            root_path=str(value['root']),root_identity=value['identity'],discovery_identity=identity)
+                        prepared+=1
+                except (OSError,PeerError,ValueError,RuntimeError) as error:
+                    if self.paused[collection] or self._cancel.is_set():
+                        break
+                    self._unavailable_discovery(collection,path,identity,str(error))
+                    unavailable+=1
+            pending=self._vault_discovery_status(include_records=False,peer=peer)['discovery_pending_count']
+        return {'prepared':prepared,'refreshed':refreshed,'unavailable':unavailable,
+            'checked_bytes':checked_bytes,'pending':pending}
+
     def _register_path(self, collection, path):
         for index in range(1,len(path.split('/'))+1):
             prefix='/'.join(path.split('/')[:index])
@@ -374,7 +598,7 @@ class PeerEngine:
     def scan_once(self, collection=None, paths=None, max_entries=2000):
         if type(max_entries) is not int or not 1 <= max_entries <= 100000:
             raise PeerError('Invalid scan budget')
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             selected = [collection] if collection else list(self.collections)
             if collection is None and paths is None:
                 working=[name for name in selected if name in self._scans or self.progress[name]['phase']=='not-scanned']
@@ -398,9 +622,14 @@ class PeerEngine:
                     self.progress[name] = {'phase':'scanning','scanned':0,'changed':0}
                 scan = self._scans[name]
                 while remaining:
+                    if self.paused[name]:
+                        self.progress[name]['phase']='paused'
+                        break
                     if 'sweep' in scan:
                         try:
-                            relative=next(scan['sweep'])[0]
+                            if 'pending' not in scan:
+                                scan['pending']=(next(scan['sweep'])[0],None)
+                            relative=scan['pending'][0]
                         except StopIteration:
                             self.progress[name]['phase']='idle'
                             with self.store.db:
@@ -410,20 +639,27 @@ class PeerEngine:
                             break
                         remaining-=1
                         if relative in scan['seen'] or self._excluded(name,relative):
+                            scan.pop('pending')
                             continue
                         prefixes=scan['prefixes']
                         if prefixes and not any(relative==prefix or relative.startswith(prefix+'/') for prefix in prefixes):
+                            scan.pop('pending')
                             continue
-                        if self._observe(name,relative):
+                        if self._scan_observe(name,relative):
                             self.progress[name]['changed']+=1
+                        scan.pop('pending')
                         continue
                     try:
-                        relative,item = next(scan['iterator'])
+                        if 'pending' not in scan:
+                            scan['pending']=next(scan['iterator'])
+                        relative,item = scan['pending']
                     except StopIteration:
                         # Deletions are considered only after a complete inventory.
                         # Interrupted first discovery therefore cannot delete data.
-                        query='SELECT path FROM installed WHERE collection=?'
-                        arguments=[name]
+                        query=('SELECT path FROM (SELECT path FROM installed WHERE collection=? '
+                            'UNION SELECT path FROM vault_discovery WHERE collection=?) WHERE 1=1'
+                            if value['mode']=='vault' else 'SELECT path FROM installed WHERE collection=?')
+                        arguments=[name,name] if value['mode']=='vault' else [name]
                         if scan['prefixes']:
                             query+=' AND ('+' OR '.join('(path=? OR (path>=? AND path<?))' for p in scan['prefixes'])+')'
                             for prefix in scan['prefixes']:
@@ -436,20 +672,39 @@ class PeerEngine:
                     folded = relative.casefold()
                     if folded in scan['folded'] and scan['folded'][folded] != relative:
                         raise PeerError('Case-colliding paths require explicit renaming')
+                    if stat.S_ISREG(item.st_mode) or stat.S_ISDIR(item.st_mode):
+                        if self._scan_observe(name,relative,item):
+                            self.progress[name]['changed'] += 1
                     scan['folded'][folded] = relative
                     scan['seen'].add(relative)
                     self.progress[name]['scanned'] += 1
-                    if stat.S_ISREG(item.st_mode) or stat.S_ISDIR(item.st_mode):
-                        if self._observe(name,relative,item):
-                            self.progress[name]['changed'] += 1
+                    scan.pop('pending')
                     remaining -= 1
                 if not remaining:
                     break
             return {name:dict(self.progress[name]) for name in selected}
 
+    def _scan_observe(self, collection, relative, item=None):
+        try:
+            changed=self._observe(collection,relative,item)
+        except (OSError,PeerError,ValueError,RuntimeError) as error:
+            if self.paused[collection]:
+                self.progress[collection]['phase']='paused'
+                raise
+            message=str(error)[:400]
+            self.progress[collection].update(phase='blocked',blocked_path=relative,
+                blocked_count=1,error=message)
+            self._local_errors['scan:'+collection]=message
+            raise
+        self.progress[collection]['phase']='paused' if self.paused[collection] else 'scanning'
+        for key in ('blocked_path','blocked_count','error'):
+            self.progress[collection].pop(key,None)
+        self._local_errors.pop('scan:'+collection,None)
+        return changed
+
     def scan_complete(self, collection=None, *, max_entries=2000):
         """Explicit full inventory convenience; the daemon uses bounded batches."""
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             for name in ([collection] if collection else self.collections):
                 self._collection(name)
                 if self.mode=='relay' or self.paused[name]:
@@ -472,7 +727,7 @@ class PeerEngine:
             self._watcher = self.platform.watch(roots)
         return self._watcher
 
-    def process_events(self, timeout=0, max_entries=2000):
+    def process_events(self, timeout=0, max_entries=2000, *, scan=True):
         watcher = self.start_watching()
         if watcher is None:
             return {}
@@ -487,7 +742,7 @@ class PeerEngine:
                 gaps.add(name)
             elif not self._excluded(name,event.path):
                 grouped.setdefault(name,set()).add(event.path)
-        with self.lock,self.store.db:
+        with self._filesystem_lock,self.lock,self.store.db:
             for name in gaps:
                 self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',(name,'',time.time_ns()))
             for name,paths in grouped.items():
@@ -496,9 +751,10 @@ class PeerEngine:
         output = {}
         for name in self.collections:
             if name in self._scans:
-                output[name]=self.scan_once(name,max_entries=max_entries)[name]
+                output[name]=(self.scan_once(name,max_entries=max_entries)[name] if scan
+                    else dict(self.progress[name]))
                 continue
-            with self.lock:
+            with self._filesystem_lock,self.lock:
                 dirty=list(self.store.db.execute('SELECT path,epoch FROM dirty_paths WHERE collection=? LIMIT 128',(name,)))
                 if not dirty:
                     continue
@@ -508,7 +764,8 @@ class PeerEngine:
                 self._scans[name]={'iterator':iter(self._walk(name,paths)),'seen':set(),'folded':{},
                                   'prefixes':tuple(paths) if paths else None,'dirty_snapshot':dirty}
                 self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
-            output[name]=self.scan_once(name,max_entries=max_entries)[name]
+            output[name]=(self.scan_once(name,max_entries=max_entries)[name] if scan
+                else dict(self.progress[name]))
         return output
 
     def _same_value(self, left, right):
@@ -527,9 +784,9 @@ class PeerEngine:
         self.store.fault('apply_committed')
 
     def _recover_intents(self):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             for identity,collection,path,raw in list(self.store.db.execute('SELECT * FROM apply_intents')):
-                if collection not in self.collections or not self.collections[collection]['root'] or self.paused[collection]:
+                if collection not in self.sync_collections() or not self.collections[collection]['root'] or self.paused[collection]:
                     continue
                 intent = json.loads(raw)
                 version = intent['version']
@@ -553,6 +810,8 @@ class PeerEngine:
             raise PeerError('Pending version has missing or corrupt content')
         baseline = self.store.installed(collection,path)
         current = self._entry(collection,path,hash_content=True)
+        if self.paused[collection]:
+            return False
         if self._same_value(current,version):
             self._finish_apply(version,clock,current)
             return True
@@ -570,11 +829,15 @@ class PeerEngine:
         try:
             if version['kind'] == 'file':
                 temporary = target.parent / ('.syncslop-apply-'+version['id']+'-'+uuid.uuid4().hex)
-                with open(self.store.object_path(version['digest']),'rb') as source,open(temporary,'xb') as output:
-                    self.store.copy_stream(source,output)
-                    output.flush()
-                    os.fsync(output.fileno())
+                source_path=self.store.object_path(version['digest'])
+                with self.store.unlocked_io():
+                    with open(source_path,'rb') as source,open(temporary,'xb') as output:
+                        self.store.copy_stream(source,output)
+                        output.flush()
+                        os.fsync(output.fileno())
                 self.store.fault('apply_staged')
+                if self.paused[collection]:
+                    return False
                 after = self._entry(collection,path,hash_content=True)
                 if after != current:
                     self._observe(collection,path)
@@ -586,8 +849,9 @@ class PeerEngine:
                         target.rmdir()  # Unknown children keep the folder intact.
                     current={**current,'stat':None}
                 if secure:
-                    secure.atomic_copy(path,temporary,expected_stat=tuple(current['stat']) if current['stat'] is not None else False,
-                        cancellation=self._cancel)
+                    with self.store.unlocked_io():
+                        secure.atomic_copy(path,temporary,expected_stat=tuple(current['stat']) if current['stat'] is not None else False,
+                            cancellation=_CollectionCancellation(self,collection))
                 else:
                     self.store.replace(temporary,target)
             elif version['kind'] == 'directory':
@@ -631,18 +895,23 @@ class PeerEngine:
                 temporary.unlink(missing_ok=True)
 
     def apply_pending(self, *, max_entries=2000):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
+            if (not self._cancel.is_set() and self.store.db.execute(
+                    'SELECT 1 FROM vault_restores LIMIT 1').fetchone()):
+                self._recover_vault_restores()
             if self.mode == 'relay':
                 return {'applied':0,'conflicts':0,'blocked':0,'relay':True}
+            active=self.sync_collections()
             paths = list(self.store.db.execute('''SELECT DISTINCT heads.collection,heads.path FROM heads
                 JOIN applications ON heads.id=applications.id WHERE applications.status!='applied'
-                AND NOT EXISTS (SELECT 1 FROM held_versions WHERE held_versions.id=heads.id) '''))
+                AND NOT EXISTS (SELECT 1 FROM held_versions WHERE held_versions.id=heads.id)
+                AND heads.collection IN ('''+(','.join('?' for _ in active) or 'NULL')+')',tuple(active)))
             held = self._guard_deletions(paths)
             paths.sort(key=lambda item:(self.store.heads(*item)[0]['kind']=='deleted',
                 -len(item[1].split('/')) if self.store.heads(*item)[0]['kind']=='deleted' else len(item[1].split('/')),item))
             applied,conflicts,blocked = 0,0,0
             for collection,path in paths[:max_entries]:
-                if collection not in self.collections or not self.collections[collection]['root'] or self._excluded(collection,path):
+                if collection not in self.sync_collections() or not self.collections[collection]['root'] or self._excluded(collection,path):
                     continue
                 if self.paused[collection]:
                     blocked += 1
@@ -667,9 +936,14 @@ class PeerEngine:
                         blocked += 1
                 except (OSError,PeerError,ValueError,RuntimeError) as error:
                     blocked += 1
-                    self._errors['apply'] = type(error).__name__
+                    if not self.paused[collection]:
+                        self._errors['apply'] = type(error).__name__
+                        self._local_errors['apply']=str(error)[:400]
                     if self.platform and isinstance(error,getattr(self.platform,'StaleFile',())):
                         self._observe(collection,path)
+            if not blocked:
+                self._errors.pop('apply',None)
+                self._local_errors.pop('apply',None)
             return {'applied':applied,'conflicts':conflicts,'blocked':blocked,'relay':False}
 
     def set_paused(self, collection, paused):
@@ -680,7 +954,7 @@ class PeerEngine:
             with self.store.db:
                 self.store.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',('paused:'+collection,json.dumps(paused)))
             self.paused[collection]=paused
-            self.progress[collection]['phase']='paused' if paused else 'idle'
+            self.progress[collection]['phase']='paused' if paused else ('scanning' if collection in self._scans else 'not-scanned')
             return {'collection':collection,'paused':paused}
 
     def _guard_deletions(self, paths):
@@ -690,7 +964,7 @@ class PeerEngine:
             raise PeerError('Invalid deletion guard thresholds')
         held = set()
         for collection in self.collections:
-            if self.paused[collection]:
+            if self.paused[collection] or collection not in self.sync_collections():
                 continue
             candidates = []
             for name,path in paths:
@@ -726,11 +1000,13 @@ class PeerEngine:
         return held
 
     def approve_deletions(self, batch_id):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             row = self.store.db.execute("SELECT value FROM held_deletions WHERE id=? AND status='held'",(batch_id,)).fetchone()
             if not row:
                 raise PeerError('Unknown held deletion batch')
             value = json.loads(row[0])
+            if value['collection'] not in self.sync_collections():
+                raise PeerError('Deletion approval requires a sync collection')
             for deletion in value['deletions']:
                 if sorted(v['id'] for v in self.store.heads(deletion['collection'],deletion['path'])) != deletion['ids']:
                     raise PeerError('Deletion versions changed; review a new batch')
@@ -752,13 +1028,24 @@ class PeerEngine:
         with self.lock:
             for version in versions:
                 self.store.validate_version(version)
-                if version['collection'] not in self.collections or self._excluded(version['collection'],version['path']):
+                if version['collection'] not in self.sync_collections() or self._excluded(version['collection'],version['path']):
                     raise PeerError('Unpaired or excluded collection path')
                 self._register_path(version['collection'],version['path'])
-            return self.store.offer(peer,versions,set(self.collections))
+            return self.store.offer(peer,versions,self.sync_collections())
 
     def accept(self, peer, ids):
         with self.lock:
+            if not isinstance(ids,list) or len(ids)>MAX_VERSIONS:
+                raise PeerError('Invalid receipt batch')
+            active=self.sync_collections()
+            for identity in ids:
+                if not isinstance(identity,str) or not re.fullmatch('[0-9a-f]{64}',identity):
+                    raise PeerError('Invalid version ID')
+                row=self.store.db.execute('SELECT value FROM incoming WHERE peer=? AND id=?',
+                    (peer,identity)).fetchone() or self.store.db.execute('SELECT value FROM versions WHERE id=?',
+                    (identity,)).fetchone()
+                if row and json.loads(row[0])['collection'] not in active:
+                    raise PeerError('Unpaired collection cannot accept sync versions')
             receipts = self.store.accept(peer,ids)
             return {'received':receipts,'applied':self.store.applied_ids(peer)}
 
@@ -798,7 +1085,9 @@ class PeerEngine:
         return server
 
     def resolve_conflict(self, collection, path, version_id=None, *, deleted=False):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
+            if collection not in self.sync_collections():
+                raise PeerError('Conflict resolution requires a sync collection')
             relative_path(path)
             heads = self.store.heads(collection,path)
             if not heads:
@@ -821,11 +1110,13 @@ class PeerEngine:
             return {'version':version['id'],**result}
 
     def restore_trash(self, record_id, target=None):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             record = next((r for r in self.store.trash_records() if r['id']==record_id),None)
             if not record:
                 raise PeerError('Unknown retained trash record')
             collection = record['collection']
+            if collection not in self.sync_collections():
+                raise PeerError('Trash restore requires a sync collection')
             path = relative_path(target or record['path'])
             current = self._entry(collection,path,hash_content=True)
             if current['kind'] != 'deleted':
@@ -846,21 +1137,23 @@ class PeerEngine:
             return {'restored':path,'version':version['id'],**result}
 
     def purge_trash(self, now=None, expired_only=True, record_ids=None):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             result=self.store.purge_trash(now=now,expired_only=expired_only,record_ids=record_ids)
             result['garbage_collection']=self.store.collect_garbage(now=now)
             return result
 
     def collect_garbage(self, now=None):
-        with self.lock:
+        with self._filesystem_lock,self.lock:
             return self.store.collect_garbage(now=now)
 
     def list_conflicts(self, *, limit=100, offset=0):
         self._pagination(limit,offset)
         with self.lock:
+            active=self.sync_collections()
             return [{'collection':collection,'path':path,'versions':self.store.heads(collection,path)}
                     for collection,path in self.store.db.execute('''SELECT collection,path FROM path_status
-                    WHERE conflict=1 ORDER BY collection,path LIMIT ? OFFSET ?''',(limit,offset))]
+                    WHERE conflict=1 AND collection IN ('''+(','.join('?' for _ in active) or 'NULL')+
+                    ') ORDER BY collection,path LIMIT ? OFFSET ?',(*active,limit,offset))]
 
     def list_trash(self, *, limit=100, offset=0):
         self._pagination(limit,offset)
@@ -875,25 +1168,43 @@ class PeerEngine:
     def status(self, include_records=True, *, limit=100, offset=0):
         self._pagination(limit,offset)
         with self.lock:
-            conflict_count,pending_apply=self.store.db.execute('SELECT coalesce(sum(conflict),0),coalesce(sum(pending),0) FROM path_status').fetchone()
+            ordinary=self.sync_collections()
+            selected=','.join('?' for _ in ordinary) or 'NULL'
+            conflict_count,pending_apply=self.store.db.execute('''SELECT coalesce(sum(conflict),0),coalesce(sum(pending),0)
+                FROM path_status WHERE collection IN ('''+selected+')',tuple(ordinary)).fetchone()
             trash_count=self.store.db.execute("SELECT count(*) FROM trash WHERE state='retained'").fetchone()[0]
-            held_count=self.store.db.execute("SELECT count(*) FROM held_deletions WHERE status='held'").fetchone()[0]
+            held_filter="status='held' AND EXISTS (SELECT 1 FROM held_versions WHERE batch=held_deletions.id AND collection IN ("+selected+'))'
+            held_count=self.store.db.execute('SELECT count(*) FROM held_deletions WHERE '+held_filter,tuple(ordinary)).fetchone()[0]
             conflicts=self.list_conflicts(limit=limit,offset=offset) if include_records else []
             peers = {}
             for peer in self.store.peers:
-                waiting = self.store.pending_count(peer)
+                shared=ordinary&set(self._capabilities.get(peer,{}).get('collections',ordinary))
+                waiting = self.store.pending_count(peer,collections=shared)
                 received = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=?',(peer,)).fetchone()[0]
                 applied = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=? AND applied=1',(peer,)).fetchone()[0]
                 peers[peer] = {'pending':waiting,'received':received,'applied':applied,
                     'waiting':waiting > 0,'error':self._errors.get(peer),
-                    'unshared_collections':sorted(set(self.collections)-set(self._capabilities.get(peer,{}).get('collections',self.collections))),
+                    'unshared_collections':sorted(ordinary-set(self._capabilities.get(peer,{}).get('collections',ordinary))),
                     **self._retry.get(peer,{})}
             usage = self.store.storage_usage()
+            vault_status=self.archive_status(limit=limit,offset=offset,include_records=include_records)
+            archive_count=self.store.vault.list(1,0)['total']
             return {'device_id':self.device_id,'mode':self.mode,'peers':peers,'pending_apply':pending_apply,
+                'collections':[{'id':name,'mode':value['mode'],'sender_bridge':value['sender_bridge']}
+                    for name,value in self.collections.items()],
+                'archives':self.list_archives(limit=limit,offset=offset) if include_records else [],
+                'archive_count':archive_count,'archive_pending_count':vault_status['pending_count'],
+                'archive_captured_count':vault_status['captured_count'],'archive_archived_count':vault_status['archived_count'],
+                'archive_targets_pending':vault_status['targets_pending'],
+                'archive_discovery_pending_count':vault_status['discovery_pending_count'],
+                'archive_discovery_unavailable_count':vault_status['discovery_unavailable_count'],
+                'archive_discovery':vault_status['discovery_records'],
                 'paused':dict(self.paused),
                 'conflicts':conflicts,'conflict_count':conflict_count,
                 'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,
-                'held_deletions':[{'id':row[0],**json.loads(row[1])} for row in self.store.db.execute("SELECT id,value FROM held_deletions WHERE status='held' LIMIT ? OFFSET ?",(limit,offset))] if include_records else [],
+                'held_deletions':[{'id':row[0],**json.loads(row[1])} for row in self.store.db.execute(
+                    'SELECT id,value FROM held_deletions WHERE '+held_filter+' LIMIT ? OFFSET ?',(*ordinary,limit,offset))] if include_records else [],
                 'held_deletion_count':held_count,'records_limit':limit,'records_offset':offset,
                 'storage_available':shutil.disk_usage(self.store.root).free,'storage_budget_bytes':self.store.storage_budget_bytes,
-                'progress':{k:dict(v) for k,v in self.progress.items()},'errors':dict(self._errors)}
+                'progress':{k:dict(v) for k,v in self.progress.items()},'errors':dict(self._errors),
+                'local_errors':dict(self._local_errors)}

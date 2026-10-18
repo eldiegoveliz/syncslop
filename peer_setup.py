@@ -86,10 +86,16 @@ class SetupController:
         if peer_id == self.app.engine.device_id:
             raise ValueError('This pairing code belongs to this device')
         endpoint = _endpoint(value, allow_loopback=self.config.get('allow_loopback_pairing', False))
-        supported = {v['id'] for v in self.config['collections']}
         shared = value.get('collections')
-        if not isinstance(shared, list) or not supported.intersection(shared):
-            raise ValueError('Choose at least one shared folder ID on both devices')
+        if not isinstance(shared, list) or len(shared) > 64:
+            raise ValueError('Invalid paired folder identities')
+        for collection in shared:
+            identifier(collection, 'paired folder identity')
+        if len(set(shared)) != len(shared):
+            raise ValueError('Duplicate paired folder identity')
+        # Pairing establishes device identity. Ordinary sync still negotiates
+        # common folders; a vault needs no common folder and separately opts
+        # into deposits from this source in its receiving settings.
         peers = self.config.setdefault('peers', [])
         existing = next((p for p in peers if p['id'] == peer_id), None)
         name = value.get('device_name', 'Device ' + peer_id[:6])
@@ -242,9 +248,20 @@ class SetupController:
     def settings(self, args):
         from peer_platform import validate_root
         from peer_store import identifier
-        rules = args.get('collections')
-        if not isinstance(rules, list) or not 1 <= len(rules) <= 64:
-            raise ValueError('Choose between one and 64 folders')
+        paired = {peer['id'] for peer in self.config.get('peers', [])}
+
+        def devices(value, label):
+            if not isinstance(value, list) or len(value) > 256:
+                raise ValueError('Choose paired devices for ' + label)
+            ids = [identifier(item, label + ' device') for item in value]
+            if len(set(ids)) != len(ids) or not set(ids) <= paired:
+                raise ValueError('Choose each paired device at most once for ' + label)
+            return ids
+
+        sources = devices(args.get('vault_sources', self.config.get('vault_sources', [])), 'vault receiving')
+        rules = args.get('collections', self.config.get('collections', []))
+        if not isinstance(rules, list) or len(rules) > 64:
+            raise ValueError('Choose up to 64 folders')
         current = {v['id']: v for v in self.config['collections']}
         final = []
         for value in rules:
@@ -268,10 +285,23 @@ class SetupController:
             if (not isinstance(excluded, list) or len(excluded) > 256 or any(not isinstance(p, str) or
                     len(p) > 1024 or p.startswith(('/', '\\')) or '..' in p.replace('\\', '/').split('/') for p in excluded)):
                 raise ValueError('Invalid folder exclusion rules')
-            final.append({'id': name, 'root': str(root), 'excludes': excluded})
+            targets = devices(value.get('archive_targets', current.get(name, {}).get('archive_targets', [])), 'archive destinations')
+            mode = value.get('mode', current.get(name, {}).get('mode', 'sync'))
+            sender_bridge = value.get('sender_bridge', current.get(name, {}).get('sender_bridge', True))
+            if mode not in ('sync', 'vault') or type(sender_bridge) is not bool:
+                raise ValueError('Choose a valid folder mode and sender bridge setting')
+            if mode != 'vault' and not sender_bridge:
+                raise ValueError('Direct sending without a bridge requires vault-only mode')
+            final.append({'id': name, 'root': str(root), 'excludes': excluded, 'archive_targets': targets,
+                          'mode': mode, 'sender_bridge': sender_bridge})
         if len({v['id'] for v in final}) != len(final) or not set(current).issubset({v['id'] for v in final}):
             raise ValueError('Preserve existing folders and use pause to stop a folder')
         self.config['collections'] = final
+        self.config['vault_sources'] = sources
+        if any(value['mode'] == 'vault' for value in final):
+            # Older runtimes must refuse this configuration, not silently
+            # turn archive-only sources back into ordinary synced folders.
+            self.config['version'] = 2
         self.save()
         return {'saved': True, '_reload': True}
 
