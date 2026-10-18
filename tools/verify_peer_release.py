@@ -297,6 +297,10 @@ def activation_proof(source, *, native_windows, crash_only=False):
                     "                _write(marker,b'crashed after native activation before sidecar commit')\n"
                     "                os._exit(93)\n")
                 (stage / "peer_installer.py").write_text(diagnostic_installer.replace(needle, injected))
+            if native_windows:
+                # Exercise actual PowerShell adoption of the version carried
+                # by the signed bootstrap's engine, before testing updates.
+                installer.build_bundle(stage, stage / 'initial-peer.zip', private, public, 1)
             device = helper.InstalledDevice.__new__(helper.InstalledDevice)
             try:
                 if native_windows:
@@ -326,6 +330,7 @@ def activation_proof(source, *, native_windows, crash_only=False):
                     adopted.adopt_windows(device.install, public, reviewed_source=True)
                     device.restart()
                 state = device.install
+                assert installer._read(state / 'peer-updates.json', installer.MAX_FILE)['release_version'] == (1 if native_windows else 0)
                 before = device.status()
                 assert before["engine_ready"] and before["running"]
                 # A real competing process uses the generic installer's lock.
@@ -396,7 +401,7 @@ def activation_proof(source, *, native_windows, crash_only=False):
                                       description="hard exit after native activation")
                     pointer = json.loads((state / "activation.json").read_bytes())
                     saved = installer._read(state / "peer-updates.json", installer.MAX_FILE)
-                    assert pointer["version"].startswith("peer-2-") and saved["release_version"] == 0
+                    assert pointer["version"].startswith("peer-2-") and saved["release_version"] == (1 if native_windows else 0)
                     assert pointer["version"] != saved["active_native_version"]
                     # This is the actual stable desktop/startup command. It
                     # must recover the incoherent commit before manifest use.
@@ -456,6 +461,7 @@ def activation_proof(source, *, native_windows, crash_only=False):
             finally:
                 device.close()
     return {"native_windows": native_windows, "signed_gui_upload_and_activation": True,
+        "initial_signed_version_adopted": native_windows,
         "external_worker_hard_exit_recovered": True, "unhealthy_backend_rollback_exercised": not crash_only,
         "durable_acknowledgment_preserved": True, "identity_pending_bytes_and_vendor_preserved": True}
 

@@ -146,6 +146,9 @@ jobs:
           printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
           python tools/verify_release_artifacts.py --agent dist/syncslop-agent-test.zip --metadata dist/syncslop-agent-test.json --public-key "$RUNNER_TEMP/android-test-public.json" --web dist/syncslop-web.zip --apk dist/syncslop-reporter-unsigned.apk --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          python tools/fetch_windows_tls.py --output vendor/windows
+          python tools/verify_peer_release.py --fetch-embedded "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip"
+          python tools/verify_device_release.py --sdk "$ANDROID_HOME" --embedded-archive "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip" --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-unsigned-smoke

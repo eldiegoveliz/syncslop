@@ -11,9 +11,10 @@
         "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
         "Isolate native installer inbox modules and compare actual PowerShell parent environments",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Run disposable signed release assembly in CI and assert initial native Windows signed version adoption"
       ],
-      "export_sha256": "2777993f6405e4a7533431da1becfb83388edae5934ef681ea4a6bf5130dbfce",
+      "export_sha256": "2064db1848e6794e4012c7d9aca338983848ddc19ff70d7f2a9c88dc315baa5a",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -1381,9 +1382,10 @@
       "changes": [
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
-        "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics"
+        "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics",
+        "Run disposable signed release assembly in CI and assert initial native Windows signed version adoption"
       ],
-      "export_sha256": "99ab7659b6f3722aa12eee80b1c8e67e9c5496d1fa054e2e1faa59392bcb4878",
+      "export_sha256": "5df9a09f377b9d96361d0f38b9a787c0927b338cc284ff8b4f6e2993d6c876f3",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_release.py",
       "source_sha256": "34e94a07c9443c595c3d69b1fb523f2d397ad2bacab666b7063afee03cb86224"
