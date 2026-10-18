@@ -264,6 +264,9 @@ def run_mutation_case(root):
         target = lab.file('a', relative)
         original = manifest[relative]
         lab.engines['a'].scan_once('shared', paths=[relative], max_entries=4)
+        # This fault probe needs a prepared version before the first upload;
+        # ordinary offline discovery deliberately records metadata only.
+        lab.engines['a'].prepare_vault_sources('b')
         record_id = source_records(lab.engines['a'])[0]['id']
         lab.start('b')
         mutations = []

@@ -87,6 +87,9 @@ class PeerEngine(VaultEngineMixin):
                 PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS path_names(collection TEXT,folded TEXT,path TEXT,
                 PRIMARY KEY(collection,folded));
+            CREATE TABLE IF NOT EXISTS vault_discovery(collection TEXT,path TEXT,value TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending',error TEXT,attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS held_versions(id TEXT PRIMARY KEY,batch TEXT,collection TEXT,path TEXT);
             CREATE INDEX IF NOT EXISTS held_deletion_status ON held_deletions(status);
             CREATE INDEX IF NOT EXISTS held_version_paths ON held_versions(collection,path);
@@ -390,10 +393,18 @@ class PeerEngine(VaultEngineMixin):
 
     def _observe_vault(self, collection, relative):
         value=self._collection(collection)
+        if not value['sender_bridge']:
+            return self._discover_vault_source(collection,relative)
         current=self._entry(collection,relative)
+        discovery=self.store.db.execute('SELECT value FROM vault_discovery WHERE collection=? AND path=?',
+            (collection,relative)).fetchone()
+        discovery_identity=discovery[0] if discovery else None
         # Archives retain file versions independently of live folder entries.
         # A removed file or directory never creates a sync tombstone or head.
         if current['kind']!='file':
+            if discovery_identity:
+                self._unavailable_discovery(collection,relative,discovery_identity,
+                    'Discovered archive source is missing or is no longer a regular file')
             return False
         self._register_path(collection,relative)
         baseline=self.store.vault.local_source(collection,relative)
@@ -405,6 +416,9 @@ class PeerEngine(VaultEngineMixin):
         if baseline and same_binding and baseline['stat']==current['stat']:
             if (not bridged and (not descriptor['bridged'] or materialized)
                     or bridged and descriptor['bridged'] and materialized):
+                if discovery_identity:
+                    self.store.vault.refresh_source(baseline['id'],current['stat'],
+                        discovery_identity=discovery_identity)
                 return False
         if bridged and (not baseline or not materialized):
             digest,size,identity=self.store.capture(self._path(collection,relative),
@@ -420,11 +434,157 @@ class PeerEngine(VaultEngineMixin):
             raise PeerError('Operation cancelled; local change remains pending')
         if baseline and same_binding and (baseline['digest'],baseline['size'])==(digest,size):
             source_bridge=True if bridged else False if descriptor['bridged'] and not materialized else None
-            self.store.vault.refresh_source(baseline['id'],identity,bridged=source_bridge)
+            self.store.vault.refresh_source(baseline['id'],identity,bridged=source_bridge,
+                discovery_identity=discovery_identity)
             return False
         self.store.vault.capture_source(collection,relative,digest,size,identity,self._path(collection,relative),
-            bridged=bridged,root_path=str(value['root']),root_identity=value['identity'])
+            bridged=bridged,root_path=str(value['root']),root_identity=value['identity'],
+            discovery_identity=discovery_identity)
         return True
+
+    def _discover_vault_source(self, collection, relative):
+        """Remember an original's metadata without opening its payload."""
+        value=self._collection(collection)
+        current=self._entry(collection,relative)
+        row=self.store.db.execute('SELECT value,state FROM vault_discovery WHERE collection=? AND path=?',
+            (collection,relative)).fetchone()
+        if current['kind']!='file':
+            if row:
+                self._unavailable_discovery(collection,relative,row[0],
+                    'Discovered archive source is missing or is no longer a regular file')
+            return False
+        self._register_path(collection,relative)
+        baseline=self.store.vault.local_source(collection,relative)
+        descriptor=self.store.vault.source_file(baseline['id']) if baseline else None
+        same_binding=bool(descriptor and descriptor['root']==str(value['root'])
+            and descriptor['root_identity']==value['identity'])
+        if baseline and same_binding and baseline['stat']==current['stat']:
+            materialized=self.store.object_valid(baseline['digest'],baseline['size'],verify=False)
+            if row or descriptor['bridged'] and not materialized:
+                # Restoring an already captured identity needs no payload read.
+                # Clear an obsolete discovery in the same durable transition.
+                self.store.vault.refresh_source(baseline['id'],current['stat'],
+                    bridged=False if descriptor['bridged'] and not materialized else None,
+                    discovery_identity=row[0] if row else None)
+            return False
+        metadata=canonical({'root':str(value['root']),'root_identity':value['identity'],
+            'stat':current['stat'],'size':current['size']}).decode()
+        if row and row[0]==metadata and row[1]=='pending':
+            return False
+        with self.store.db:
+            self.store.db.execute('''INSERT INTO vault_discovery(collection,path,value,state,error,attempts)
+                VALUES(?,?,?,'pending',NULL,0) ON CONFLICT(collection,path) DO UPDATE SET
+                value=excluded.value,state='pending',error=NULL,
+                attempts=CASE WHEN vault_discovery.value=excluded.value THEN vault_discovery.attempts ELSE 0 END''',
+                (collection,relative,metadata))
+        return True
+
+    def _unavailable_discovery(self, collection, path, identity, message):
+        with self.store.db:
+            self.store.db.execute('''UPDATE vault_discovery SET state='source_unavailable',error=?
+                WHERE collection=? AND path=? AND value=?''',(message[:400],collection,path,identity))
+
+    def _vault_discovery_status(self, *, limit=100, offset=0, include_records=True, peer=None):
+        eligible=[name for name,value in self.collections.items() if value['mode']=='vault'
+            and (peer is None or peer in self.store.vault.targets.get(name,()))]
+        clause='collection IN ('+(','.join('?' for _ in eligible) or 'NULL')+')'
+        total,unavailable=self.store.db.execute('''SELECT count(*),coalesce(sum(state='source_unavailable'),0)
+            FROM vault_discovery WHERE '''+clause,eligible).fetchone()
+        targets={}
+        for collection,count in self.store.db.execute(
+                'SELECT collection,count(*) FROM vault_discovery WHERE '+clause+' GROUP BY collection',eligible):
+            for target in self.store.vault.targets.get(collection,()):
+                targets[target]=targets.get(target,0)+count
+        records=[]
+        if include_records:
+            for collection,path,raw,state,error in self.store.db.execute(
+                    'SELECT collection,path,value,state,error FROM vault_discovery WHERE '+clause+
+                    ' ORDER BY collection,path LIMIT ? OFFSET ?',(*eligible,limit,offset)):
+                metadata=json.loads(raw)
+                records.append({'collection':collection,'path':path,'size':metadata['size'],
+                    'stat':metadata['stat'],'state':'paused' if self.paused[collection] else state,
+                    'source_available':state!='source_unavailable','error':error})
+        return {'discovery_pending_count':total,'discovery_unavailable_count':unavailable,
+            'discovery_records':records,'discovery_total':total,'targets_pending':targets}
+
+    def archive_status(self, *, limit=100, offset=0, include_records=True):
+        self._pagination(limit,offset)
+        with self.lock:
+            result=super().archive_status(limit=limit,offset=offset,include_records=include_records)
+            discovery=self._vault_discovery_status(limit=limit,offset=offset,include_records=include_records)
+            for target,count in discovery.pop('targets_pending').items():
+                result['targets_pending'][target]=result['targets_pending'].get(target,0)+count
+            result['pending_count']+=discovery['discovery_pending_count']
+            result.update(discovery)
+            return result
+
+    def prepare_vault_sources(self, peer, *, max_entries=64):
+        """Hash a bounded queue batch after an authenticated vault accepts it.
+
+        Discovery and watcher recovery use metadata only. This is the sole
+        direct-source hashing phase; its journal serves every selected vault.
+        """
+        if type(max_entries) is not int or not 1<=max_entries<=1000:
+            raise PeerError('Invalid archive preparation budget')
+        if peer not in self.store.peers:
+            raise PeerError('Unknown paired peer')
+        prepared,refreshed,unavailable,checked_bytes=0,0,0,0
+        with self._filesystem_lock,self.lock:
+            eligible=[name for name,value in self.collections.items() if value['mode']=='vault'
+                and not value['sender_bridge'] and not self.paused[name]
+                and peer in self.store.vault.targets.get(name,())]
+            query='''SELECT collection,path,value FROM vault_discovery WHERE collection IN ('''+(
+                ','.join('?' for _ in eligible) or 'NULL')+') ORDER BY attempts,collection,path LIMIT ?'
+            rows=list(self.store.db.execute(query,(*eligible,max_entries)))
+            for collection,path,identity in rows:
+                if self._cancel.is_set():
+                    break
+                if self.paused[collection]:
+                    continue
+                with self.store.db:
+                    self.store.db.execute('''UPDATE vault_discovery SET attempts=attempts+1
+                        WHERE collection=? AND path=? AND value=?''',(collection,path,identity))
+                try:
+                    self._discover_vault_source(collection,path)
+                    row=self.store.db.execute('SELECT value,state FROM vault_discovery WHERE collection=? AND path=?',
+                        (collection,path)).fetchone()
+                    if not row:
+                        refreshed+=1
+                        continue
+                    identity=row[0]
+                    if row[1]=='source_unavailable':
+                        unavailable+=1
+                        continue
+                    value=self._collection(collection)
+                    inspected=self._entry(collection,path,hash_content=True,
+                        cancellation=_CollectionCancellation(self,collection))
+                    if inspected['kind']!='file':
+                        raise PeerError('Discovered archive source is missing or is no longer a regular file')
+                    checked_bytes+=inspected['size']
+                    if self.paused[collection] or self._cancel.is_set():
+                        break
+                    baseline=self.store.vault.local_source(collection,path)
+                    descriptor=self.store.vault.source_file(baseline['id']) if baseline else None
+                    same_binding=bool(descriptor and descriptor['root']==str(value['root'])
+                        and descriptor['root_identity']==value['identity'])
+                    if baseline and same_binding and (baseline['digest'],baseline['size'])==(
+                            inspected['digest'],inspected['size']):
+                        self.store.vault.refresh_source(baseline['id'],inspected['stat'],
+                            bridged=False,discovery_identity=identity)
+                        refreshed+=1
+                    else:
+                        self.store.vault.capture_source(collection,path,inspected['digest'],inspected['size'],
+                            inspected['stat'],self._path(collection,path),bridged=False,
+                            root_path=str(value['root']),root_identity=value['identity'],discovery_identity=identity)
+                        prepared+=1
+                except (OSError,PeerError,ValueError,RuntimeError) as error:
+                    if self.paused[collection] or self._cancel.is_set():
+                        break
+                    self._unavailable_discovery(collection,path,identity,str(error))
+                    unavailable+=1
+            pending=self._vault_discovery_status(include_records=False,peer=peer)['discovery_pending_count']
+        return {'prepared':prepared,'refreshed':refreshed,'unavailable':unavailable,
+            'checked_bytes':checked_bytes,'pending':pending}
 
     def _register_path(self, collection, path):
         for index in range(1,len(path.split('/'))+1):
@@ -496,8 +656,10 @@ class PeerEngine(VaultEngineMixin):
                     except StopIteration:
                         # Deletions are considered only after a complete inventory.
                         # Interrupted first discovery therefore cannot delete data.
-                        query='SELECT path FROM installed WHERE collection=?'
-                        arguments=[name]
+                        query=('SELECT path FROM (SELECT path FROM installed WHERE collection=? '
+                            'UNION SELECT path FROM vault_discovery WHERE collection=?)'
+                            if value['mode']=='vault' else 'SELECT path FROM installed WHERE collection=?')
+                        arguments=[name,name] if value['mode']=='vault' else [name]
                         if scan['prefixes']:
                             query+=' AND ('+' OR '.join('(path=? OR (path>=? AND path<?))' for p in scan['prefixes'])+')'
                             for prefix in scan['prefixes']:
@@ -1034,6 +1196,9 @@ class PeerEngine(VaultEngineMixin):
                 'archive_count':archive_count,'archive_pending_count':vault_status['pending_count'],
                 'archive_captured_count':vault_status['captured_count'],'archive_archived_count':vault_status['archived_count'],
                 'archive_targets_pending':vault_status['targets_pending'],
+                'archive_discovery_pending_count':vault_status['discovery_pending_count'],
+                'archive_discovery_unavailable_count':vault_status['discovery_unavailable_count'],
+                'archive_discovery':vault_status['discovery_records'],
                 'paused':dict(self.paused),
                 'conflicts':conflicts,'conflict_count':conflict_count,
                 'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,

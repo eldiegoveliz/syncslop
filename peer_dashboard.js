@@ -4,6 +4,7 @@ let latest=null, networkArgs=null, trashOffset=0, authenticated=false;
 const archivePageSize=25;
 let archiveOffset=0, archiveOutboxOffset=0, archiveBrowserTotal=0, archiveOutboxTotal=0;
 let archiveRequest=0, archiveOutboxRequest=0, archivesLoaded=false, archiveOutboxLoaded=false;
+let archiveDiscoveryOffset=0, archiveDiscoveryRequest=0, archiveDiscoveryLoaded=false;
 function node(tag,text,className){const value=document.createElement(tag);if(text!==undefined)value.textContent=text;if(className)value.className=className;return value;}
 function notice(text,error=false){const area=$('#notice');area.hidden=false;area.textContent=text;area.classList.toggle('error',error);}
 function bytes(value){if(value===undefined)return '—';const units=['B','KB','MB','GB','TB'];let unit=0;while(value>=1024&&unit<4){value/=1024;unit++;}return (unit?value.toFixed(value<10?1:0):value)+' '+units[unit];}
@@ -11,7 +12,7 @@ function date(value){return new Date(value*1000).toLocaleDateString(undefined,{m
 function pausedCollections(status){return Array.isArray(status.paused)?status.paused:Object.keys(status.paused||{}).filter(id=>status.paused[id]);}
 async function api(path,value){const response=await fetch(path,{method:value===undefined?'GET':'POST',headers:value===undefined?{}:{'Content-Type':'application/json'},body:value===undefined?undefined:JSON.stringify(value),credentials:'same-origin'});const result=await response.json();if(!response.ok){const error=Error(result.message||result.error||'Local request failed');error.status=response.status;throw error;}return result;}
 async function action(name,args={},button){if(button)button.disabled=true;try{const {id}=await api('/api/actions',{action:name,args});let job;for(let attempts=0;attempts<600;attempts++){try{job=await api('/api/jobs/'+id);}catch(error){if(error.status&&error.status<500)throw error;if(name==='updates.install')notice('Syncslop is restarting to finish the accepted update.');await new Promise(resolve=>setTimeout(resolve,500));continue;}if(job.state==='done')return job.result;if(job.state==='failed')throw Error(job.result.message||job.result.error);await new Promise(resolve=>setTimeout(resolve,500));}throw Error('This operation is still running. Your request is saved; check its progress before retrying.');}catch(error){notice(error.message,true);throw error;}finally{if(button)button.disabled=false;}}
-function page(name){document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==name);document.querySelectorAll('[data-page]').forEach(button=>{button.classList.toggle('active',button.dataset.page===name);if(button.dataset.page===name)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});if(name==='archives'&&authenticated){if(!archivesLoaded)loadArchives();if(!archiveOutboxLoaded)loadArchiveOutbox();}}
+function page(name){document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==name);document.querySelectorAll('[data-page]').forEach(button=>{button.classList.toggle('active',button.dataset.page===name);if(button.dataset.page===name)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});if(name==='archives'&&authenticated){if(!archivesLoaded)loadArchives();if(!archiveOutboxLoaded)loadArchiveOutbox();if(!archiveDiscoveryLoaded)loadArchiveDiscovery();}}
 document.querySelectorAll('[data-page],[data-go]').forEach(button=>button.addEventListener('click',()=>page(button.dataset.page||button.dataset.go)));
 function row(title,detail){const element=node('div',undefined,'row'),info=node('div');info.append(node('div',title,'path'),node('p',detail));element.append(info);return element;}
 function empty(root,text){root.replaceChildren(node('p',text));}
@@ -85,7 +86,25 @@ function renderVaultSettings(status){
 function renderArchiveSummary(status){
   if(status.engine_ready===false){$('#archive-outbox-summary').textContent='Reconnect storage to read archive receipt counts.';return;}
   const captured=status.archive_captured_count??0,pending=status.archive_pending_count??0,archived=status.archive_archived_count??0;
-  $('#archive-outbox-summary').textContent=`${captured} discovered versions · ${archived} received by all selected vaults · ${pending} awaiting complete receipts`;
+  $('#archive-outbox-summary').textContent=`${status.archive_discovery_pending_count||0} files waiting to prepare · ${captured} prepared versions · ${archived} received by all selected vaults · ${pending} still awaiting backup`;
+}
+function archiveIntegrity(record){
+  const state=record.integrity;
+  if(state==='corrupt')return 'Integrity check found damaged bytes. This copy needs repair.';
+  if(state==='missing')return 'Saved receipt exists, but the stored file is missing.';
+  const last=record.last_verified_at?'Last content verification: '+archiveTime(record.last_verified_at)+'.':'No recorded content verification date.';
+  return last+(state==='needs_check'?' A content check is needed.':' Refreshing receipts does not run a new content check.');
+}
+async function loadArchiveDiscovery(){
+  const request=++archiveDiscoveryRequest,root=$('#archive-discovery');
+  $('#archive-discovery-refresh').disabled=true;$('#archive-discovery-prev').disabled=true;$('#archive-discovery-next').disabled=true;root.setAttribute('aria-busy','true');
+  try{
+    const result=await api('/api/archive-outbox?'+new URLSearchParams({offset:String(archiveDiscoveryOffset),limit:String(archivePageSize)}));if(request!==archiveDiscoveryRequest)return;
+    const records=result.discovery_records||[],total=result.discovery_total??result.discovery_pending_count??0;archiveDiscoveryLoaded=true;
+    if(!records.length)empty(root,'No files waiting to prepare on this page.');else{root.replaceChildren();for(const record of records){root.append(row(record.path,`${bytes(record.size)} · ${record.state==='source_unavailable'?'Original unavailable—this file has not been backed up.':record.error||'Waiting for a reachable vault. Keep the original.'}`));}}
+    archivePagination('archive-discovery',archiveDiscoveryOffset,records.length,total);
+  }catch(error){if(request!==archiveDiscoveryRequest)return;archiveDiscoveryLoaded=false;empty(root,'Could not load waiting photos: '+error.message);$('#archive-discovery-prev').disabled=archiveDiscoveryOffset===0;}
+  finally{if(request===archiveDiscoveryRequest){root.removeAttribute('aria-busy');$('#archive-discovery-refresh').disabled=false;}}
 }
 function archiveTime(value){const parsed=new Date(Number(value)*1000);return Number.isFinite(parsed.getTime())?parsed.toLocaleString(): 'Time unavailable';}
 function archiveProvenance(record){
@@ -131,7 +150,8 @@ async function loadArchives(){
       root.replaceChildren();for(const record of records){
         const item=node('article',undefined,'archive-record');item.append(node('h3',record.path||'Unknown path','path'),archiveProvenance(record));
         const available=record.available===true&&record.state==='retained';item.append(node('p',available?'Retained indefinitely on this vault':'Archive metadata retained; file bytes are unavailable','archive-availability'+(available?'':' archive-error')));
-        if(available)item.append(archiveRestore(record,peer));if(!peer)item.append(archivePurge(record));root.append(item);
+        item.append(node('p',archiveIntegrity(record),'muted'));
+        if(available)item.append(archiveRestore(record,peer));if(!peer){item.append(button('Check file integrity',async b=>{const result=await action('archive.verify',{record_ids:[record.id],limit:1,max_bytes:record.size},b);await loadArchives();notice(result.checked_count?'File check finished. Review its integrity status.':'The file check is still pending.',!result.checked_count);},'secondary'),archivePurge(record));}root.append(item);
       }
     }
     state.textContent=`${archiveBrowserTotal} stored versions · loaded ${new Date().toLocaleTimeString()}`;
@@ -144,6 +164,7 @@ function archiveReceipt(id,receipt){
   const state=receipt.state||'pending',item=node('li',undefined,'archive-receipt'),header=node('div',undefined,'archive-receipt-heading');
   header.append(node('span',peerName(id),'path'),node('span',labels[state]||'Receipt not confirmed','pill'+(state==='archived'?'':' waiting')));item.append(header);
   if(state==='archived'&&receipt.received_at)item.append(node('p','Received '+archiveTime(receipt.received_at),'muted'));
+  if(receipt.integrity)item.append(node('p',archiveIntegrity(receipt),'muted'));
   if(receipt.error)item.append(node('p',String(receipt.error),'archive-error'));
   if(state==='source_unavailable')item.append(node('p','The original changed or disappeared before this vault confirmed receipt. This version is not protected here. Restore the original bytes to retry.','muted'));
   if(state==='purged')item.append(node('p','Explicitly deleted at this vault. No retained copy is confirmed here.','muted'));
@@ -176,6 +197,9 @@ $('#vault-sources-form').addEventListener('submit',async event=>{event.preventDe
 }catch{}});
 $('#archive-location').addEventListener('change',()=>{archiveOffset=0;loadArchives();});
 $('#archives-refresh').addEventListener('click',()=>loadArchives());
+$('#archive-discovery-refresh').addEventListener('click',()=>loadArchiveDiscovery());
+$('#archive-discovery-prev').addEventListener('click',()=>{archiveDiscoveryOffset=Math.max(0,archiveDiscoveryOffset-archivePageSize);loadArchiveDiscovery();});
+$('#archive-discovery-next').addEventListener('click',()=>{archiveDiscoveryOffset+=archivePageSize;loadArchiveDiscovery();});
 $('#archive-outbox-refresh').addEventListener('click',()=>loadArchiveOutbox());
 $('#archives-prev').addEventListener('click',()=>{archiveOffset=Math.max(0,archiveOffset-archivePageSize);loadArchives();});
 $('#archives-next').addEventListener('click',()=>{archiveOffset+=archivePageSize;loadArchives();});
@@ -189,14 +213,14 @@ function render(status){
   const peers=Object.values(status.peers||{}),collections=status.collections||[],archivePending=status.archive_pending_count||0;
   const pending=peers.reduce((sum,peer)=>sum+(peer.pending||0),0)+(status.pending_apply||0);
   const scanning=Object.values(status.progress||{}).some(value=>value.phase==='scanning'||value.phase==='not-scanned');
-  const needsAttention=Boolean(status.runtime_error)||Object.keys(status.local_errors||{}).length>0||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
+  const needsAttention=Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
   const paused=pausedCollections(status),allPaused=collections.length>0&&paused.length===collections.length;
   const waiting=peers.some(peer=>peer.waiting||peer.pending);
   $('#pending-count').textContent=pending;$('#bridge-size').textContent=bytes(status.bridge_bytes);$('#trash-count').textContent=status.trash_count??status.trash?.length??0;
   $('#pause-all').textContent=!collections.length?'No synced folders':allPaused?'Resume sync':'Pause sync';
   $('#scan-progress').hidden=!scanning;$('#state-dot').classList.toggle('waiting',waiting||archivePending>0||allPaused||needsAttention);
-  $('#sync-state').textContent=needsAttention?'Sync needs attention':allPaused?'Sync paused':!collections.length?'Archive vault ready':scanning?'Preparing your folders':status.conflict_count||status.conflicts?.length?'Versions need your choice':status.held_deletion_count||status.held_deletions?.length?'Deletions need approval':archivePending?'Waiting for vault receipts':waiting?'Waiting for the other device':peers.length?'Your devices are caught up':'Ready to connect a device';
-  $('#sync-detail').textContent=needsAttention?'Some files could not be prepared or received. Check folder access and available storage; sync will retry. Already saved copies remain protected.':scanning?'Files are being checked and prepared for transfer. You can keep using this app.':allPaused?'Transfers will continue when you resume. Keep original photos used for direct sending.':!collections.length?'Allowed devices may deposit versions here. Open Archives to manage receiving and stored copies.':archivePending?`${archivePending} discovered versions still need vault receipts. Open Archives to see each destination. For direct sending, keep the original photos until all receipts are confirmed.`:waiting?'Pending files stay in the local bridge until another device is reachable.':peers.length?'No transfers are currently pending. Check Archives for confirmed vault receipts.':'Choose your network and pair a phone or laptop.';
+  $('#sync-state').textContent=needsAttention?'Sync needs attention':allPaused?'Sync paused':!collections.length?'Archive vault ready':scanning?'Preparing your folders':status.conflict_count||status.conflicts?.length?'Versions need your choice':status.held_deletion_count||status.held_deletions?.length?'Deletions need approval':archivePending?'Photos waiting for backup':waiting?'Waiting for the other device':peers.length?(collections.length&&collections.every(value=>value.mode==='vault')?'Backup queue is clear':'Your devices are caught up'):'Ready to connect a device';
+  $('#sync-detail').textContent=needsAttention?'Some files need attention. Check missing originals, folder access, and available storage. Open Archives for backup details.':scanning?'Files are being checked and prepared for transfer. You can keep using this app.':allPaused?'Transfers will continue when you resume. Keep original photos used for direct sending.':!collections.length?'Allowed devices may deposit versions here. Open Archives to manage receiving and stored copies.':archivePending?`${archivePending} discovered versions still need vault receipts. Open Archives to see each destination. For direct sending, keep the original photos until all receipts are confirmed.`:waiting?'Pending files stay in the local bridge until another device is reachable.':peers.length?'No transfers are currently pending. Check Archives for confirmed vault receipts.':'Choose your network and pair a phone or laptop.';
   renderPeers(status);renderFolders(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderAvailability(status);
 }
 async function refresh(){try{const status=await api('/api/status'+(trashOffset?'?offset='+trashOffset:''));authenticated=true;$('#signed-out').hidden=true;render(status);}catch(error){if(!authenticated){$('#signed-out').hidden=false;document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=true);}else notice('Local app is restarting or stopped. Reopen Syncslop if it does not return.',true);}}

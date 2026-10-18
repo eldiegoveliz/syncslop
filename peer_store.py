@@ -1117,7 +1117,13 @@ class VaultStore:
             CREATE TABLE IF NOT EXISTS vault_local_sources(collection TEXT,path TEXT,id TEXT,value TEXT NOT NULL,
                 PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS vault_source_files(id TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS vault_integrity(id TEXT PRIMARY KEY,
+                last_verified_at INTEGER,last_checked_at INTEGER,stat TEXT,integrity TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS vault_delivery_integrity(id TEXT,target TEXT,value TEXT NOT NULL,
+                PRIMARY KEY(id,target));
         ''')
+        # Old records acquire an unknown verification lazily on metadata
+        # lookup. Opening a vault neither scans its history nor reads bytes.
         if not self.db.execute("SELECT 1 FROM metadata WHERE key='vault_compat_holds'").fetchone():
             with self.db:
                 for digest, in self.db.execute('SELECT DISTINCT digest FROM vault_content'):
@@ -1204,7 +1210,7 @@ class VaultStore:
         return json.loads(row[0]) if row else None
 
     def capture_source(self, collection, path, digest, size, stat_identity, source_path, *, bridged=True,
-                       root_path=None, root_identity=None):
+                       root_path=None, root_identity=None, discovery_identity=None):
         """Journal an archive-only file without creating an ordinary sync head."""
         identifier(collection,'collection ID'); relative_path(path)
         source_path=Path(os.path.abspath(source_path))
@@ -1245,11 +1251,14 @@ class VaultStore:
                 (collection,path,identity,canonical(local).decode()))
             for target in targets:
                 self.db.execute('INSERT INTO vault_deliveries(id,target,state) VALUES(?,?,?)',(identity,target,'pending'))
+            if discovery_identity is not None:
+                self.db.execute('DELETE FROM vault_discovery WHERE collection=? AND path=? AND value=?',
+                    (collection,path,discovery_identity))
             self.sync_hold(digest)
         self.store.fault('archive_source_committed')
         return record
 
-    def refresh_source(self, identity, stat_identity, *, bridged=None):
+    def refresh_source(self, identity, stat_identity, *, bridged=None, discovery_identity=None):
         descriptor=self.source_file(identity)
         if not descriptor:
             return
@@ -1271,6 +1280,9 @@ class VaultStore:
                 local=json.loads(row[2]); local['stat']=stat_identity
                 self.db.execute('UPDATE vault_local_sources SET value=? WHERE collection=? AND path=?',
                     (canonical(local).decode(),row[0],row[1]))
+                if discovery_identity is not None:
+                    self.db.execute('DELETE FROM vault_discovery WHERE collection=? AND path=? AND value=?',
+                        (row[0],row[1],discovery_identity))
 
     def _source_path(self, descriptor):
         """Validate the saved binding, never a newly configured folder."""
@@ -1375,15 +1387,30 @@ class VaultStore:
                 records.append(record)
         return records
 
-    def state(self, target, ids, state, error=None):
+    def state(self, target, ids, state, error=None, *, integrity=None):
         if state not in ('pending','unsupported','error','source_unavailable','archived','purged'):
             raise PeerError('Invalid archive delivery state')
         with self.db:
             for identity in ids:
-                result=self.db.execute('''UPDATE vault_deliveries SET state=?,error=?,received_at=?
-                    WHERE id=? AND target=?''',(state,error,int(time.time()) if state in ('archived','purged') else None,identity,target))
+                result=self.db.execute('''UPDATE vault_deliveries SET state=?,error=?,
+                    received_at=coalesce(received_at,?) WHERE id=? AND target=?''',
+                    (state,error,int(time.time()) if state in ('archived','purged') else None,identity,target))
                 if result.rowcount != 1:
                     raise PeerError('Unsolicited archive receipt')
+                if integrity and identity in integrity:
+                    detail=integrity[identity]
+                    if (not isinstance(detail,dict) or detail.get('integrity') not in
+                            ('verified','needs_check','corrupt','missing')
+                            or type(detail.get('receipt_saved')) is not bool
+                            or type(detail.get('needs_check')) is not bool
+                            or any(detail.get(key) is not None and
+                                (type(detail[key]) is not int or detail[key]<0)
+                                for key in ('last_verified_at','last_checked_at','received_at'))):
+                        raise PeerError('Invalid archive integrity metadata')
+                    detail={key:detail.get(key) for key in ('receipt_saved','received_at',
+                        'last_verified_at','last_checked_at','integrity','needs_check')}
+                    self.db.execute('INSERT OR REPLACE INTO vault_delivery_integrity VALUES(?,?,?)',
+                        (identity,target,canonical(detail).decode()))
                 digest=self.db.execute('SELECT digest FROM vault_content WHERE id=?',(identity,)).fetchone()[0]
                 self.sync_hold(digest)
         if state in ('archived','purged'):
@@ -1404,7 +1431,7 @@ class VaultStore:
 
     def receipts(self, peer, ids):
         self.ids(ids)
-        result={'archived':[],'purged':[],'missing':[],'corrupt':[]}
+        result={'archived':[],'purged':[],'missing':[],'corrupt':[],'integrity':{}}
         for identity in ids:
             row=self.db.execute('SELECT source,value,state FROM vault_records WHERE id=?',(identity,)).fetchone()
             if not row:
@@ -1414,9 +1441,46 @@ class VaultStore:
             if row[2]=='purged':
                 result['purged'].append(identity); continue
             record=json.loads(row[1])
-            state='archived' if self.store.object_valid(record['digest'],record['size']) else 'corrupt'
+            detail=self.integrity(record)
+            result['integrity'][identity]=detail
+            # The four legacy groups stay intact. A changed object requests a
+            # repair, while the separate detail makes clear that a metadata
+            # change is not itself proof of corrupt bytes.
+            state='archived' if detail['integrity'] in ('verified','needs_check') and not detail['metadata_changed'] else 'corrupt'
             result[state].append(identity)
         return result
+
+    def integrity(self, record):
+        """Read a saved verification and cheap stat; never read payload bytes."""
+        row=self.db.execute('''SELECT last_verified_at,last_checked_at,stat,integrity
+            FROM vault_integrity WHERE id=?''',(record['id'],)).fetchone()
+        last_verified,last_checked,saved,current=row or (None,None,None,'needs_check')
+        expected=json.loads(saved) if saved else None
+        identity=None
+        try:
+            item=stat_path(self.store.object_path(record['digest']))
+            if not stat.S_ISREG(item.st_mode) or item.st_size!=record['size']:
+                current='corrupt'
+            else:
+                identity=stat_key(item)
+                if expected is not None and identity!=expected and current!='corrupt':
+                    current='needs_check'
+        except FileNotFoundError:
+            current='missing'
+        except (OSError,PeerError):
+            current='needs_check'
+        changed=identity is None or expected is not None and identity!=expected
+        # Establish a cheap baseline for old receipts, preserving their
+        # unknown check time. Never replace a verified baseline on a change.
+        baseline=saved or (canonical(identity).decode() if identity is not None else None)
+        with self.db:
+            self.db.execute('''INSERT OR REPLACE INTO vault_integrity VALUES(?,?,?,?,?)''',
+                (record['id'],last_verified,last_checked,baseline,current))
+        received=self.db.execute('SELECT updated_at FROM vault_records WHERE id=?',
+            (record['id'],)).fetchone()
+        return {'receipt_saved':received is not None,'received_at':received[0] if received else None,
+            'last_verified_at':last_verified,'last_checked_at':last_checked,
+            'integrity':current,'needs_check':current!='verified','metadata_changed':changed}
 
     def offer(self, peer, records):
         self.authorize(peer)
@@ -1467,7 +1531,7 @@ class VaultStore:
     def _accept(self, peer, ids):
         self.authorize(peer)
         self.ids(ids)
-        records, purged, verified = [], [], set()
+        records, purged, verified, checks = [], [], set(), {}
         for identity in ids:
             old=self.db.execute('SELECT value,state,source FROM vault_records WHERE id=?',(identity,)).fetchone()
             if old and old[2] != peer:
@@ -1479,20 +1543,112 @@ class VaultStore:
                 raise PeerError('Archive was not offered')
             record=self.validate(json.loads(incoming[0] if incoming else old[0]),peer)
             content=(record['digest'],record['size'])
-            if content not in verified:
-                if not self.store.object_valid(*content,force=not old):
+            # A repeated historical receipt is metadata-only. Every newly
+            # offered receipt, including deduplication and repair of an older
+            # record, must prove its SHA against actual bytes again.
+            if incoming or not old:
+                if content not in verified and not self.store.object_valid(*content,force=True):
+                    self._save_check(record,False)
                     raise PeerError('Cannot acknowledge missing or corrupt archive content')
-                if not old:
-                    verified.add(content)
+                verified.add(content)
+                checks[identity]=self.store._object_cache[record['digest']]
+            else:
+                detail=self.integrity(record)
+                if detail['integrity'] in ('missing','corrupt') or detail['metadata_changed']:
+                    raise PeerError('Cannot acknowledge changed archive content without verification')
             records.append(record)
         with self.db:
             for record in records:
-                self.db.execute('INSERT OR REPLACE INTO vault_records VALUES(?,?,?,?,?)',
+                self.db.execute('INSERT OR IGNORE INTO vault_records VALUES(?,?,?,?,?)',
                     (record['id'],peer,canonical(record).decode(),'retained',int(time.time())))
+                if record['id'] in checks:
+                    now=int(time.time())
+                    self.db.execute('INSERT OR REPLACE INTO vault_integrity VALUES(?,?,?,?,?)',
+                        (record['id'],now,now,canonical(checks[record['id']]).decode(),'verified'))
             for identity in ids:
                 self.db.execute('DELETE FROM vault_incoming WHERE peer=? AND id=?',(peer,identity))
         self.store.fault('archive_receipt_committed')
-        return {'archived':[r['id'] for r in records],'purged':purged}
+        return {'archived':[r['id'] for r in records],'purged':purged,
+            'integrity':{record['id']:self.integrity(record) for record in records}}
+
+    def _save_check(self, record, valid):
+        """Persist one explicitly completed digest check, including failures."""
+        old=self.db.execute('SELECT last_verified_at,stat FROM vault_integrity WHERE id=?',
+            (record['id'],)).fetchone()
+        last_verified,saved=old or (None,None)
+        now=int(time.time())
+        identity=None
+        try:
+            item=stat_path(self.store.object_path(record['digest']))
+            identity=stat_key(item)
+            state='verified' if valid else 'corrupt'
+            if valid and self.store._object_cache.get(record['digest'])!=identity:
+                state='needs_check'
+        except FileNotFoundError:
+            state='missing'
+        except (OSError,PeerError):
+            state='needs_check'
+        if state=='verified':
+            last_verified=now
+            saved=canonical(identity).decode()
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO vault_integrity VALUES(?,?,?,?,?)',
+                (record['id'],last_verified,now,saved,state))
+        return self.integrity(record)
+
+    def verify(self, ids=None, *, limit=16, max_bytes=8*1024*1024, restart=False):
+        """Explicit bounded full checks; an all-record scan resumes by rowid."""
+        if (type(limit) is not int or not 1<=limit<=MAX_VERSIONS
+                or type(max_bytes) is not int or not 0<=max_bytes<=self.store.max_object_bytes
+                or type(restart) is not bool):
+            raise PeerError('Invalid archive integrity check bounds')
+        cursor_key='vault_integrity_cursor'
+        if ids is not None:
+            self.ids(ids)
+            rows=[]
+            for identity in ids:
+                row=self.db.execute("SELECT rowid,value FROM vault_records WHERE id=? AND state='retained'",
+                    (identity,)).fetchone()
+                if not row:
+                    raise PeerError('Unknown retained archive')
+                rows.append(row)
+            cursor=None
+        else:
+            row=self.db.execute('SELECT value FROM metadata WHERE key=?',(cursor_key,)).fetchone()
+            cursor=0 if restart or not row else int(row[0])
+            rows=list(self.db.execute("SELECT rowid,value FROM vault_records WHERE state='retained' AND rowid>? ORDER BY rowid LIMIT ?",
+                (cursor,limit+1)))
+        results,deferred,used=[],[],0
+        for sequence,raw in rows[:limit]:
+            record=json.loads(raw)
+            if used+record['size']>max_bytes:
+                deferred.append(record['id'])
+                # The durable cursor must not skip work deferred by a budget.
+                if ids is None:
+                    break
+                continue
+            if self.store.cancellation and self.store.cancellation.is_set():
+                raise PeerError('Operation cancelled; integrity check remains pending')
+            try:
+                valid=self.store.object_valid(record['digest'],record['size'],force=True)
+            except (OSError,PeerError):
+                if self.store.cancellation and self.store.cancellation.is_set():
+                    raise
+                valid=False
+            detail=self._save_check(record,valid)
+            used+=record['size']
+            results.append({'id':record['id'],**detail})
+            if ids is None:
+                cursor=sequence
+                with self.db:
+                    self.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(cursor_key,str(cursor)))
+                self.store.fault('archive_integrity_checked')
+        if ids is None:
+            pending=self.db.execute("SELECT 1 FROM vault_records WHERE state='retained' AND rowid>? LIMIT 1",(cursor,)).fetchone() is not None
+        else:
+            pending=bool(deferred) or len(ids)>limit
+        return {'records':results,'checked_count':len(results),'checked_bytes':used,
+            'pending':pending,'cursor':cursor,'deferred_ids':deferred}
 
     def get(self, identity, source=None):
         if not isinstance(identity,str) or not SHA.fullmatch(identity):
@@ -1508,8 +1664,9 @@ class VaultStore:
         records=[]
         for raw, in self.db.execute('SELECT value FROM vault_records WHERE '+clause+' ORDER BY id LIMIT ? OFFSET ?',(*args,limit,offset)):
             record=json.loads(raw)
+            detail=self.integrity(record)
             records.append({**self.public(record),'state':'retained',
-                'available':self.store.object_valid(record['digest'],record['size'])})
+                'available':detail['integrity'] not in ('missing','corrupt'),**detail})
         total=self.db.execute('SELECT count(*) FROM vault_records WHERE '+clause,args).fetchone()[0]
         return {'records':records,'total':total,'limit':limit,'offset':offset}
 
@@ -1523,7 +1680,8 @@ class VaultStore:
             for raw, in self.db.execute('SELECT value FROM vault_outbox ORDER BY seq LIMIT ? OFFSET ?',(limit,offset)):
                 record=json.loads(raw)
                 deliveries={target:{'state':'paused' if record['collection'] in paused and state not in ('archived','purged') else state,
-                    'received_at':received,'error':error} for target,state,received,error in self.db.execute(
+                    'received_at':received,'error':error,'receipt_saved':received is not None,
+                    **self._delivery_integrity(record['id'],target)} for target,state,received,error in self.db.execute(
                     'SELECT target,state,received_at,error FROM vault_deliveries WHERE id=? ORDER BY target',(record['id'],))}
                 records.append({**self.public(record),'targets':deliveries,
                     'sender_bridge':(self.source_file(record['id']) or {}).get('bridged',True),
@@ -1531,6 +1689,12 @@ class VaultStore:
                     'complete':bool(deliveries) and all(d['state'] == 'archived' for d in deliveries.values())})
         return {'captured_count':captured,'pending_count':pending,'archived_count':archived,
             'targets_pending':targets,'records':records,'limit':limit,'offset':offset}
+
+    def _delivery_integrity(self, identity, target):
+        row=self.db.execute('SELECT value FROM vault_delivery_integrity WHERE id=? AND target=?',
+            (identity,target)).fetchone()
+        return json.loads(row[0]) if row else {'last_verified_at':None,'last_checked_at':None,
+            'integrity':'needs_check','needs_check':True}
 
     def purge(self, ids):
         self.ids(ids)
@@ -1555,6 +1719,10 @@ class VaultStore:
 
 class VaultEngineMixin:
     """Public archive APIs; restores always create an explicitly chosen file."""
+    def verify_archives(self, record_ids=None, *, limit=16, max_bytes=8*1024*1024, restart=False):
+        with self._filesystem_lock,self.lock:
+            return self.store.vault.verify(record_ids,limit=limit,max_bytes=max_bytes,restart=restart)
+
     def list_archives(self, *, limit=100, offset=0):
         self._pagination(limit,offset)
         with self.lock:

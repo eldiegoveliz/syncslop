@@ -36,8 +36,12 @@
 <div class="section-row"><h2>Browse stored versions</h2><button id="archives-refresh" class="secondary">Refresh versions</button></div>
 <div class="card"><label class="archive-location" for="archive-location">Vault device<select id="archive-location"><option value="">This device</option></select></label><p id="archive-location-help" class="muted">Versions stored on this device, from permitted sources.</p><p id="archive-browser-state" class="muted" role="status" aria-live="polite"></p><div id="archives"><p>Open Archives to load stored versions.</p></div></div>
 <div class="pagination" aria-label="Stored version pages"><button id="archives-prev" class="secondary" disabled>Previous</button><span id="archives-page"></span><button id="archives-next" class="secondary" disabled>Next</button></div>
+<div class="section-row"><h2>Photos waiting to prepare</h2><button id="archive-discovery-refresh" class="secondary">Refresh waiting photos</button></div>
+<p class="muted">Direct sending records new files without opening them. They are prepared when a chosen vault is reachable. Keep these originals on this device.</p>
+<div id="archive-discovery" class="card"><p>Open Archives to load waiting photos.</p></div>
+<div class="pagination" aria-label="Waiting photo pages"><button id="archive-discovery-prev" class="secondary" disabled>Previous</button><span id="archive-discovery-page"></span><button id="archive-discovery-next" class="secondary" disabled>Next</button></div>
 <div class="section-row"><h2>Versions sent from this device</h2><button id="archive-outbox-refresh" class="secondary">Refresh receipts</button></div>
-<p class="intro archive-intro">A version is archived only after every selected vault confirms receipt. Offline devices, storage errors, and receiving permission can leave a transfer waiting. Pending bytes stay on this device until receipts arrive.</p>
+<p class="intro archive-intro">A version is archived only after every selected vault confirms receipt. Refreshing receipts checks saved records, not every photo's contents. With direct sending, keep originals until receipts arrive. File integrity checks are separate and run only when requested on the vault.</p>
 <p id="archive-outbox-summary" class="muted" role="status" aria-live="polite">Loading receipt counts…</p><div id="archive-outbox" class="card"><p>Open Archives to load receipts.</p></div>
 <div class="pagination" aria-label="Outgoing version pages"><button id="archive-outbox-prev" class="secondary" disabled>Previous</button><span id="archive-outbox-page"></span><button id="archive-outbox-next" class="secondary" disabled>Next</button></div>
 </section>

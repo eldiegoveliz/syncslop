@@ -52,7 +52,6 @@ def verify_browser(test_peer_app, executable):
                 assert not (right.files / "browser-paused.txt").exists()
                 second.locator("#folders").get_by_role("button", name="Resume", exact=True).click()
                 fixture.wait_bytes(right, "browser-paused.txt", b"browser pause preserved bytes")
-                right.action('settings.save', {'vault_sources': [left.status()['device_id']]})
                 first.locator('[data-page="folders"]').click()
                 first.get_by_label('Folder use', exact=True).select_option('vault')
                 first.get_by_label('Keep a sender bridge copy', exact=True).uncheck()
@@ -62,12 +61,22 @@ def verify_browser(test_peer_app, executable):
                                          description='browser saves direct vault mode')
                 direct_bytes = b'photo sent directly through browser-selected vault mode'
                 (left.files / 'direct-browser.jpg').write_bytes(direct_bytes)
+                test_peer_app.eventually(lambda: any(record['path']=='direct-browser.jpg' for record in left.status().get('archive_discovery',[])),
+                                         description='photo queued before vault permits preparation')
+                first.locator('[data-page="archives"]').click()
+                first.locator('#archive-discovery').get_by_text('direct-browser.jpg',exact=True).wait_for()
+                right.action('settings.save', {'vault_sources': [left.status()['device_id']]})
                 def direct_record():
                     status, result, _ = right.request('GET', '/api/archives')
                     return next((record for record in result.get('records', [])
                                  if record['path'] == 'direct-browser.jpg'), None) if status == 200 else None
                 test_peer_app.eventually(direct_record, description='browser-selected direct photo reaches vault')
                 assert not (right.files / 'direct-browser.jpg').exists()
+                second.locator('[data-page="archives"]').click()
+                record_card=second.locator('#archives article').filter(has=second.get_by_role('heading',name='direct-browser.jpg',exact=True))
+                record_card.get_by_role('button',name='Check file integrity',exact=True).click()
+                second.get_by_text('File check finished. Review its integrity status.',exact=True).wait_for()
+                assert direct_record()['integrity']=='verified'
                 first.locator('[data-page="overview"]').click()
                 # Exercise the shipped renderer with a blocked first inventory,
                 # even when the global runtime error and peer queues are empty.
@@ -94,6 +103,7 @@ def verify_browser(test_peer_app, executable):
         return {"dashboard_javascript": True, "browser_pairing": True,
                 "native_watched_transfer": True, "browser_pause_resume": True,
                 "direct_vault_selection_and_transfer": True, "blocked_discovery_status": True,
+                "metadata_queue_visible": True, "explicit_integrity_check": True,
                 "mobile_overflow": False}
     finally:
         fixture.tearDown()

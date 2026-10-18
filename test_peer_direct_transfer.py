@@ -34,6 +34,7 @@ class PeerDirectTransferTests(unittest.TestCase):
             source=lab.engines['source']
             with patch.object(source.store,'capture',side_effect=AssertionError('Direct mode copied a payload')):
                 lab.scan('source')
+                source.prepare_vault_sources('vault-one')
             record,=journal(source)
             self.assertEqual(source.store.storage_usage(),0)
             self.assertEqual(source.store.db.execute('SELECT count(*) FROM versions').fetchone()[0],0)
@@ -62,7 +63,7 @@ class PeerDirectTransferTests(unittest.TestCase):
         with direct_laboratory() as lab:
             payload=os.urandom(CHUNK_BYTES*2+31)
             lab.write('source','image',payload); lab.scan('source'); lab.start('vault-one')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             def disconnect(boundary):
                 if boundary=='transfer_chunk_sent':
                     raise OSError('generated disconnect after first durable chunk')
@@ -88,7 +89,7 @@ class PeerDirectTransferTests(unittest.TestCase):
         with direct_laboratory() as lab:
             payload=b'a'*(CHUNK_BYTES*2+1)
             path=lab.write('source','changing',payload); lab.scan('source')
-            source=lab.engines['source']; old,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); old,=journal(source)
             original_stat=path.stat()
             changed=False
             def mutate(boundary):
@@ -119,7 +120,7 @@ class PeerDirectTransferTests(unittest.TestCase):
     def test_lost_ack_reconciles_after_source_delete_and_receiving_disabled(self):
         with direct_laboratory() as lab:
             lab.write('source','image',b'remote custody survives lost response'); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             def lost_receipt(boundary):
                 if boundary=='archive_receipt_committed':
                     raise OSError('generated lost durable receipt response')
@@ -148,7 +149,7 @@ class PeerDirectTransferTests(unittest.TestCase):
         with direct_laboratory() as lab:
             payload=b'temporarily disconnected original'
             path=lab.write('source','image',payload); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             path.unlink(); lab.start('vault-one'); source.sync_once('vault-one')
             self.assertEqual(source.archive_status()['records'][0]['targets']['vault-one']['state'],'source_unavailable')
             lab.write('source','image',payload); lab.scan('source')
@@ -159,7 +160,7 @@ class PeerDirectTransferTests(unittest.TestCase):
     def test_receiver_checks_full_digest_before_acknowledging_direct_original(self):
         with direct_laboratory() as lab:
             lab.write('source','image',b'a'*(CHUNK_BYTES+7)); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             actual=source.store.vault.source_chunk
             def corrupted(record,offset):
                 chunk=actual(record,offset)
@@ -177,7 +178,8 @@ class PeerDirectTransferTests(unittest.TestCase):
         with direct_laboratory() as lab:
             payload=b'complete archive image'
             lab.write('source','image',payload); lab.scan('source')
-            source,vault=lab.engines['source'],lab.engines['vault-one']; record,=journal(source)
+            source,vault=lab.engines['source'],lab.engines['vault-one']
+            source.prepare_vault_sources('vault-one'); record,=journal(source)
             with vault.lock:
                 vault.store.vault.offer('source',[record])
                 vault.store.upload('source',record['digest'],record['size'],0,payload,archive=True)
@@ -196,7 +198,7 @@ class PeerDirectTransferTests(unittest.TestCase):
             self.skipTest('Root rename and hardlink fixture uses POSIX semantics')
         with direct_laboratory() as lab:
             path=lab.write('source','image',b'original'); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             root=path.parent; moved=root.with_name('original-files')
             root.rename(moved); root.mkdir()
             os.link(moved/'image',root/'image')
@@ -208,7 +210,7 @@ class PeerDirectTransferTests(unittest.TestCase):
     def test_original_change_during_read_returns_no_chunk(self):
         with direct_laboratory() as lab:
             path=lab.write('source','image',b'original stable content'); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             original_open=SecureRoot.open_read; before=path.stat()
             @contextmanager
             def mutating_open(root,relative):
@@ -233,6 +235,7 @@ class PeerDirectTransferTests(unittest.TestCase):
         with direct_laboratory() as lab:
             lab.write('source','stale',b'stale file'); lab.write('source','good',b'good file')
             lab.scan('source'); lab.start('vault-one')
+            lab.engines['source'].prepare_vault_sources('vault-one')
             original_open=SecureRoot.open_read
             @contextmanager
             def racing_open(root,relative):
@@ -251,7 +254,7 @@ class PeerDirectTransferTests(unittest.TestCase):
     def test_sender_bridge_promotion_preserves_archive_identity_and_receipts(self):
         with direct_laboratory(targets=('vault-one','vault-two')) as lab:
             lab.write('source','image',b'original promoted to bridge'); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             lab.start('vault-one'); lab.sync('source','vault-one')
             lab.configs['source']['collections'][0]['sender_bridge']=True
             source=lab.restart('source'); lab.scan('source')
@@ -298,25 +301,28 @@ class PeerDirectTransferTests(unittest.TestCase):
             self.skipTest('Symlink fixture needs POSIX symlink privileges')
         with direct_laboratory() as lab:
             path=lab.write('source','photos/image',b'original'); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']; source.prepare_vault_sources('vault-one'); record,=journal(source)
             parent=path.parent; moved=parent.with_name('moved-photos')
             parent.rename(moved); parent.symlink_to(moved,target_is_directory=True)
             with self.assertRaises(PeerSourceUnavailable),source.lock:
                 source.store.vault.source_chunk(record,0)
             self.assertFalse(source.archive_status()['records'][0]['source_available'])
 
-    def test_new_archive_target_backfills_journal_without_claiming_zero_target_receipt(self):
+    def test_new_archive_target_prepares_discovery_without_claiming_zero_target_receipt(self):
         with direct_laboratory(targets=()) as lab:
             lab.write('source','image',b'waiting for selected vault'); lab.scan('source')
-            source=lab.engines['source']; record,=journal(source)
+            source=lab.engines['source']
             status=source.archive_status()
             self.assertEqual(status['archived_count'],0)
-            self.assertFalse(status['records'][0]['complete'])
+            self.assertEqual(status['captured_count'],0)
+            self.assertEqual(status['discovery_pending_count'],1)
+            self.assertEqual(journal(source),[])
             lab.configs['source']['collections'][0]['archive_targets']=['vault-one']
             source=lab.restart('source')
-            self.assertEqual(journal(source)[0]['id'],record['id'])
-            self.assertEqual(source.archive_status()['records'][0]['targets']['vault-one']['state'],'pending')
+            self.assertEqual(source.archive_status()['discovery_pending_count'],1)
+            self.assertEqual(journal(source),[])
             lab.start('vault-one'); lab.sync('source','vault-one')
+            self.assertEqual(len(journal(source)),1)
             self.assertEqual(source.archive_status()['archived_count'],1)
 
     def test_shared_name_cannot_send_or_receive_ordinary_sync_in_vault_mode(self):

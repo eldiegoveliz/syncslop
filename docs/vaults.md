@@ -190,3 +190,35 @@ Vault-only configurations use top-level `"version": 2`. The app upgrades this
 field when vault-only mode is enabled so older runtimes refuse the configuration
 instead of treating the folder as ordinary sync. Keep a compatible app version
 installed, including when restoring an earlier installation.
+
+## Reconnect without rereading the photo library
+
+For vault-only folders with the sender bridge disabled, discovery saves file
+paths, sizes, and filesystem metadata in a persistent queue. It does not open
+new photos just because the laptop is offline. When an authenticated, permitted
+vault becomes reachable, the sender prepares queued files and transfers their
+verified content. Unchanged files already prepared for delivery are not hashed
+again merely because either app restarted.
+
+File notifications update this queue. Startup and recovery from missed
+notifications can still list folders and compare metadata; that is different
+from reading every photo's contents. A file deleted before preparation remains
+visible as unavailable instead of being counted as backed up. Keep originals
+until each selected vault confirms receipt.
+
+The vault saves both its receipt and integrity-check information durably.
+Refreshing receipts and browsing archives consult those records and filesystem
+metadata without a full content scan. Missing files and changed metadata can
+trigger attention or repair. A historical receipt is evidence of a successful
+transfer, not proof that the disk has been freshly checked today.
+
+To check a stored file's contents, open **Archives** on the vault and select
+**Check file integrity** for that version. The check reads that file, verifies
+its hash, and records the result and time. Checks do not run automatically on
+startup or reconnection. Restoring a file still verifies its contents, and new
+transfers still require content verification before a receipt is issued.
+
+The sender bridge remains a separate choice: enabling it deliberately reads and
+copies new files while offline so they can be sent even after original deletion.
+Direct sending saves that space and postpones preparation until a vault is
+reachable.

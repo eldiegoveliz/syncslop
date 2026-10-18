@@ -44,7 +44,8 @@ class DirectSourceRuntimeTests(unittest.TestCase):
                 self.assertEqual(engine.sync_collections(), set())
                 lab.write('a', 'photo.jpg', b'generated version two original')
                 engine.scan_complete()
-                self.assertEqual(len(sources(engine)), 1)
+                self.assertEqual(len(sources(engine)), 0)
+                self.assertEqual(engine.archive_status()['discovery_pending_count'], 1)
                 self.assertFalse(engine.store.heads('shared', 'photo.jpg'))
             # Changing modes later must keep older runtimes excluded.
             loaded['collections'][0].update(mode='sync', sender_bridge=True)
@@ -96,7 +97,7 @@ class DirectSourceRuntimeTests(unittest.TestCase):
                 with self.assertRaises(PeerError):
                     PeerEngine(config)
 
-    def test_direct_inventory_hashes_without_sender_payload_or_causal_heads(self):
+    def test_direct_inventory_prepares_without_sender_payload_or_causal_heads(self):
         with laboratory() as lab:
             engine=vault_source(lab)
             engine.store.storage_budget_bytes=0
@@ -104,6 +105,9 @@ class DirectSourceRuntimeTests(unittest.TestCase):
             path=lab.write('a','nested/photo.jpg',payload)
             with patch.object(engine.store,'capture',side_effect=AssertionError('Direct mode copied sender payload')):
                 engine.scan_complete(max_entries=1)
+                self.assertFalse(sources(engine))
+                self.assertEqual(engine.archive_status()['discovery_pending_count'],1)
+                engine.prepare_vault_sources('b')
             first=sources(engine)
             self.assertEqual(len(first),1)
             self.assertEqual((first[0]['digest'],first[0]['size']),(hashlib.sha256(payload).hexdigest(),len(payload)))
@@ -120,12 +124,14 @@ class DirectSourceRuntimeTests(unittest.TestCase):
             self.assertEqual(sources(engine),first)
             path.write_bytes(payload)
             engine.scan_complete()
+            engine.prepare_vault_sources('b')
             self.assertEqual(sources(engine),first)
             self.assertTrue(engine.store.vault.source_available(first[0]))
             original=path.stat()
             path.write_bytes(b'x'*len(payload))
             os.utime(path,ns=(original.st_atime_ns,original.st_mtime_ns))
             engine.scan_complete()
+            engine.prepare_vault_sources('b')
             records=sources(engine)
             self.assertEqual(len(records),2)
             self.assertNotEqual(records[0]['id'],records[1]['id'])
@@ -156,6 +162,7 @@ class DirectSourceRuntimeTests(unittest.TestCase):
         with laboratory() as lab:
             engine=vault_source(lab)
             path=lab.write('a','changing.jpg',b'a'*(CHUNK_BYTES+100))
+            engine.scan_complete(max_entries=1)
             secure=engine.collections['shared']['secure']
             original=secure.open_read
             changed=[]
@@ -182,13 +189,13 @@ class DirectSourceRuntimeTests(unittest.TestCase):
                     yield Reader(stream)
 
             with patch.object(secure,'open_read',side_effect=mutate):
-                with self.assertRaisesRegex(PeerError,'changed'):
-                    engine.scan_once(max_entries=1)
+                result=engine.prepare_vault_sources('b')
+            self.assertEqual(result['unavailable'],1)
             self.assertFalse(sources(engine))
-            self.assertEqual(engine.progress['shared']['blocked_path'],'changing.jpg')
-            self.assertEqual(engine._scans['shared']['pending'][0],'changing.jpg')
-            while engine.progress['shared']['phase']!='idle':
-                engine.scan_once(max_entries=1)
+            discovery=engine.archive_status()['discovery_records'][0]
+            self.assertEqual(discovery['state'],'source_unavailable')
+            self.assertIn('changed',discovery['error'])
+            engine.prepare_vault_sources('b')
             record=sources(engine)[0]
             self.assertEqual(record['digest'],hashlib.sha256(path.read_bytes()).hexdigest())
             self.assertEqual(engine.progress['shared']['scanned'],1)
@@ -198,11 +205,12 @@ class DirectSourceRuntimeTests(unittest.TestCase):
         with laboratory() as lab:
             engine=vault_source(lab)
             lab.write('a','large.jpg',b'generated source'*(CHUNK_BYTES//5))
+            engine.scan_complete(max_entries=1)
             errors=[]
 
             def scan():
                 try:
-                    engine.scan_once(max_entries=1)
+                    engine.prepare_vault_sources('b',max_entries=1)
                 except PeerError as error:
                     errors.append(error)
 
@@ -211,18 +219,17 @@ class DirectSourceRuntimeTests(unittest.TestCase):
                 thread.start()
                 try:
                     self.assertTrue(entered.wait(3))
-                    self.assertEqual(engine.status()['progress']['shared']['scanned'],0)
+                    self.assertEqual(engine.status()['archive_discovery_pending_count'],1)
                     engine.set_paused('shared',True)
                 finally:
                     release.set()
                     thread.join(5)
             self.assertFalse(thread.is_alive())
-            self.assertEqual(len(errors),1)
+            self.assertFalse(errors)
             self.assertEqual(engine.progress['shared']['phase'],'paused')
             self.assertFalse(sources(engine))
             engine.set_paused('shared',False)
-            while engine.progress['shared']['phase']!='idle':
-                engine.scan_once(max_entries=1)
+            engine.prepare_vault_sources('b')
             self.assertEqual(len(sources(engine)),1)
             self.assertFalse(engine.status()['local_errors'])
 
@@ -232,9 +239,9 @@ class DirectSourceRuntimeTests(unittest.TestCase):
             payload=b'generated original stays available'
             lab.write('a','photo.jpg',payload)
             engine.scan_complete()
-            record=sources(engine)[0]
             lab.start('b')
             self.assertFalse(lab.sync('a','b')['waiting'])
+            record=sources(engine)[0]
             receipt=engine.store.db.execute('SELECT state,received_at FROM vault_deliveries WHERE id=?',
                 (record['id'],)).fetchone()
             self.assertEqual(receipt[0],'archived')
@@ -276,6 +283,7 @@ class DirectSourceRuntimeTests(unittest.TestCase):
             engine=vault_source(lab)
             lab.write('a','photo.jpg',b'generated bound source')
             engine.scan_complete()
+            engine.prepare_vault_sources('b')
             old=sources(engine)[0]
             descriptor=engine.store.vault.source_file(old['id'])
             binding=json.loads(engine.store.db.execute('SELECT value FROM metadata WHERE key=?',
@@ -285,6 +293,7 @@ class DirectSourceRuntimeTests(unittest.TestCase):
             lab.configs['a']['collections'][0].update(root=str(destination),rebind_from=binding)
             engine=lab.restart('a')
             engine.scan_complete()
+            engine.prepare_vault_sources('b')
             records=sources(engine)
             self.assertEqual(len(records),2)
             self.assertEqual(records[0],old)
@@ -332,6 +341,7 @@ class DirectSourceRuntimeTests(unittest.TestCase):
             self.assertTrue(engine.store.db.execute('SELECT 1 FROM incoming WHERE id=?',(remote['id'],)).fetchone())
             lab.write('a','local.jpg',b'direct archive version')
             engine.scan_complete()
+            engine.prepare_vault_sources('b')
             journal=sources(engine)[-1]
             self.assertEqual(engine.store.heads('shared','local.jpg'),[original])
             self.assertEqual(engine.status()['peers']['b']['pending'],0)

@@ -35,7 +35,7 @@ ACTIONS = {'sync.pause', 'sync.resume', 'trash.restore', 'trash.purge',
            'pairing.create', 'pairing.import', 'pairing.confirm', 'settings.save'}
 ACTIONS.update({'updates.check', 'updates.install', 'updates.stage'})
 ACTIONS.add('sync.retry')
-ACTIONS.update({'archive.restore', 'archive.purge'})
+ACTIONS.update({'archive.restore', 'archive.purge', 'archive.verify'})
 
 
 def encoded(value):
@@ -612,6 +612,12 @@ class PeerApplication:
             if not self.engine:
                 raise ValueError('Reconnect this device storage to manage archives')
             return self.engine.purge_archives(args.get('record_ids'), confirm=args.get('confirm'))
+        if action == 'archive.verify':
+            if not self.engine:
+                raise ValueError('Reconnect this device storage to check archives')
+            return self.engine.verify_archives(args.get('record_ids'),
+                limit=args.get('limit',16),max_bytes=args.get('max_bytes',8*1024*1024),
+                restart=args.get('restart',False))
         if action == 'trash.purge':
             if not self.engine:
                 raise ValueError('Reconnect this device storage to manage trash')

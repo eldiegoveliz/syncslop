@@ -283,11 +283,17 @@ class PeerClient:
                 if sum(len(group) for group in groups)!=len(checked) or set(v for group in groups for v in group)!=set(checked):
                     raise PeerError('Invalid archive receipt reconciliation')
                 with self.engine.lock:
-                    vault.state(self.peer_id,result['archived'],'archived')
-                    vault.state(self.peer_id,result['purged'],'purged')
-                    vault.state(self.peer_id,result['missing'],'error','Vault no longer has the acknowledged archive')
-                    vault.state(self.peer_id,result['corrupt'],'error','Vault archive bytes are missing or corrupt')
+                    integrity=result.get('integrity')
+                    vault.state(self.peer_id,result['archived'],'archived',integrity=integrity)
+                    vault.state(self.peer_id,result['purged'],'purged',integrity=integrity)
+                    vault.state(self.peer_id,result['missing'],'error','Vault no longer has the acknowledged archive',integrity=integrity)
+                    vault.state(self.peer_id,result['corrupt'],'error','Vault archive bytes are missing or changed; verification or repair is needed',integrity=integrity)
                 reconciled_purges=len(result['purged'])
+        # Only an authenticated live vault that accepts this source can cause
+        # discovery metadata to become hashed transfer work. Preparation takes
+        # the filesystem lock before the metadata lock itself.
+        if hello.get('vault_version')==1 and hello.get('vault_accepting') is True:
+            self.engine.prepare_vault_sources(self.peer_id)
         with self.engine.lock:
             records=vault.pending(self.peer_id,{name for name,value in self.engine.paused.items() if value})
             ids=[record['id'] for record in records]
@@ -308,8 +314,8 @@ class PeerClient:
             if sum(map(len,groups))!=len(ids) or set(identity for group in groups for identity in group)!=set(ids):
                 raise PeerError('Invalid archive receipt reconciliation')
             with self.engine.lock:
-                vault.state(self.peer_id,receipt['archived'],'archived')
-                vault.state(self.peer_id,receipt['purged'],'purged')
+                vault.state(self.peer_id,receipt['archived'],'archived',integrity=receipt.get('integrity'))
+                vault.state(self.peer_id,receipt['purged'],'purged',integrity=receipt.get('integrity'))
             reconciled_archives=len(receipt['archived'])
             reconciled_purges+=len(receipt['purged'])
             done=set(receipt['archived'])|set(receipt['purged'])
@@ -339,8 +345,8 @@ class PeerClient:
             if set(archived)&set(purged) or set(archived)|set(purged)!=set(ids):
                 raise PeerError('Vault receipts differ from offered archive records')
             with self.engine.lock:
-                vault.state(self.peer_id,archived,'archived')
-                vault.state(self.peer_id,purged,'purged')
+                vault.state(self.peer_id,archived,'archived',integrity=response.get('integrity'))
+                vault.state(self.peer_id,purged,'purged',integrity=response.get('integrity'))
             return {'archived':len(archived)+reconciled_archives,'purged':len(purged)+reconciled_purges}
         except (OSError,PeerError,ValueError,KeyError,TypeError) as error:
             with self.engine.lock:
@@ -419,6 +425,8 @@ class PeerClient:
         with self.engine.lock:
             waiting = bool(self.engine.store.pending(self.peer_id,1,collections=shared))
             archive_waiting=self.engine.store.db.execute("SELECT 1 FROM vault_deliveries WHERE target=? AND state NOT IN ('archived','purged') LIMIT 1",(self.peer_id,)).fetchone() is not None
+            archive_waiting=archive_waiting or bool(self.engine._vault_discovery_status(
+                include_records=False,peer=self.peer_id)['discovery_pending_count'])
         return {'received':received,'receipts':receipts,'applied':result['applied'],'waiting':waiting or self._remote_waiting,
                 'transfer_pending':(waiting or self._remote_waiting or archive_waiting) and bool(received or receipts or archives.get('archived')),
                 'archives':archives,'archive_waiting':archive_waiting,
@@ -565,6 +573,9 @@ class PeerServer:
         with self.engine.lock:
             store = self.engine.store
             if method=='GET' and path=='/v1/hello' and not query:
+                # Authentication happened before dispatch. A peer that has
+                # returned should not wait out an old offline retry backoff.
+                self.engine._retry.pop(peer,None)
                 return canonical({'version':1,'device_id':self.engine.device_id,'collections':sorted(self.engine.sync_collections()),
                     'mode':self.engine.mode,'vault_version':1,
                     'vault_accepting':peer in store.vault.sources}),'application/json'
