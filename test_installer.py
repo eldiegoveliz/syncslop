@@ -226,15 +226,18 @@ class InstallerTest(unittest.TestCase):
                                   headers={'Origin': self.server})
         self.assertTrue(owner['authenticated'])
         self.assertIn('HttpOnly', headers['Set-Cookie'])
-        pairing, _ = http_json(self.server, '/api/pairing', {'device': 'phone'},
-                              headers={'Origin': self.server, 'Cookie': headers['Set-Cookie'], 'X-Syncslop-CSRF': owner['csrf']})
+        # URL-safe random codes may start with a dash. Exercise that case
+        # through real enrollment, binding the CLI value with --code=VALUE.
+        with patch('device_reports.secrets.token_urlsafe', return_value='-' + 'a' * 31):
+            pairing, _ = http_json(self.server, '/api/pairing', {'device': 'phone'},
+                                  headers={'Origin': self.server, 'Cookie': headers['Set-Cookie'], 'X-Syncslop-CSRF': owner['csrf']})
         folder = self.phone_home / 'Documents'
         folder.mkdir(parents=True)
         # Bind the simulated phone to its own loopback IP; enrollment still uses real HTTP.
         real_post = lambda server, path, value, token=None: http_json(server, path, value, token, source='127.0.0.2')[0]
         with patch('installer.post', side_effect=real_post):
             self.run_setup(['--role', 'phone', '--home', str(self.phone_home), '--no-start', '--server', self.server,
-                            '--sftp-host', '127.0.0.1', '--sftp-user', 'syncslop-sftp', '--code', pairing['code'],
+                            '--sftp-host', '127.0.0.1', '--sftp-user', 'syncslop-sftp', '--code=' + pairing['code'],
                             '--folder', 'documents=' + str(folder)])
         phone_settings = installer.load(self.phone_home / '.config/syncslop-reporter/config.json')
         self.assertEqual(phone_settings['device'], 'phone')
