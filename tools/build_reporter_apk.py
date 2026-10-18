@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--keystore', type=Path, help='Existing external APK signing keystore; omit for an unsigned build')
     parser.add_argument('--password-file', type=Path, help='External keystore password file')
     parser.add_argument('--alias', default='syncslop')
+    parser.add_argument('--expected-cert-sha256', help='Previously established APK signer fingerprint (hex)')
     parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'dist/syncslop-reporter.apk')
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1]
@@ -45,6 +46,10 @@ def main():
         peer_key = peer_installer._key(args.peer_public_key)
         peer_release = peer_installer.verify_metadata(args.peer_metadata, peer_key)
         peer_installer._bundle(args.peer_bundle, peer_release, peer_key)
+        if args.keystore:
+            from release_manifest import read_release
+            if peer_release['version'] != read_release(source)['version_code']:
+                parser.error('Production APK and bundled engine versions differ')
     build_tools = args.sdk / 'build-tools' / args.build_tools
     android = args.sdk / 'platforms' / args.platform / 'android.jar'
     for path in (android, *(build_tools / name for name in ('aapt2', 'd8', 'zipalign', 'apksigner'))):
@@ -65,7 +70,8 @@ def main():
             shutil.copy2(args.peer_metadata, assets / 'peer_bundle.json')
             (assets / 'peer_release_key.json').write_text(json.dumps(peer_key))
         (assets / 'release_key.json').write_text(json.dumps(key))
-        shutil.copy2(source / 'LICENSE', assets / 'LICENSE')
+        for name in ('LICENSE', 'NOTICE'):
+            shutil.copy2(source / name, assets / name)
         run(build_tools / 'aapt2', 'compile', '--dir', source / 'android/res', '-o', work / 'resources.zip')
         run(build_tools / 'aapt2', 'link', '-o', work / 'unsigned.apk', '-I', android,
             '--manifest', source / 'android/AndroidManifest.xml', '-A', assets, work / 'resources.zip')
@@ -84,6 +90,11 @@ def main():
             run(build_tools / 'apksigner', 'sign', '--ks', args.keystore, '--ks-key-alias', args.alias,
                 '--ks-pass', 'file:' + str(args.password_file), '--out', args.output, work / 'aligned.apk')
             run(build_tools / 'apksigner', 'verify', '--verbose', args.output)
+            certificates = subprocess.check_output([str(build_tools / 'apksigner'), 'verify', '--print-certs',
+                                                    str(args.output)], env=env, text=True)
+            actual = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)', certificates)
+            if args.expected_cert_sha256 and actual != [args.expected_cert_sha256.replace(':', '').lower()]:
+                raise ValueError('APK signing identity differs from the established release certificate')
         else:
             shutil.copy2(work / 'aligned.apk', args.output)
         badging = subprocess.check_output([str(build_tools / 'aapt2'), 'dump', 'badging', str(args.output)], env=env, text=True)

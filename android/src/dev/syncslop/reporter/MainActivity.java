@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
  private final Handler handler=new Handler();
  private final Runnable update=new Runnable(){public void run(){
   SharedPreferences preferences=ReportService.prefs(MainActivity.this);
-  boolean enabled=preferences.getBoolean("auto_updates",false)&&getPackageManager().canRequestPackageInstalls();
+  boolean enabled=UpdateChoice.BUILTIN.equals(preferences.getString("update_mode",UpdateChoice.MANUAL))&&preferences.getBoolean("auto_updates",false)&&getPackageManager().canRequestPackageInstalls();
   if(automaticUpdates.isChecked()!=enabled){refreshingUpdates=true;try{automaticUpdates.setChecked(enabled);}finally{refreshingUpdates=false;}}
   String text=preferences.getString("peer_status","Standalone sync is not installed");
   if(preferences.contains("token")||preferences.getBoolean("enabled",false)||preferences.getBoolean("termux",false))text+="\n"+preferences.getString("status","Ready to connect")+"\n"+preferences.getString("termux_status","")+"\n"+preferences.getString("update_status","");
@@ -73,19 +73,47 @@ public class MainActivity extends Activity {
     else chooseHome();
    }catch(Exception e){message("Termux is not installed or not visible to the reporter.");}
   });
-  TextView updateTitle=new TextView(this);updateTitle.setText("App updates");updateTitle.setTextSize(19);updateTitle.setPadding(0,24,0,8);legacy.addView(updateTitle);
-  TextView updateInfo=new TextView(this);updateInfo.setText("Updates come from your dashboard and must have this app's signing key. Android may still ask you to confirm an install.");legacy.addView(updateInfo);
-  automaticUpdates=new Switch(this);automaticUpdates.setText("Automatic signed app updates");automaticUpdates.setChecked(ReportService.prefs(this).getBoolean("auto_updates",false)&&getPackageManager().canRequestPackageInstalls());legacy.addView(automaticUpdates);
+  TextView updateTitle=new TextView(this);updateTitle.setText("Updates");updateTitle.setTextSize(19);updateTitle.setPadding(0,24,0,8);layout.addView(updateTitle);
+  TextView updateInfo=new TextView(this);updateInfo.setText("Choose who checks app updates. Manual checks run only when you tap. Obtainium manages the APK externally; the built-in updater uses your configured dashboard.");layout.addView(updateInfo);
+  Spinner modes=new Spinner(this);
+  modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Manual", "External / Obtainium", "Built-in dashboard updater"}));
+  String mode=ReportService.prefs(this).getString("update_mode",UpdateChoice.MANUAL);
+  modes.setSelection(UpdateChoice.EXTERNAL.equals(mode)?1:UpdateChoice.BUILTIN.equals(mode)?2:0);layout.addView(modes);
+  modes.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+   public void onNothingSelected(AdapterView<?> parent){}
+   public void onItemSelected(AdapterView<?> parent,android.view.View view,int position,long id){
+    String selected=position==1?UpdateChoice.EXTERNAL:position==2?UpdateChoice.BUILTIN:UpdateChoice.MANUAL;
+    SharedPreferences prefs=ReportService.prefs(MainActivity.this);
+    if(!selected.equals(prefs.getString("update_mode",UpdateChoice.MANUAL))){
+     prefs.edit().putString("update_mode",selected).putBoolean("auto_updates",false).apply();
+     Updater.cancel(MainActivity.this);
+    }
+   }
+  });
+  button(layout,"Open releases / Obtainium source",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/eldiegoveliz/syncslop/releases"))));
+  automaticUpdates=new Switch(this);automaticUpdates.setText("Check dashboard app updates automatically");automaticUpdates.setChecked(UpdateChoice.BUILTIN.equals(mode)&&ReportService.prefs(this).getBoolean("auto_updates",false));layout.addView(automaticUpdates);
   automaticUpdates.setOnCheckedChangeListener((button,checked)->{
    if(refreshingUpdates)return;
+   if(checked&&!UpdateChoice.BUILTIN.equals(ReportService.prefs(this).getString("update_mode",UpdateChoice.MANUAL))){automaticUpdates.setChecked(false);message("Select Built-in dashboard updater first.");return;}
    if(checked&&!getPackageManager().canRequestPackageInstalls()){
     automaticUpdates.setChecked(false);
-    new AlertDialog.Builder(this).setMessage("Allow updates from Syncslop in Android's next screen, then return with Back.")
+    new AlertDialog.Builder(this).setMessage("Allow installs from Syncslop in Android settings, then return with Back.")
      .setPositiveButton("Open Android settings",(dialog,which)->startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),8))
      .setNegativeButton("Cancel",null).show();
-   }else{ReportService.prefs(this).edit().putBoolean("auto_updates",checked).putString("update_status",checked?"Automatic updates enabled":"Automatic updates disabled").apply();if(checked)Updater.check(this,true);}
+   }else{if(!checked)Updater.cancel(this);ReportService.prefs(this).edit().putBoolean("auto_updates",checked).putString("update_status",checked?"Dashboard update checks enabled":"Automatic app checks disabled").apply();if(checked)Updater.check(this,false);}
   });
-  button(legacy,"Check app update",()->Updater.check(this,true));
+  button(layout,"Check dashboard app update now",()->{
+   if(UpdateChoice.EXTERNAL.equals(ReportService.prefs(this).getString("update_mode",UpdateChoice.MANUAL))){message("Obtainium manages app updates. Use its check control or open Releases.");return;}
+   if(!getPackageManager().canRequestPackageInstalls()){startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),9);return;}
+   Updater.check(this,true);
+  });
+  TextView engineInfo=new TextView(this);engineInfo.setText("The Termux sync engine updates separately from this app. Its matching signed release is bundled here. Updates preserve device settings, approvals, queued files, and partial transfers.");layout.addView(engineInfo);
+  button(layout,"Check bundled engine version",()->peerAction("bundle_status"));
+  button(layout,"Install bundled engine / retry",()->new AlertDialog.Builder(this).setMessage("Update the Termux engine when its current transfer batch finishes? Older engines need Stop sync first. Saved work resumes after restart.")
+   .setPositiveButton("Update",(d,w)->{String pending=ReportService.prefs(this).getString("peer_update_request","");peerAction(pending.isEmpty()?"bundle_update":"resume_update");}).setNegativeButton("Cancel",null).show());
+  Switch engineUpdates=new Switch(this);engineUpdates.setText("Keep Termux engine matched after app updates");engineUpdates.setChecked(ReportService.prefs(this).getBoolean("peer_auto_update",false));layout.addView(engineUpdates);
+  engineUpdates.setOnCheckedChangeListener((button,checked)->{ReportService.prefs(this).edit().putBoolean("peer_auto_update",checked).apply();if(checked)peerAction("bundle_status");});
+  button(layout,"License and notices",()->{try{message(new String(PeerTermuxAccess.asset(this,"NOTICE"),"UTF-8")+"\n\n"+new String(PeerTermuxAccess.asset(this,"LICENSE"),"UTF-8"));}catch(Exception error){message("GNU GPL version 3 only. See the source repository for LICENSE and NOTICE.");}});
   status=new TextView(this);status.setTextSize(14);status.setPadding(0,24,0,0);layout.addView(status);
   if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
  }
@@ -153,6 +181,7 @@ public class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
+  if(request==9){if(getPackageManager().canRequestPackageInstalls())Updater.check(this,true);return;}
   if(request==8){if(getPackageManager().canRequestPackageInstalls())automaticUpdates.setChecked(true);else message("Updates remain off. You can enable them later.");return;}
   if(request==13&&result==RESULT_OK&&data!=null){
    Uri selected=data.getData();if(selected==null)return;
@@ -198,6 +227,9 @@ public class MainActivity extends Activity {
    });
   }catch(Exception e){runOnUiThread(()->message(e.getMessage()));}}).start();
  }
- @Override protected void onResume(){super.onResume();PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);handler.post(update);}
+ @Override protected void onResume(){super.onResume();PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);handler.post(update);
+  SharedPreferences prefs=ReportService.prefs(this);
+  if(prefs.getBoolean("peer_enabled",false))peerAction(prefs.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");
+ }
  @Override protected void onPause(){PeerTermuxResult.foreground.clear();handler.removeCallbacks(update);super.onPause();}
 }

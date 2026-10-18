@@ -353,12 +353,14 @@ def laptop_package(server, pairing):
             for name in ('reporter.py', 'resource_report.py', 'device_manager.py'):
                 code.writestr(name, Path(__file__).with_name(name).read_bytes())
             code.writestr('release_key.json', json.dumps(public_key()))
-            code.writestr('LICENSE', Path(__file__).with_name('LICENSE').read_bytes())
+            for name in ('LICENSE', 'NOTICE'):
+                code.writestr(name, Path(__file__).with_name(name).read_bytes())
             code.writestr('__main__.py', 'from reporter import main\nmain()\n')
         bundle.writestr('Syncslop/syncslop-reporter.pyz', program.getvalue())
         setup = {'server': server, 'upgrade': True} if pairing.get('upgrade') else {'server': server, 'code': pairing['code']}
         bundle.writestr('Syncslop/setup.json', json.dumps(setup))
-        bundle.writestr('Syncslop/LICENSE', Path(__file__).with_name('LICENSE').read_bytes())
+        for name in ('LICENSE', 'NOTICE'):
+            bundle.writestr('Syncslop/' + name, Path(__file__).with_name(name).read_bytes())
         launcher = zipfile.ZipInfo('Syncslop/Install Syncslop.desktop')
         launcher.external_attr = (0o100755 << 16)
         bundle.writestr(launcher, '[Desktop Entry]\nType=Application\nName=Install Syncslop reporter\n'

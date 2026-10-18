@@ -4,12 +4,13 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,6 +45,11 @@ jobs:
           python tools/verify_public_candidate.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks" --history
       - name: Run engine and real installation tests
         run: python -m unittest discover -v
+      - name: Check GPL license, shared version, and updater consent
+        run: |
+          python tools/release_manifest.py
+          python tools/check_android_policy.py
+          python tools/verify_bundled_engine_update.py
       - name: Exercise file creation, deletion, recovery, and trash expiry
         run: |
           mkdir -p dist

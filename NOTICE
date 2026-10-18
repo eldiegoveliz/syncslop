@@ -1,15 +1,49 @@
 Syncslop
+Copyright (c) 2026 Syncslop contributors
+SPDX-License-Identifier: GPL-3.0-only
 
-The MIT license in LICENSE covers the Syncslop source in this repository.
-The public source starts with a fresh history. Private deployment settings,
-credentials, signing keys, runtime data, and personal documents are excluded.
+Syncslop is free software: you can redistribute it and/or modify it under the
+terms of version 3 of the GNU General Public License as published by the Free
+Software Foundation. No later-version option is granted for this project.
+Syncslop comes without any warranty, including merchantability or fitness for
+a particular purpose. See LICENSE for the complete terms.
 
-External software keeps its own license and is installed separately:
-- Python and its standard library
-- OpenSSH and OpenSSL
-- Linux, systemd, and the existing VPN client/control server
-- Android and Termux
-- Java and Android SDK build tools
-- Optional PyGObject and Playwright verification tools
+The corresponding source, build scripts, and installation instructions are in
+the source archive shipped beside each release. External signing credentials
+are not part of the source and are never required to build your own version.
 
 Syncslop is a separate project from Syncthing. No affiliation is implied.
+The source export records its reviewed origins in SOURCE_EXPORT.json. Private
+deployment settings, credentials, signing keys, and runtime data are excluded.
+
+External software retains its own copyright and license. The Windows package
+includes the pinned Python embedded runtime and TLS wheels in their original
+archives with upstream license notices. Other prerequisites are installed
+separately: Python, OpenSSH, OpenSSL, Linux, systemd, VPN software, Android,
+Termux, Java, Android SDK tools, PyGObject, and Playwright. Their licenses are
+not replaced by the Syncslop license. See docs/licensing.md for the inventory.
+
+Earlier Syncslop source was offered under MIT. That grant remains available for
+those earlier copies. Preserve the following notice for code from those copies:
+
+MIT License
+
+Copyright (c) 2026 Syncslop contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

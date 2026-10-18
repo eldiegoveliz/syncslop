@@ -84,6 +84,8 @@ The peer vault check in that guide also verifies two real network destinations,
 offline delivery, preserved versions, and recovery after the source's old bytes
 have been collected.
 
-The source is distributed under the [MIT license](LICENSE). See [NOTICE](NOTICE)
+The source is distributed under the [GNU GPL version 3 only](LICENSE). See [NOTICE](NOTICE)
 for provenance and external build inputs. Syncslop is a separate project from
 Syncthing.
+
+Device releases and Android update choices: [install and update](docs/updates.md).

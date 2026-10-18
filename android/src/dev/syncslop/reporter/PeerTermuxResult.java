@@ -36,6 +36,26 @@ public class PeerTermuxResult extends BroadcastReceiver {
     prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",message).apply();return;
    }
    JSONObject result=report.getJSONObject("peer_result");
+   String action=report.optString("action");
+   if("bundle_status".equals(action)){
+    String status="Installed engine "+result.optInt("current_version")+"; bundled engine "+result.optInt("bundled_version")+". ";
+    status+=result.optBoolean("update_available")?"Matching signed engine ready. Tap Install bundled engine to update.":result.optBoolean("engine_matches_apk")?"Engine matches this app.":"Installed engine is ahead, or was explicitly restored. No downgrade is applied.";
+    prefs.edit().putString("peer_status",status).apply();
+    if(result.optBoolean("update_available")&&prefs.getBoolean("peer_auto_update",false))PeerTermuxAccess.send(context,"bundle_update");
+    return;
+   }
+   if("resume_update".equals(action)){
+    String phase=result.optString("phase");
+    String status="Engine update: "+phase+". ";
+    if("complete".equals(phase))status+="Engine updated. Saved work resumes.";
+    else if("failed".equals(phase)||"not_found".equals(phase))status+="Previous engine and saved work retained. Tap Install bundled engine to retry.";
+    else if("waiting_stop".equals(phase))status+="Stop sync, then tap Install bundled engine / retry.";
+    else status+="Waiting for a safe transfer boundary. Return here to resume after interruption.";
+    SharedPreferences.Editor edit=prefs.edit().putString("peer_status",status);
+    if("complete".equals(phase)||"failed".equals(phase)||"not_found".equals(phase))edit.remove("peer_update_request");
+    edit.apply();return;
+   }
+   if("bundle_update".equals(action)&&!result.optBoolean("accepted"))prefs.edit().remove("peer_update_request").apply();
    if("bootstrap".equals(report.optString("action"))){
     prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).apply();
     // Existing reporter settings/services and worker state are independent.
@@ -52,7 +72,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
    }
    String status="Peer operation finished";
    if(result.has("running"))status=result.optBoolean("running")?"Standalone peer running":"Standalone peer stopped";
-   if(result.optBoolean("accepted"))status="Signed peer update accepted. Open the local page after restart.";
+   if(result.optBoolean("accepted"))status="Signed engine update accepted. Current transfers finish first. Return here to check or resume.";
    if(result.has("update_available"))status=result.optBoolean("update_available")?"Verified peer update available":"No newer signed peer update";
    prefs.edit().putString("peer_status",status).apply();
   }catch(Exception error){prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status","Sync setup could not finish ("+error.getClass().getSimpleName()+"). Return to Syncslop and retry Install standalone sync.").apply();}
