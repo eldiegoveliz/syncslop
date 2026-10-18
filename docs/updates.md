@@ -6,6 +6,37 @@ Public downloads become available only after the maintainer publishes a release
 and makes the repository public. A private checkout does not enable public
 Obtainium updates.
 
+## Configured release locations
+
+GitHub hosts the downloads in `eldiegoveliz/syncslop`; no separate server or
+hosting account is needed. The release workflow uses this repository for both
+publication and the download URLs embedded in signed engine metadata.
+
+| Purpose | Location |
+| --- | --- |
+| All releases, including betas | https://github.com/eldiegoveliz/syncslop/releases |
+| Latest stable release | https://github.com/eldiegoveliz/syncslop/releases/latest |
+| Obtainium GitHub source | https://github.com/eldiegoveliz/syncslop |
+| Next planned beta | https://github.com/eldiegoveliz/syncslop/releases/tag/v0.4.0-beta.1 |
+
+After a stable release is published, its device downloads use these addresses:
+
+```text
+https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk
+https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip
+https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-linux.zip
+https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-termux.zip
+```
+
+Beta downloads use `/releases/download/v0.4.0-beta.1/` instead of
+`/releases/latest/download/`. Obtainium discovers beta assets from the GitHub
+source when prereleases are enabled; it should not track a fixed beta asset URL.
+These are configured destinations, not a claim that the new assets exist yet.
+Preparing or merging this configuration does not publish anything. The workflow
+publishes only on a matching version tag after its checks pass; a manual workflow
+run builds artifacts without publishing. Do not push a release tag until release
+publication is intended.
+
 Each release contains these device packages:
 
 | Device | File | Installation |

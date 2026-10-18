@@ -359,9 +359,10 @@
     {
       "changes": [
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route"
+        "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route",
+        "Document configured GitHub release destinations without publishing"
       ],
-      "export_sha256": "b6da66b8bf78e4aeb45f49e7bfb119c4345a3a16cda5726bd8420cd83d62d577",
+      "export_sha256": "8ade45d651e6f24e5d7e9d8c07175689233f094a9a5085a72f52a8a813bb53fc",
       "origin": "reviewed-new-source",
       "path": "docs/updates.md",
       "source_sha256": "2f1267bb2cb091ac64e47c4b2ed663405b77b3c15c979e3e3aa3daa12e9d6ec7"
