@@ -529,9 +529,10 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Make updater idle observation atomic with executor scheduling"
       ],
-      "export_sha256": "1ca29b1922adfc28218e15ed51df9b086fae28d7d3e9f62f2e0ee475de7d0ae1",
+      "export_sha256": "c25957c5af3a5f542be6a853fa90ed5c2ab7f12d9468190b4877bff5d8756cc6",
       "origin": "reviewed-new-source",
       "path": "peer_app.py",
       "source_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51"
