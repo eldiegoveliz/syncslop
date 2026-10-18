@@ -114,7 +114,9 @@ def verify(directory, public_key, tag=None):
 def package(directory, signing_key, public_key, tag=None):
     identity = read_release(tag=tag)
     if {path.name for path in directory.iterdir()} != set(ASSETS):
-        raise ValueError('Refusing missing or unexpected release files (including unsigned APKs)')
+        actual = {path.name for path in directory.iterdir()}
+        raise ValueError('Release file set differs: missing=' + repr(sorted(set(ASSETS) - actual)) +
+                         ', unexpected=' + repr(sorted(actual - set(ASSETS))))
     check_payloads(directory, identity, public_key)
     release = {'format': 1, 'identity': identity, 'source_commit': subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], cwd=SOURCE, text=True).strip(), 'assets': inventory(directory)}

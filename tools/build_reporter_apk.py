@@ -88,7 +88,8 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         if args.keystore:
             run(build_tools / 'apksigner', 'sign', '--ks', args.keystore, '--ks-key-alias', args.alias,
-                '--ks-pass', 'file:' + str(args.password_file), '--out', args.output, work / 'aligned.apk')
+                '--ks-pass', 'file:' + str(args.password_file), '--v4-signing-enabled', 'false',
+                '--out', args.output, work / 'aligned.apk')
             run(build_tools / 'apksigner', 'verify', '--verbose', args.output)
             certificates = subprocess.check_output([str(build_tools / 'apksigner'), 'verify', '--print-certs',
                                                     str(args.output)], env=env, text=True)

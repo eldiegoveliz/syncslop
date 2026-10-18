@@ -1121,7 +1121,10 @@
       "path": "tools/build_agent_release.py"
     },
     {
-      "export_sha256": "2025938f38742256f559ca386fcf1944fac6121b09b2634c7b54d69f566f992b",
+      "changes": [
+        "Disable unused APK incremental-install sidecars for an exact release asset set; retain all launcher notices"
+      ],
+      "export_sha256": "8d6c5ace68a2fc4a5d260fa99902d4f6c436bab0e3782cfd4d2fb5dbc38deb48",
       "origin": "public-portability-recipe",
       "path": "tools/build_laptop_launcher.py"
     },
@@ -1139,9 +1142,10 @@
     {
       "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Disable unused APK incremental-install sidecars for an exact release asset set; retain all launcher notices"
       ],
-      "export_sha256": "69065fc809d6f2d1f5e057b226903f22dddacaf33a0dafef46b556668380f454",
+      "export_sha256": "ff9ecf8e853836f564c48455085ce4bb4b2deef08665fc1c9936b706ff255974",
       "origin": "public-portability-recipe",
       "path": "tools/build_reporter_apk.py"
     },
@@ -1192,9 +1196,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Disable unused APK incremental-install sidecars for an exact release asset set; retain all launcher notices"
       ],
-      "export_sha256": "0d9b9b9de0496fd83bb4719d406e91df5c7d2e944372088ac39910e32fe08f10",
+      "export_sha256": "d35dd7e29488d69a4e25527e61d09c6be3949f81f02425861552502715418b98",
       "origin": "reviewed-new-source",
       "path": "tools/package_release.py",
       "source_sha256": "0d9b9b9de0496fd83bb4719d406e91df5c7d2e944372088ac39910e32fe08f10"
