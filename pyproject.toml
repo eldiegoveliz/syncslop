@@ -1,6 +1,8 @@
 [project]
 name = "syncslop"
-version = "0.1.0a1"
+version = "0.4.0b1"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
 description = "Linux and Termux alpha for folder synchronization through a bounded server queue"
 requires-python = ">=3.11"
 dependencies = []

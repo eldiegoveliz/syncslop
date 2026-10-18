@@ -85,7 +85,7 @@ def main():
         if args.apk:
             names = extract_checked(args.apk, root / 'apk')
             with zipfile.ZipFile(args.apk) as bundle:
-                for name in ('device_manager.py', 'resource_report.py', 'LICENSE'):
+                for name in ('device_manager.py', 'resource_report.py', 'LICENSE', 'NOTICE'):
                     if bundle.read('assets/' + name) != (SOURCE / name).read_bytes():
                         raise ValueError('APK embedded helper differs: ' + name)
                 if json.loads(bundle.read('assets/release_key.json')) != key:

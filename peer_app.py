@@ -203,6 +203,8 @@ class PeerApplication:
         self.runtime_file = self.private / 'runtime.json'
         self.error = None
         self.next_purge = 0
+        self.update_lock = threading.Lock()
+        self.update_drain_until = 0
         self.open_backend()
 
     def create_session(self):
@@ -426,6 +428,11 @@ class PeerApplication:
                     if self.path == '/api/stop' and direct:
                         application.stop.set()
                         return self._reply(200, {'stopping': True})
+                    if self.path == '/api/update-drain' and direct:
+                        # The main loop owns executor scheduling. HTTP only
+                        # extends a short lease; a dead updater cannot pause
+                        # synchronization indefinitely.
+                        return self._reply(200, {'idle': application.drain_for_update()})
                     if self.path == '/api/ticket' and direct:
                         return self._reply(200, {'url': application.browser_url()})
                     if self.path != '/api/actions' or value.get('action') not in ACTIONS or not isinstance(value.get('args', {}), dict):
@@ -491,6 +498,14 @@ class PeerApplication:
     def status(self):
         with self.status_lock:
             return json.loads(encoded(self.snapshot))
+
+    def drain_for_update(self):
+        # The lease and idle observation must share the scheduling lock: an
+        # HTTP thread cannot report idle just before a new batch is submitted.
+        with self.update_lock:
+            self.update_drain_until = time.monotonic() + 30
+            return (all(work.done() for work in self.transfers.values()) and
+                    (self.local_work is None or self.local_work.done()))
 
     def _quiesce_transfers(self):
         stop_event = getattr(self.engine, 'stop_event', None) if self.engine else None
@@ -721,18 +736,21 @@ class PeerApplication:
                             self.refresh_status()
                             self.stop.wait(0.5)
                             continue
-                    self._schedule_transfers()
-                    if self.local_work and self.local_work.done():
-                        work, self.local_work = self.local_work, None
-                        try:
-                            if work.result():
-                                self.last_sync.clear()
-                            self.error = None
-                        except Exception as error:
-                            self.error = str(error)[:400]
-                            self.next_local_attempt = time.monotonic() + 1
-                    if self.local_work is None and time.monotonic() >= self.next_local_attempt:
-                        self.local_work = self.local_executor.submit(self._work_local)
+                    with self.update_lock:
+                        draining = time.monotonic() < self.update_drain_until
+                        if not draining:
+                            self._schedule_transfers()
+                        if self.local_work and self.local_work.done():
+                            work, self.local_work = self.local_work, None
+                            try:
+                                if work.result():
+                                    self.last_sync.clear()
+                                self.error = None
+                            except Exception as error:
+                                self.error = str(error)[:400]
+                                self.next_local_attempt = time.monotonic() + 1
+                        if not draining and self.local_work is None and time.monotonic() >= self.next_local_attempt:
+                            self.local_work = self.local_executor.submit(self._work_local)
                 except Exception as error:
                     self.error = type(error).__name__
                     self.stop.wait(1)

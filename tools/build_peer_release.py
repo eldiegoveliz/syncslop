@@ -21,8 +21,8 @@ def main():
     parser.add_argument('--bundle-url', help='Optional HTTPS address included in signed metadata')
     args = parser.parse_args()
     if args.version is None:
-        manifest = (args.source / 'android/AndroidManifest.xml').read_text()
-        args.version = int(re.search(r'android:versionCode="([0-9]+)"', manifest)[1])
+        from release_manifest import read_release
+        args.version = read_release(args.source)['version_code']
     print(json.dumps(build_bundle(args.source, args.output, args.signing_key,
                                  args.public_key, args.version, bundle_url=args.bundle_url)))
 

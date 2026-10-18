@@ -26,7 +26,7 @@ final class Updater {
     }
 
     static void check(Context context, boolean manual) {
-        if (!manual && !ReportService.prefs(context).getBoolean("auto_updates", false)) return;
+        if (!allowed(context, manual)) return;
         long last = ReportService.prefs(context).getLong("update_check_at", 0);
         if (!manual && System.currentTimeMillis() - last < 3600000) return;
         if (!busy.compareAndSet(false, true)) return;
@@ -52,7 +52,7 @@ final class Updater {
                 String path = release.getString("download_path"), hash = release.getString("sha256");
                 UpdatePolicy.validate(release.getString("package"), app.getPackageName(), next, current, path, hash, size);
                 if (!manager.canRequestPackageInstalls()) {
-                    status(app, "Update available. Allow automatic app updates in Syncslop to install it.");
+                    status(app, "Update available. Allow installs from Syncslop in Android settings, then retry.");
                     return;
                 }
                 status(app, "Downloading signed app " + release.getString("version_name") + "…");
@@ -71,12 +71,14 @@ final class Updater {
                 if (oldSigners == null || newSigners == null || oldSigners.length != 1 || newSigners.length != 1)
                     throw new IOException("APK signing identity differs");
                 UpdatePolicy.verifySigner(oldSigners[0].toByteArray(), newSigners[0].toByteArray());
-                if (!manual && !ReportService.prefs(app).getBoolean("auto_updates", false)) return;
+                // Recheck ownership after download. Switching to Obtainium or
+                // disabling automatic updates revokes an in-flight check.
+                if (!allowed(app, manual)) return;
                 PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(app.getPackageName());
                 params.setSize(size);
                 if (Build.VERSION.SDK_INT >= 31)
-                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
                 int id = installer.createSession(params);
                 boolean committed = false;
                 try (PackageInstaller.Session session = installer.openSession(id)) {
@@ -91,6 +93,7 @@ final class Updater {
                         .putString("update_status", "Installing verified app update…").commit();
                     PendingIntent result = PendingIntent.getBroadcast(app, id,
                         new Intent(app, UpdateResult.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+                    if (!allowed(app, manual)) return;
                     session.commit(result.getIntentSender());
                     committed = true;
                 } finally {
@@ -106,6 +109,23 @@ final class Updater {
                 busy.set(false);
             }
         }, "syncslop-updater").start();
+    }
+
+    static boolean allowed(Context context, boolean manual) {
+        android.content.SharedPreferences prefs = ReportService.prefs(context);
+        return UpdateChoice.allow(prefs.getString("update_mode", UpdateChoice.MANUAL),
+                                  manual, prefs.getBoolean("auto_updates", false));
+    }
+
+    static void cancel(Context context) {
+        android.content.SharedPreferences prefs = ReportService.prefs(context);
+        int id = prefs.getInt("update_session", -1);
+        if (id != -1) {
+            try { context.getPackageManager().getPackageInstaller().abandonSession(id); } catch (Exception ignored) { }
+            prefs.edit().remove("update_session").apply();
+        }
+        android.app.NotificationManager manager = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) manager.cancel(2);
     }
 
     private static Signature[] signers(PackageInfo info) {

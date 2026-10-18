@@ -249,7 +249,7 @@ if (Test-Path -LiteralPath (Join-Path $SourceDir 'peer_release_key.json')) {
     # The extracted initial source is reviewed installation input. Keep its
     # release authority pinned privately; later updates cannot replace the pin.
     $adopt = @'
-import sys
+import json,sys
 from pathlib import Path
 root=Path(sys.argv[1]); sys.path.insert(0,str(root))
 import peer_windows_launcher as native
@@ -257,10 +257,22 @@ manifest=native._read_manifest(root)
 if not (root/'peer_installer.py').exists():
     sys.path.insert(0,manifest['app'])
 import peer_installer
-peer_installer.adopt_windows(root,Path(sys.argv[2]),reviewed_source=True)
+source=Path(sys.argv[3])
+releases=[]
+for path in source.glob('*.json'):
+    value=json.loads(path.read_bytes())
+    if isinstance(value,dict) and isinstance(value.get('release'),dict) and value['release'].get('package')=='syncslop-peer':
+        releases.append((path,value['release']))
+if len(releases)>1:
+    raise ValueError('Choose one signed engine in the initial Windows kit')
+inputs={}
+if releases and not (root/'peer-updates.json').exists():
+    metadata,release=releases[0]
+    inputs={'bundle_path':source/release['bundle_name'],'metadata_path':metadata}
+peer_installer.adopt_windows(root,Path(sys.argv[2]),reviewed_source=True,**inputs)
 peer_installer._windows_manifest(root)
 '@
-    Invoke-Python -Arguments @('-c', $adopt, $InstallDir, (Join-Path $SourceDir 'peer_release_key.json'))
+    Invoke-Python -Arguments @('-c', $adopt, $InstallDir, (Join-Path $SourceDir 'peer_release_key.json'), $SourceDir)
     Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'stop')
     Invoke-Python -Arguments @($launcher, '--install-dir', $InstallDir, 'start')
 }

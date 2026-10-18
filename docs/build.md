@@ -36,7 +36,12 @@ web, and Android build artifacts. The Android check artifact is unsigned and
 uses disposable update trust; it is a compilation proof, not an update for an
 existing installation.
 
-**Build signed release** runs on a version tag or a manual main-branch dispatch.
+**Publish signed device release** runs the full portable, Android, browser, and
+native Windows checks before signing. A matching version tag publishes one GitHub
+Release. A manual main-branch dispatch builds CI artifacts for review only.
+`release.json` defines the display version and shared monotone engine/APK code.
+Run `python3 tools/release_manifest.py` to check the Python metadata, manifest,
+GPL text, and notices. Stable tags use `vX.Y.Z`; beta tags use `vX.Y.Z-beta.N`.
 Configure the `release` environment with these secrets before running it:
 
 - `SYNCSLOP_AGENT_PRIVATE_KEY_PEM`
@@ -44,9 +49,12 @@ Configure the `release` environment with these secrets before running it:
 - `SYNCSLOP_APK_KEYSTORE_BASE64`
 - `SYNCSLOP_APK_KEYSTORE_PASSWORD`
 - `SYNCSLOP_APK_KEY_ALIAS`
+- `SYNCSLOP_APK_CERT_SHA256` (the established APK certificate fingerprint)
 
-The workflow uploads verified release artifacts. Installing or serving those
-artifacts is a separate step. Preserve the signing identities and check client
+The workflow signs and verifies an exact asset inventory, then uploads all
+assets to a draft GitHub Release before publishing it. Beta releases are
+prereleases and never become Latest. It refuses to overwrite a published
+release. Installing or serving the files is a separate step. Preserve the signing identities and check client
 bundle compatibility before replacing a personal deployment. A source export
 with its own update trust does not automatically become a compatible update
 for an older installed app or agent.
@@ -112,3 +120,22 @@ This checks source bytes, selected trust, signatures, included licenses, and
 publication patterns inside the artifacts. APK signature verification is also
 performed by the signed Android build. Host checks do not prove installation or
 background behavior on every supported device.
+
+Device release asset names and installation instructions are in [updates.md](updates.md).
+The release bundle check is rerunnable after building the files:
+
+```sh
+python3 tools/package_release.py --directory dist --tag v0.4.0-beta.1 \
+  --public-key /path/to/independently-trusted-public.json
+```
+
+To prepare the signed inventory, add `--signing-key /external/path/agent.pem`.
+The output directory must contain exactly the approved assets; an unsigned APK,
+a missing source archive, or a mismatched bundled engine fails the check.
+Use `apksigner verify --print-certs` to verify the APK itself and compare the
+certificate with an independently recorded fingerprint. The public key beside
+a download is informational until you establish trust independently.
+
+The repository can remain private during review. Ordinary Obtainium access
+requires public release pages and a published APK; changing visibility is a
+separate maintainer decision. No production release is created by these docs.

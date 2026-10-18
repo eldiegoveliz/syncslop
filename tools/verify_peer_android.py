@@ -108,6 +108,17 @@ public final class VerifyPeerTermux {
    callback(c,"bootstrap",new JSONObject().put("peer_error","ValueError").put("peer_error_file","SECRET_DIAGNOSTIC_FIXTURE")
     .put("peer_error_line",-1).put("message","SECRET_DIAGNOSTIC_FIXTURE").toString());
    require(!new JSONObject(c.values).toString().contains("SECRET_DIAGNOSTIC_FIXTURE"),"diagnostic message and path redacted");legacy(c);
+   String versionReport="{\"action\":\"bundle_status\",\"peer_result\":{\"current_version\":13,\"bundled_version\":14,\"update_available\":true}}";
+   Intent beforeCheck=c.started;callback(c,"bundle_status",versionReport);
+   require(c.started==beforeCheck,"manual engine check never updates");
+   require(c.values.get("peer_status").toString().contains("13")&&c.values.get("peer_status").toString().contains("14"),"installed/bundled comparison");
+   c.values.put("peer_auto_update",true);callback(c,"bundle_status",versionReport);handoff(c,"bundle_update");
+   JSONObject updatePayload=new JSONObject((String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN"));
+   require(updatePayload.has("bundle")&&updatePayload.has("metadata"),"actual signed bundled update assets");
+   require(c.values.get("peer_update_request").equals(updatePayload.getJSONObject("request").getString("request_id")),"retry ID saved before Termux handoff");
+   callback(c,"resume_update","{\"action\":\"resume_update\",\"peer_result\":{\"phase\":\"complete\"}}");
+   require(!c.values.containsKey("peer_update_request"),"completed retry cleared");
+   c.values.put("peer_auto_update",false);
    c.values.put("peer_running_until",0L);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
    c.values.put("termux_running_until",0L);TermuxAccess.collect(c);require(c.started.extras.containsKey("com.termux.RUN_COMMAND_ARGUMENTS"),"legacy collection preserved");
@@ -132,7 +143,7 @@ public interface SharedPreferences {
  long getLong(String key,long fallback);String getString(String key,String fallback);
  boolean getBoolean(String key,boolean fallback);boolean contains(String key);Editor edit();
  interface Editor {Editor putLong(String key,long value);Editor putString(String key,String value);
- Editor putBoolean(String key,boolean value);void apply();}
+ Editor putBoolean(String key,boolean value);Editor remove(String key);boolean commit();void apply();}
 }'''
     values['android/content/Context.java'] = '''package android.content;
 import java.nio.file.*;import java.util.*;import android.content.res.*;import android.content.pm.*;
@@ -146,7 +157,8 @@ public class Context {
  public boolean contains(String k){return values.containsKey(k);}
  public Editor edit(){return new Editor(){public Editor putLong(String k,long v){values.put(k,v);return this;}
  public Editor putString(String k,String v){values.put(k,v);return this;}
- public Editor putBoolean(String k,boolean v){values.put(k,v);return this;}public void apply(){}};}};
+ public Editor putBoolean(String k,boolean v){values.put(k,v);return this;}
+ public Editor remove(String k){values.remove(k);return this;}public boolean commit(){return true;}public void apply(){}};}};
  public SharedPreferences getSharedPreferences(String n,int m){return prefs;}
  public AssetManager getAssets(){return new AssetManager(assets);}
  public int checkSelfPermission(String p){return permission;}

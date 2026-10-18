@@ -22,7 +22,7 @@ import uuid
 import zipfile
 
 FILES = {'device_agent.py', 'cloud.py', 'bridge_client.py', 'local_trash.py',
-         'device_manager.py', 'reporter.py', 'resource_report.py', 'release_key.json', '__main__.py', 'LICENSE'}
+         'device_manager.py', 'reporter.py', 'resource_report.py', 'release_key.json', '__main__.py', 'LICENSE', 'NOTICE'}
 LAPTOP_UNITS = ('syncslop-agent.service', 'bridge-agent.service', 'bridge-agent-laptop.service')
 MANAGED_VERSION = 22
 

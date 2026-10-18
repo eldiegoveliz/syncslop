@@ -1,0 +1,16 @@
+Syncslop device releases include a signed Android helper with a matching signed
+Termux engine, a Windows x64 package with its runtime, separate Linux and Termux
+packages, corresponding source, signed metadata, and checksums.
+
+Android offers Manual, External / Obtainium, and Built-in dashboard update modes.
+The Termux engine has its own explicit update choice. Installing an APK does not
+silently replace the separately installed engine. Saved settings, pairing,
+queued work, command journals, approvals, and partial transfers survive engine
+activation and recovery.
+
+Project source is GPL-3.0-only. Earlier MIT and third-party notices are retained.
+See `docs/updates.md`, `docs/build.md`, and `docs/licensing.md` in the source
+archive for installation, signing, update recovery, and license details.
+
+Beta releases are prereleases. Native Windows checks run in CI. Physical Android
+screen-off, permission, and reboot behavior remains unverified on hardware.

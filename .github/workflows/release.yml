@@ -1,4 +1,4 @@
-name: Build signed release
+name: Publish signed device release
 
 on:
   push:
@@ -8,8 +8,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  checks:
+    uses: ./.github/workflows/check.yml
   signed:
+    needs: checks
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      prerelease: ${{ steps.identity.outputs.prerelease }}
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     environment: release
     runs-on: ubuntu-24.04
@@ -18,6 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
@@ -25,6 +36,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Validate release identity before receiving signing credentials
+        id: identity
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          if [[ "$RELEASE_REF" == refs/tags/* ]]; then
+            python tools/release_manifest.py --tag "${RELEASE_REF#refs/tags/}" --check-history --github-output "$GITHUB_OUTPUT"
+            git merge-base --is-ancestor HEAD origin/main
+          else
+            python tools/release_manifest.py --check-history --github-output "$GITHUB_OUTPUT"
+          fi
       - name: Verify before receiving signing credentials
         shell: bash
         run: |
@@ -55,11 +78,14 @@ jobs:
           SYNCSLOP_APK_KEYSTORE_BASE64: ${{ secrets.SYNCSLOP_APK_KEYSTORE_BASE64 }}
           SYNCSLOP_APK_KEYSTORE_PASSWORD: ${{ secrets.SYNCSLOP_APK_KEYSTORE_PASSWORD }}
           SYNCSLOP_APK_KEY_ALIAS: ${{ secrets.SYNCSLOP_APK_KEY_ALIAS }}
+          SYNCSLOP_APK_CERT_SHA256: ${{ secrets.SYNCSLOP_APK_CERT_SHA256 }}
+          RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           python - <<'PY'
           import base64, os
           from pathlib import Path
-          names = ('SYNCSLOP_AGENT_PRIVATE_KEY_PEM', 'SYNCSLOP_AGENT_PUBLIC_KEY_JSON', 'SYNCSLOP_APK_KEYSTORE_BASE64', 'SYNCSLOP_APK_KEYSTORE_PASSWORD', 'SYNCSLOP_APK_KEY_ALIAS')
+          names = ('SYNCSLOP_AGENT_PRIVATE_KEY_PEM', 'SYNCSLOP_AGENT_PUBLIC_KEY_JSON', 'SYNCSLOP_APK_KEYSTORE_BASE64', 'SYNCSLOP_APK_KEYSTORE_PASSWORD', 'SYNCSLOP_APK_KEY_ALIAS', 'SYNCSLOP_APK_CERT_SHA256')
           for name in names:
               if not os.environ.get(name):
                   raise SystemExit('Missing release secret: ' + name)
@@ -74,19 +100,74 @@ jobs:
               path.chmod(0o600)
           PY
           python tools/build_agent_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
-          python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
-          python tools/verify_peer_release.py --bundle dist/syncslop-peer.zip --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --windows-output dist/syncslop-windows.zip --embedded-archive "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip" --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
-          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/syncslop-signing/public.json" --output dist/syncslop-reporter-unsigned.apk
-          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --peer-bundle dist/syncslop-peer.zip --peer-metadata dist/syncslop-peer.json --peer-public-key "$RUNNER_TEMP/syncslop-signing/public.json" --keystore "$RUNNER_TEMP/syncslop-signing/helper.keystore" --password-file "$RUNNER_TEMP/syncslop-signing/password.txt" --alias "$SYNCSLOP_APK_KEY_ALIAS"
+          python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --output dist/syncslop-linux.zip --bundle-url "https://github.com/$RELEASE_REPOSITORY/releases/download/$RELEASE_TAG/syncslop-linux.zip"
+          python tools/build_peer_release.py --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --output dist/syncslop-termux.zip --bundle-url "https://github.com/$RELEASE_REPOSITORY/releases/download/$RELEASE_TAG/syncslop-termux.zip"
+          python tools/verify_peer_release.py --bundle dist/syncslop-linux.zip --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --windows-output dist/syncslop-windows.zip --embedded-archive "$RUNNER_TEMP/python-3.13.16-embed-amd64.zip" --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          python tools/build_reporter_apk.py --sdk "$ANDROID_HOME" --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --peer-bundle dist/syncslop-termux.zip --peer-metadata dist/syncslop-termux.json --peer-public-key "$RUNNER_TEMP/syncslop-signing/public.json" --keystore "$RUNNER_TEMP/syncslop-signing/helper.keystore" --password-file "$RUNNER_TEMP/syncslop-signing/password.txt" --alias "$SYNCSLOP_APK_KEY_ALIAS" --expected-cert-sha256 "$SYNCSLOP_APK_CERT_SHA256" --output dist/syncslop-android.apk
           python tools/build_web_release.py
           python tools/build_laptop_launcher.py
-          python tools/verify_release_artifacts.py --agent dist/syncslop-agent.zip --metadata dist/syncslop-agent.json --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --web dist/syncslop-web.zip --apk dist/syncslop-reporter.apk --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
+          python tools/verify_release_artifacts.py --agent dist/syncslop-agent.zip --metadata dist/syncslop-agent.json --public-key "$RUNNER_TEMP/syncslop-signing/public.json" --web dist/syncslop-web.zip --apk dist/syncslop-android.apk --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
           cp "$RUNNER_TEMP/syncslop-signing/public.json" dist/syncslop-release-public.json
           git archive --format=tar.gz --prefix=syncslop/ --output=dist/syncslop-source.tar.gz HEAD
-          sha256sum dist/* > "$RUNNER_TEMP/SHA256SUMS"
-          cp "$RUNNER_TEMP/SHA256SUMS" dist/SHA256SUMS
+          python tools/package_release.py --directory dist --tag "$RELEASE_TAG" --signing-key "$RUNNER_TEMP/syncslop-signing/agent.pem" --public-key "$RUNNER_TEMP/syncslop-signing/public.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-alpha-${{ github.ref_name }}
+          name: signed-device-release
           path: dist/
           if-no-files-found: error
+
+      - name: Remove temporary signing inputs
+        if: always()
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/syncslop-signing"
+
+  publish:
+    needs: [checks, signed]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-device-release
+          path: dist
+      - name: Verify signed assets and publish one complete release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.signed.outputs.tag }}
+          PRERELEASE: ${{ needs.signed.outputs.prerelease }}
+          GH_REPO: ${{ github.repository }}
+          TRUSTED_PUBLIC_KEY: ${{ secrets.SYNCSLOP_AGENT_PUBLIC_KEY_JSON }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          path = Path(os.environ['RUNNER_TEMP']) / 'release-public.json'
+          path.write_text(os.environ['TRUSTED_PUBLIC_KEY'])
+          PY
+          python tools/package_release.py --directory dist --tag "$RELEASE_TAG" --public-key "$RUNNER_TEMP/release-public.json"
+          if [[ "$PRERELEASE" == true ]]; then
+            channel=(--prerelease --latest=false)
+          else
+            channel=(--latest=true)
+          fi
+          # A failed upload leaves a draft. Never replace published binaries.
+          if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/release-draft"; then
+            test "$(cat "$RUNNER_TEMP/release-draft")" = true
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "Syncslop $RELEASE_TAG" --notes-file docs/release-notes.md "${channel[@]}"
+          fi
+          gh release upload "$RELEASE_TAG" dist/* --clobber
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release-uploaded.json"
+          python tools/package_release.py --directory dist --tag "$RELEASE_TAG" --public-key "$RUNNER_TEMP/release-public.json" --uploaded-json "$RUNNER_TEMP/release-uploaded.json"
+          gh release edit "$RELEASE_TAG" --draft=false "${channel[@]}"

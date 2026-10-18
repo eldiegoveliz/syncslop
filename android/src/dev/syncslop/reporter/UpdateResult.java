@@ -10,6 +10,11 @@ public class UpdateResult extends BroadcastReceiver {
         if (session == -1 || session != ReportService.prefs(context).getInt("update_session", -1)) return;
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            if (!Updater.allowed(context, true)) {
+                context.getPackageManager().getPackageInstaller().abandonSession(session);
+                ReportService.prefs(context).edit().remove("update_session").apply();
+                return;
+            }
             Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm == null) {
                 Updater.status(context, "Android needs update confirmation. Check app updates again.");

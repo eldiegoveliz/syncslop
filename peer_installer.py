@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import uuid
 import webbrowser
@@ -718,6 +719,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    # GitHub Release assets redirect to its HTTPS download CDN. Preserve TLS
+    # and the same signed size/hash checks across at most five redirects.
+    max_redirections = 5
+    max_repeats = 2
+
+    def redirect_request(self, request, fp, code, message, headers, new_url):
+        return super().redirect_request(request, fp, code, message, headers, _url(new_url))
+
+
 def _url(value):
     parsed = urllib.parse.urlsplit(value)
     if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
@@ -727,7 +738,7 @@ def _url(value):
 
 def _download(url, maximum):
     request = urllib.request.Request(_url(url), headers={'User-Agent': 'Syncslop-Peer/1'})
-    with urllib.request.build_opener(_NoRedirect()).open(request, timeout=30) as response:
+    with urllib.request.build_opener(_HTTPSRedirect()).open(request, timeout=30) as response:
         value = response.read(maximum + 1)
     if len(value) > maximum:
         raise InstallError('Update download is too large')
@@ -758,10 +769,17 @@ def check_update(state_dir, *, metadata_path=None, channel_url=None):
         'update_available': release['version'] > manifest['highest_version'], 'signature_verified': True}
 
 
-def request_update(state_dir, *, bundle_path=None, metadata_path=None, channel_url=None):
+def request_update(state_dir, *, bundle_path=None, metadata_path=None, channel_url=None, wait_for_idle=False, request_id=None):
     """Persist then launch an external worker. Caller must release AFTER its acknowledgment."""
     state = _plain(state_dir)
     manifest, metadata, release = _update_inputs(state, metadata_path, channel_url)
+    if request_id is not None:
+        directory = _request_dir(state, request_id)
+        if (directory / 'request.json').exists():
+            if _read(directory / 'metadata.json') != metadata:
+                raise InstallError('An update request identity cannot select a different release')
+            return {'accepted': True, 'request_id': request_id,
+                    'phase': _read(directory / 'request.json')['phase']}
     if release['version'] <= manifest['highest_version']:
         raise InstallError('The signed release is not newer than the highest accepted version')
     if bundle_path:
@@ -769,7 +787,7 @@ def request_update(state_dir, *, bundle_path=None, metadata_path=None, channel_u
         _bundle(bundle_path, release, manifest['trusted_key'])
     elif not release.get('bundle_url'):
         raise InstallError('The signed release has no bundle URL; choose a local bundle file')
-    identifier = uuid.uuid4().hex
+    identifier = request_id or uuid.uuid4().hex
     directory = _private(state / 'update-requests' / identifier)
     _json(directory / 'metadata.json', metadata)
     if bundle_path:
@@ -784,6 +802,7 @@ def request_update(state_dir, *, bundle_path=None, metadata_path=None, channel_u
         _bundle(owned_bundle, release, manifest['trusted_key'])
         bundle_path = str(owned_bundle)
     request = {'id': identifier, 'phase': 'waiting_acknowledgment', 'bundle_path': bundle_path,
+        'wait_for_idle': wait_for_idle,
         'version': release['version'], 'created_at': int(time.time())}
     _json(directory / 'request.json', request)
     _launch_worker(state, identifier)
@@ -859,6 +878,40 @@ def _worker(state, identifier):
                 bundle = directory / release['bundle_name']
                 _write(bundle, _download(release['bundle_url'], MAX_BUNDLE))
             _bundle(bundle, release, trusted_key)
+            current = None
+            if not (state / 'peer-updates.json').exists():
+                with _lock(state):
+                    _recover(state)
+                current = _manifest(state)
+            # A process can die after activation commits but before the request
+            # records completion. Recognize the exact signed file inventory.
+            if (current and current['active']['version'] == release['version'] and
+                    current['active']['files'] == release['files']):
+                request['result'] = {'release_version': release['version'], 'already_active': True}
+                request['phase'] = 'complete'
+                _json(directory / 'request.json', request)
+                return
+            if request.get('wait_for_idle'):
+                request['phase'] = 'waiting_idle'
+                _json(directory / 'request.json', request)
+                # Drain new scheduling and finish the current outgoing batch.
+                # Incoming bounded requests finish during the graceful stop.
+                # Old engines without this endpoint must be stopped explicitly.
+                deadline = time.monotonic() + 60
+                while _app(state, current, 'status').get('running'):
+                    try:
+                        idle = _local(state, current, '/api/update-drain', {})['idle']
+                    except urllib.error.HTTPError as error:
+                        if error.code in (400, 404):
+                            request['phase'] = 'waiting_stop'
+                            _json(directory / 'request.json', request)
+                            return
+                        raise
+                    if idle:
+                        break
+                    if time.monotonic() >= deadline:
+                        return  # Later resume/retry renews the bounded lease.
+                    time.sleep(0.2)
             request['phase'] = 'activating'
             _json(directory / 'request.json', request)
             request['result'] = update_bundle(state, bundle, directory / 'metadata.json')
@@ -902,7 +955,7 @@ def _inventory(root):
     return result
 
 
-def adopt_windows(state_dir, trusted_public_key, *, reviewed_source=False):
+def adopt_windows(state_dir, trusted_public_key, *, reviewed_source=False, bundle_path=None, metadata_path=None):
     """Adopt the native install's activation/runtime, with explicit initial trust."""
     if not reviewed_source:
         raise InstallError('Windows update adoption requires reviewed initial source consent')
@@ -917,12 +970,24 @@ def adopt_windows(state_dir, trusted_public_key, *, reviewed_source=False):
                 raise InstallError('Windows release trust cannot be replaced')
         else:
             app = _plain(active['app'])
+            version = 0
+            if bool(bundle_path) != bool(metadata_path):
+                raise InstallError('Initial signed Windows adoption requires both bundle and metadata')
+            if bundle_path:
+                release = verify_metadata(metadata_path, key)
+                data = _bundle(bundle_path, release, key)
+                for name, content in data.items():
+                    if name in ('peer_release_key.json', 'install-peer.sh'):
+                        continue  # Initial native staging copies executable app sources.
+                    if _plain(app / name).read_bytes() != content:
+                        raise InstallError('Initial Windows application differs from the signed engine')
+                version = release['version']
             vendor = _inventory(app / 'vendor')
             bootstrap = _plain(app / 'peer_embedded_bootstrap.py').read_bytes()
             _json(sidecar, {'format': 1, 'package': PACKAGE, 'trusted_key': key,
-                'highest_version': 0, 'release_version': 0,
+                'highest_version': version, 'release_version': version,
                 'vendor': vendor, 'bootstrap_sha256': hashlib.sha256(bootstrap).hexdigest(),
-                'active_native_version': active['version'], 'release_versions': {active['version']: 0}})
+                'active_native_version': active['version'], 'release_versions': {active['version']: version}})
         launcher = state / 'peer_installer.py'
         if launcher.exists() and launcher.read_bytes() != Path(__file__).read_bytes():
             raise InstallError('Windows already has another stable updater dispatcher')
@@ -1098,12 +1163,13 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
 
 def android_action(request, *, trusted_public_key, home=None, bundle_path=None, metadata_path=None):
     """Typed APK/Termux boundary. The returned browser URL is transient local IPC."""
-    if not isinstance(request, dict) or set(request) - {'action', 'bundle_url', 'metadata_url', 'data_root', 'startup'}:
+    if not isinstance(request, dict) or set(request) - {'action', 'bundle_url', 'metadata_url', 'data_root', 'startup', 'request_id'}:
         raise InstallError('Unsupported Android peer request fields')
     action = request.get('action')
     if 'startup' in request and type(request['startup']) is not bool:
         raise InstallError('Android startup choice must be boolean')
-    if action not in ('bootstrap', 'start', 'stop', 'status', 'open', 'check_update', 'update', 'rollback'):
+    if action not in ('bootstrap', 'start', 'stop', 'status', 'open', 'check_update', 'update', 'rollback',
+                      'bundle_status', 'bundle_update', 'resume_update'):
         raise InstallError('Unsupported Android peer action')
     home = _plain(home or Path.home())
     config = InstallConfig(home=home, platform='termux', startup=request.get('startup', True), open_browser=False)
@@ -1132,6 +1198,37 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
     manifest = _manifest(state)
     if manifest['trusted_key'] != key:
         raise InstallError('APK release trust does not match the installed peer')
+    if action == 'resume_update':
+        identifier = request.get('request_id')
+        if not (_request_dir(state, identifier) / 'request.json').exists():
+            return {'phase': 'not_found', 'id': identifier}
+        result = update_request_status(state, identifier)
+        if result['phase'] not in ('complete', 'failed'):
+            release_update_request(state, identifier)
+        return result
+    if action in ('bundle_status', 'bundle_update'):
+        if not metadata_path:
+            raise InstallError('This APK has no bundled signed engine')
+        release = verify_metadata(metadata_path, key)
+        result = {'current_version': manifest['active']['version'], 'bundled_version': release['version'],
+                  'update_available': release['version'] > manifest['highest_version'],
+                  'signature_verified': True, 'engine_matches_apk': manifest['active']['version'] == release['version']}
+        if action == 'bundle_status' or not result['update_available']:
+            return result
+        if not bundle_path:
+            raise InstallError('A bundled engine update requires the signed bundle')
+        data = _bundle(bundle_path, release, key)
+        # Refresh the stable dispatcher only from the verified, consented
+        # release. Existing installed dispatchers may predate idle/retry support.
+        with _lock(state):
+            latest = _manifest(state)
+            if release['version'] <= latest['highest_version']:
+                return {**result, 'update_available': False}
+            _write(_dispatcher(state), data['peer_installer.py'])
+        value = request_update(state, bundle_path=bundle_path, metadata_path=metadata_path, wait_for_idle=True,
+                               request_id=request.get('request_id'))
+        release_update_request(state, value['request_id'])
+        return value
     if action in ('start', 'stop', 'status'):
         return control(state, action)
     if action == 'open':
