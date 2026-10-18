@@ -217,6 +217,15 @@ class BulkRuntimeTests(unittest.TestCase):
             payload = b'unfinished capture must remain discoverable' * 100000
             lab.write('a', 'large.jpg', payload)
             failures = []
+            published_pauses = []
+            journal_call = app.journal.call
+
+            def observe_completion(method, *args):
+                if method == 'finish' and args[1] == 'done' and args[2].get('paused'):
+                    published_pauses.append(app.status()['paused']['shared'])
+                return journal_call(method, *args)
+
+            app.journal.call = observe_completion
 
             def run():
                 try:
@@ -242,6 +251,7 @@ class BulkRuntimeTests(unittest.TestCase):
                     request('/api/actions', {'id': identity, 'action': 'sync.pause', 'args': {}})
                     job = eventually(lambda: (value if (value := request('/api/jobs/' + identity))['state'] == 'done' else None), timeout=1)
                     self.assertTrue(job['result']['paused'])
+                    self.assertEqual(published_pauses, [True])
                     self.assertTrue(request('/api/status')['paused']['shared'])
                     release.set()
                     eventually(lambda: app.local_work is None or app.local_work.done())

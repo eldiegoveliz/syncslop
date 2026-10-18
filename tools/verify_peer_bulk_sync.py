@@ -340,6 +340,14 @@ def run_scenario(root, *, total_bytes=256 * 1024**2, files=512, direction='push'
                 assert time.monotonic() - transfer_started < timeout, 'Bulk transfer exceeded deadline'
                 result = lab.engines[initiator].sync_once(listener)
                 rounds += 1
+                if result.get('error') == 'TimeoutError':
+                    # Slow hosts can time out after committing durable work.
+                    # Exercise the engine's retry contract within the same
+                    # overall deadline instead of rejecting recoverable work.
+                    assert result['waiting'], ('Timeout claimed completion', result)
+                    delay = max(0, result['retry_at'] - time.time())
+                    time.sleep(min(delay, max(0, timeout - (time.monotonic() - transfer_started))))
+                    continue
                 assert not result.get('error'), ('Bulk delivery failed after recovery', result)
                 backlog = remaining(lab, archive_only)
                 waiting = result['archive_waiting'] if archive_only else result['waiting']

@@ -697,6 +697,9 @@ class PeerApplication:
                     try:
                         result = self.execute(job['action'], job['args'])
                         release_update = result.pop('_release_update', None)
+                        # A completed control must already be visible to the
+                        # dashboard reading its cached status after the job.
+                        self.refresh_status()
                         self.journal.call('finish', job['id'], 'done', result)
                     except Exception as error:
                         message = str(error)[:400] if isinstance(error, ValueError) or type(error).__module__ == 'peer_store' else 'This local operation failed; saved work remains available'
