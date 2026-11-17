@@ -85,6 +85,8 @@ class PeerEngine(VaultEngineMixin):
             CREATE TABLE IF NOT EXISTS deletion_approvals(id TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS dirty_paths(collection TEXT,path TEXT,epoch INTEGER,
                 PRIMARY KEY(collection,path));
+            CREATE TABLE IF NOT EXISTS archive_scan_retries(collection TEXT,path TEXT,error TEXT,
+                attempts INTEGER NOT NULL,ready_at REAL NOT NULL,PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS path_names(collection TEXT,folded TEXT,path TEXT,
                 PRIMARY KEY(collection,folded));
             CREATE TABLE IF NOT EXISTS vault_discovery(collection TEXT,path TEXT,value TEXT NOT NULL,
@@ -402,6 +404,9 @@ class PeerEngine(VaultEngineMixin):
         # Archives retain file versions independently of live folder entries.
         # A removed file or directory never creates a sync tombstone or head.
         if current['kind']!='file':
+            if self.store.db.execute('SELECT 1 FROM archive_scan_retries WHERE collection=? AND path=?',
+                                     (collection,relative)).fetchone():
+                raise FileNotFoundError('Archive original is unavailable before capture; no receipt exists')
             if discovery_identity:
                 self._unavailable_discovery(collection,relative,discovery_identity,
                     'Discovered archive source is missing or is no longer a regular file')
@@ -516,6 +521,16 @@ class PeerEngine(VaultEngineMixin):
                 result['targets_pending'][target]=result['targets_pending'].get(target,0)+count
             result['pending_count']+=discovery['discovery_pending_count']
             result.update(discovery)
+            retry_rows=list(self.store.db.execute('SELECT collection,path,error,attempts,ready_at FROM archive_scan_retries ORDER BY collection,path'))
+            result['scan_retry_count']=len(retry_rows)
+            result['scan_retries']=[dict(zip(('collection','path','error','attempts','ready_at'),r))
+                                   for r in retry_rows[offset:offset+limit]] if include_records else []
+            # A queued discovery already contributes to pending_count.
+            for collection,path,*_ in retry_rows:
+                if not self.store.db.execute('SELECT 1 FROM vault_discovery WHERE collection=? AND path=?',(collection,path)).fetchone():
+                    result['pending_count']+=1
+                    for target in self.store.vault.targets.get(collection,()):
+                        result['targets_pending'][target]=result['targets_pending'].get(target,0)+1
             return result
 
     def prepare_vault_sources(self, peer, *, max_entries=64):
@@ -657,9 +672,10 @@ class PeerEngine(VaultEngineMixin):
                         # Deletions are considered only after a complete inventory.
                         # Interrupted first discovery therefore cannot delete data.
                         query=('SELECT path FROM (SELECT path FROM installed WHERE collection=? '
-                            'UNION SELECT path FROM vault_discovery WHERE collection=?) WHERE 1=1'
+                            'UNION SELECT path FROM vault_discovery WHERE collection=? '
+                            'UNION SELECT path FROM archive_scan_retries WHERE collection=?) WHERE 1=1'
                             if value['mode']=='vault' else 'SELECT path FROM installed WHERE collection=?')
-                        arguments=[name,name] if value['mode']=='vault' else [name]
+                        arguments=[name,name,name] if value['mode']=='vault' else [name]
                         if scan['prefixes']:
                             query+=' AND ('+' OR '.join('(path=? OR (path>=? AND path<?))' for p in scan['prefixes'])+')'
                             for prefix in scan['prefixes']:
@@ -692,10 +708,27 @@ class PeerEngine(VaultEngineMixin):
                 self.progress[collection]['phase']='paused'
                 raise
             message=str(error)[:400]
+            recoverable=(isinstance(error,OSError) or message in (
+                'File changed before capture','File changed during capture'))
+            if self.collections[collection]['mode']=='vault' and recoverable:
+                # Capture failure is durable path work. Never let one unreadable
+                # original prevent other originals from reaching the archive.
+                with self.store.db:
+                    previous=self.store.db.execute('SELECT attempts FROM archive_scan_retries WHERE collection=? AND path=?',
+                                                   (collection,relative)).fetchone()
+                    attempts=1+(previous[0] if previous else 0)
+                    ready=time.time()+min(900,5*2**min(attempts-1,8))
+                    self.store.db.execute('INSERT OR REPLACE INTO archive_scan_retries VALUES(?,?,?,?,?)',
+                                          (collection,relative,message,attempts,ready))
+                    self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',
+                                          (collection,relative,time.time_ns()))
+                return False
             self.progress[collection].update(phase='blocked',blocked_path=relative,
                 blocked_count=1,error=message)
             self._local_errors['scan:'+collection]=message
             raise
+        with self.store.db:
+            self.store.db.execute('DELETE FROM archive_scan_retries WHERE collection=? AND path=?',(collection,relative))
         self.progress[collection]['phase']='paused' if self.paused[collection] else 'scanning'
         for key in ('blocked_path','blocked_count','error'):
             self.progress[collection].pop(key,None)
@@ -755,7 +788,10 @@ class PeerEngine(VaultEngineMixin):
                     else dict(self.progress[name]))
                 continue
             with self._filesystem_lock,self.lock:
-                dirty=list(self.store.db.execute('SELECT path,epoch FROM dirty_paths WHERE collection=? LIMIT 128',(name,)))
+                dirty=list(self.store.db.execute('''SELECT d.path,d.epoch FROM dirty_paths d
+                    LEFT JOIN archive_scan_retries r ON r.collection=d.collection AND r.path=d.path
+                    WHERE d.collection=? AND (r.ready_at IS NULL OR r.ready_at<=?)
+                    ORDER BY d.epoch,d.path LIMIT 128''',(name,time.time())))
                 if not dirty:
                     continue
                 paths=None if any(path=='' for path,epoch in dirty) else [path for path,epoch in dirty]
@@ -1207,4 +1243,6 @@ class PeerEngine(VaultEngineMixin):
                 'held_deletion_count':held_count,'records_limit':limit,'records_offset':offset,
                 'storage_available':shutil.disk_usage(self.store.root).free,'storage_budget_bytes':self.store.storage_budget_bytes,
                 'progress':{k:dict(v) for k,v in self.progress.items()},'errors':dict(self._errors),
-                'local_errors':dict(self._local_errors)}
+                'local_errors':{**self._local_errors,**{
+                    'archive-scan:'+name:str(count)+' archive capture(s) awaiting automatic retry'
+                    for name,count in self.store.db.execute('SELECT collection,count(*) FROM archive_scan_retries GROUP BY collection')}}}

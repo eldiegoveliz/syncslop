@@ -222,3 +222,16 @@ The sender bridge remains a separate choice: enabling it deliberately reads and
 copies new files while offline so they can be sent even after original deletion.
 Direct sending saves that space and postpones preparation until a vault is
 reachable.
+
+### Automatic capture recovery
+
+In vault-only folders, a temporarily unreadable original, a sharing violation,
+a full sender bridge, or a file changing during capture is queued for retry.
+Other files continue through discovery and archiving. Retry records survive a
+restart and use increasing delays, up to 15 minutes. A successful capture clears
+its retry record; a failed capture never creates an archive receipt.
+
+The status page keeps archive capture errors visible while other work runs.
+If an original disappears before the engine captures its bytes, the retry remains
+visible as unavailable. Keep originals until the selected vault confirms receipt.
+An unsafe path or changed collection root still stops the scan for review.
