@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -224,6 +225,41 @@ def check_installed_peer(base, *, embedded_archive=None):
                 pass
 
 
+def check_vault_setup(base, mode):
+    install, storage = base / "private", base / "storage"
+    command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+               str(SOURCE / "install-windows.ps1"), "-InstallDir", str(install),
+               "-SyncslopRoot", str(storage), "-PythonExe", sys.executable,
+               "-SetupMode", mode, "-NonInteractive", "-NoStartup", "-NoDesktopShortcut"]
+    if mode == "SendDirect":
+        photos = base / "photos"
+        photos.mkdir(parents=True)
+        (photos / "camera.jpg").write_bytes(b"first install photo")
+        command.extend(["-CollectionRoot", str(photos)])
+    try:
+        invoke(command, timeout=120)
+        assert status(install, sys.executable)["running"]
+        config = json.loads((install / "state/config.json").read_bytes())
+        assert "storage_budget_bytes" not in config
+        if mode == "ReceiveVault":
+            assert config["collections"] == []
+        else:
+            folder, = config["collections"]
+            assert config["version"] == 2 and folder["mode"] == "vault"
+            assert folder["sender_bridge"] is False and Path(folder["root"]).samefile(photos)
+            with sqlite3.connect(install / "state/peer.sqlite3") as db:
+                deadline = time.monotonic() + 15
+                while not db.execute("SELECT 1 FROM vault_discovery WHERE path='camera.jpg'").fetchone():
+                    if time.monotonic() > deadline:
+                        raise AssertionError("Direct setup failed to discover the existing photo")
+                    time.sleep(0.1)
+        assert not any(p.is_file() for p in (storage / "bridge/objects").rglob("*"))
+        return True
+    finally:
+        if (install / "activation.json").exists():
+            launcher(install, "stop", sys.executable)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--embedded-archive", type=Path)
@@ -250,6 +286,9 @@ def main():
     if not args.primitives_only:
         with tempfile.TemporaryDirectory(prefix="syncslop-installed-windows-") as directory:
             evidence["standard_installation"] = check_installed_peer(Path(directory))
+        for mode in ("ReceiveVault", "SendDirect"):
+            with tempfile.TemporaryDirectory(prefix="syncslop-vault-windows-") as directory:
+                evidence[mode] = check_vault_setup(Path(directory), mode)
         if args.embedded_archive:
             with tempfile.TemporaryDirectory(prefix="syncslop-embedded-windows-") as directory:
                 evidence["embedded_installation"] = check_installed_peer(Path(directory), embedded_archive=args.embedded_archive)

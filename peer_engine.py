@@ -86,7 +86,8 @@ class PeerEngine(VaultEngineMixin):
             CREATE TABLE IF NOT EXISTS dirty_paths(collection TEXT,path TEXT,epoch INTEGER,
                 PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS archive_scan_retries(collection TEXT,path TEXT,error TEXT,
-                attempts INTEGER NOT NULL,ready_at REAL NOT NULL,PRIMARY KEY(collection,path));
+                attempts INTEGER NOT NULL,ready_at REAL NOT NULL,inventory INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS path_names(collection TEXT,folded TEXT,path TEXT,
                 PRIMARY KEY(collection,folded));
             CREATE TABLE IF NOT EXISTS vault_discovery(collection TEXT,path TEXT,value TEXT NOT NULL,
@@ -109,6 +110,8 @@ class PeerEngine(VaultEngineMixin):
                 DELETE FROM held_versions WHERE batch IN
                     (SELECT id FROM held_deletions WHERE status='obsolete');
             END;''')
+        if 'inventory' not in {row[1] for row in self.store.db.execute('PRAGMA table_info(archive_scan_retries)')}:
+            self.store.db.execute('ALTER TABLE archive_scan_retries ADD COLUMN inventory INTEGER NOT NULL DEFAULT 0')
         # Upgrade existing held batches once; idle apply loops use the index and
         # never revisit payloads merely because approval has not arrived.
         with self.store.db:
@@ -320,14 +323,28 @@ class PeerEngine(VaultEngineMixin):
         starts = [p for p in starts if not any(p != q and p.startswith(q+'/') for q in starts)]
         queue=deque((p,True) for p in starts)
         root_device=stat_path(value['root']).st_dev
+        inventory_retries={row[0] for row in self.store.db.execute(
+            'SELECT path FROM archive_scan_retries WHERE collection=? AND inventory=1',(collection,))}
+        def inventoried(relative):
+            if relative in inventory_retries:
+                self._clear_inventory_retry(collection,relative)
+                inventory_retries.discard(relative)
         while queue:
             relative,emit=queue.popleft()
             if relative and self._excluded(collection,relative):
                 continue
-            target = value['root'] if not relative else self._path(collection,relative)
             try:
+                target = value['root'] if not relative else self._path(collection,relative)
                 item = stat_path(target)
             except FileNotFoundError:
+                if not relative:
+                    raise
+                inventoried(relative)
+                continue
+            except OSError as error:
+                if value['mode']!='vault':
+                    raise
+                yield relative,error
                 continue
             if stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0) & 0x400:
                 continue
@@ -339,22 +356,55 @@ class PeerEngine(VaultEngineMixin):
             if stat.S_ISDIR(item.st_mode):
                 # Stream directory entries without sorting/loading a huge folder
                 # before returning the first bounded progress batch.
-                with os.scandir(target) as entries:
-                    for entry in entries:
-                        child=relative+'/'+entry.name if relative else entry.name
-                        if self._excluded(collection,child):
-                            continue
-                        child_target=self._path(collection,child)
-                        try:
-                            child_item=stat_path(child_target)
-                        except FileNotFoundError:
-                            continue
-                        if stat.S_ISLNK(child_item.st_mode) or getattr(child_item,'st_file_attributes',0)&0x400 or child_item.st_dev!=root_device:
-                            continue
-                        relative_path(child)
-                        yield child,child_item
-                        if stat.S_ISDIR(child_item.st_mode):
-                            queue.append((child,False))
+                try:
+                    with os.scandir(target) as entries:
+                        for entry in entries:
+                            child=relative+'/'+entry.name if relative else entry.name
+                            if self._excluded(collection,child):
+                                continue
+                            try:
+                                child_target=self._path(collection,child)
+                                child_item=stat_path(child_target)
+                            except FileNotFoundError:
+                                inventoried(child)
+                                continue
+                            except OSError as error:
+                                if value['mode']!='vault':
+                                    raise
+                                yield child,error
+                                continue
+                            if stat.S_ISLNK(child_item.st_mode) or getattr(child_item,'st_file_attributes',0)&0x400 or child_item.st_dev!=root_device:
+                                continue
+                            relative_path(child)
+                            yield child,child_item
+                            if stat.S_ISDIR(child_item.st_mode):
+                                queue.append((child,False))
+                except OSError as error:
+                    if value['mode']!='vault':
+                        raise
+                    yield relative,error
+                else:
+                    # Observing a directory's stat is not an inventory. Clear
+                    # its durable retry only after scandir reaches its end.
+                    inventoried(relative)
+
+    def _clear_inventory_retry(self, collection, relative):
+        if self.collections[collection]['mode']=='vault':
+            with self.store.db:
+                self.store.db.execute('DELETE FROM archive_scan_retries WHERE collection=? AND path=? AND inventory=1',
+                                      (collection,relative))
+
+    def _record_scan_retry(self, collection, relative, error, *, inventory=False):
+        with self.store.db:
+            previous=self.store.db.execute('SELECT attempts FROM archive_scan_retries WHERE collection=? AND path=?',
+                                           (collection,relative)).fetchone()
+            attempts=1+(previous[0] if previous else 0)
+            ready=time.time()+min(900,5*2**min(attempts-1,8))
+            self.store.db.execute('''INSERT OR REPLACE INTO archive_scan_retries
+                (collection,path,error,attempts,ready_at,inventory) VALUES(?,?,?,?,?,?)''',
+                (collection,relative,str(error)[:400],attempts,ready,int(inventory)))
+            self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',
+                                  (collection,relative,time.time_ns()))
 
     def _observe(self, collection, relative, item=None):
         if self._collection(collection)['mode']=='vault':
@@ -404,7 +454,7 @@ class PeerEngine(VaultEngineMixin):
         # Archives retain file versions independently of live folder entries.
         # A removed file or directory never creates a sync tombstone or head.
         if current['kind']!='file':
-            if self.store.db.execute('SELECT 1 FROM archive_scan_retries WHERE collection=? AND path=?',
+            if self.store.db.execute('SELECT 1 FROM archive_scan_retries WHERE collection=? AND path=? AND inventory=0',
                                      (collection,relative)).fetchone():
                 raise FileNotFoundError('Archive original is unavailable before capture; no receipt exists')
             if discovery_identity:
@@ -521,16 +571,19 @@ class PeerEngine(VaultEngineMixin):
                 result['targets_pending'][target]=result['targets_pending'].get(target,0)+count
             result['pending_count']+=discovery['discovery_pending_count']
             result.update(discovery)
-            retry_rows=list(self.store.db.execute('SELECT collection,path,error,attempts,ready_at FROM archive_scan_retries ORDER BY collection,path'))
-            result['scan_retry_count']=len(retry_rows)
-            result['scan_retries']=[dict(zip(('collection','path','error','attempts','ready_at'),r))
-                                   for r in retry_rows[offset:offset+limit]] if include_records else []
-            # A queued discovery already contributes to pending_count.
-            for collection,path,*_ in retry_rows:
-                if not self.store.db.execute('SELECT 1 FROM vault_discovery WHERE collection=? AND path=?',(collection,path)).fetchone():
-                    result['pending_count']+=1
-                    for target in self.store.vault.targets.get(collection,()):
-                        result['targets_pending'][target]=result['targets_pending'].get(target,0)+1
+            result['scan_retry_count']=self.store.db.execute('SELECT count(*) FROM archive_scan_retries').fetchone()[0]
+            fields=('collection','path','error','attempts','ready_at','inventory')
+            result['scan_retries']=[dict(zip(fields,row)) for row in self.store.db.execute(
+                'SELECT collection,path,error,attempts,ready_at,inventory FROM archive_scan_retries '
+                'ORDER BY collection,path LIMIT ? OFFSET ?',(limit,offset))] if include_records else []
+            # A discovery already counts toward the pending total and its targets.
+            for collection,count in self.store.db.execute(
+                    'SELECT r.collection,count(*) FROM archive_scan_retries r '
+                    'LEFT JOIN vault_discovery d USING(collection,path) '
+                    'WHERE d.path IS NULL GROUP BY r.collection'):
+                result['pending_count']+=count
+                for target in self.store.vault.targets.get(collection,()):
+                    result['targets_pending'][target]=result['targets_pending'].get(target,0)+count
             return result
 
     def prepare_vault_sources(self, peer, *, max_entries=64):
@@ -616,7 +669,7 @@ class PeerEngine(VaultEngineMixin):
         with self._filesystem_lock,self.lock:
             selected = [collection] if collection else list(self.collections)
             if collection is None and paths is None:
-                working=[name for name in selected if name in self._scans or self.progress[name]['phase']=='not-scanned']
+                working=[name for name in selected if name in self._scans or self.progress[name]['phase'] in ('not-scanned','blocked')]
                 if not working:
                     return {name:dict(self.progress[name]) for name in selected}
                 pivot=self._scan_cursor%len(working)
@@ -624,7 +677,14 @@ class PeerEngine(VaultEngineMixin):
                 self._scan_cursor+=1
             remaining = max_entries
             for name in selected:
-                value = self._collection(name)
+                try:
+                    value = self._collection(name)
+                except (OSError,PeerError,ValueError,RuntimeError) as error:
+                    if name in self.progress:
+                        self._close_scan(name)
+                        self.progress[name].update(phase='blocked',error=str(error)[:400])
+                        self._local_errors['scan:'+name]=str(error)[:400]
+                    raise
                 if self.paused[name]:
                     self.progress[name]['phase']='paused'
                     continue
@@ -646,7 +706,11 @@ class PeerEngine(VaultEngineMixin):
                                 scan['pending']=(next(scan['sweep'])[0],None)
                             relative=scan['pending'][0]
                         except StopIteration:
-                            self.progress[name]['phase']='idle'
+                            retries,incomplete=self.store.db.execute('''SELECT count(*),coalesce(sum(inventory),0)
+                                FROM archive_scan_retries WHERE collection=?''',(name,)).fetchone()
+                            self.progress[name].update(phase='retrying' if retries else 'idle',
+                                retry_count=retries,inventory_incomplete=bool(incomplete))
+                            self._local_errors.pop('scan:'+name,None)
                             with self.store.db:
                                 for path,epoch in scan.get('dirty_snapshot',[]):
                                     self.store.db.execute('DELETE FROM dirty_paths WHERE collection=? AND path=? AND epoch=?',(name,path,epoch))
@@ -654,6 +718,11 @@ class PeerEngine(VaultEngineMixin):
                             break
                         remaining-=1
                         if relative in scan['seen'] or self._excluded(name,relative):
+                            scan.pop('pending')
+                            continue
+                        if any(not prefix or relative==prefix or relative.startswith(prefix+'/')
+                               for prefix in scan.get('incomplete',())):
+                            # Absence under a failed enumeration proves nothing.
                             scan.pop('pending')
                             continue
                         prefixes=scan['prefixes']
@@ -682,6 +751,19 @@ class PeerEngine(VaultEngineMixin):
                                 arguments.extend((prefix,prefix+'/',prefix+'0'))
                         query+=' ORDER BY length(path) DESC,path'
                         scan['sweep']=iter(self.store.db.execute(query,arguments))
+                        continue
+                    except (OSError,PeerError,ValueError,RuntimeError) as error:
+                        # A failed generator is exhausted. Never reuse it as
+                        # evidence that inventory completed on the next batch.
+                        self._close_scan(name)
+                        self.progress[name].update(phase='blocked',error=str(error)[:400])
+                        self._local_errors['scan:'+name]=str(error)[:400]
+                        raise
+                    if isinstance(item,OSError):
+                        self._record_scan_retry(name,relative,item,inventory=True)
+                        scan.setdefault('incomplete',set()).add(relative)
+                        remaining-=1
+                        scan.pop('pending')
                         continue
                     # Portable case collisions are rejected before propagating
                     # either spelling to a case-insensitive peer filesystem.
@@ -713,22 +795,16 @@ class PeerEngine(VaultEngineMixin):
             if self.collections[collection]['mode']=='vault' and recoverable:
                 # Capture failure is durable path work. Never let one unreadable
                 # original prevent other originals from reaching the archive.
-                with self.store.db:
-                    previous=self.store.db.execute('SELECT attempts FROM archive_scan_retries WHERE collection=? AND path=?',
-                                                   (collection,relative)).fetchone()
-                    attempts=1+(previous[0] if previous else 0)
-                    ready=time.time()+min(900,5*2**min(attempts-1,8))
-                    self.store.db.execute('INSERT OR REPLACE INTO archive_scan_retries VALUES(?,?,?,?,?)',
-                                          (collection,relative,message,attempts,ready))
-                    self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',
-                                          (collection,relative,time.time_ns()))
+                self._record_scan_retry(collection,relative,error,
+                    inventory=bool(item and stat.S_ISDIR(item.st_mode)))
                 return False
             self.progress[collection].update(phase='blocked',blocked_path=relative,
                 blocked_count=1,error=message)
             self._local_errors['scan:'+collection]=message
             raise
         with self.store.db:
-            self.store.db.execute('DELETE FROM archive_scan_retries WHERE collection=? AND path=?',(collection,relative))
+            self.store.db.execute('''DELETE FROM archive_scan_retries WHERE collection=? AND path=?
+                AND (inventory=0 OR ?)''',(collection,relative,bool(item and not stat.S_ISDIR(item.st_mode))))
         self.progress[collection]['phase']='paused' if self.paused[collection] else 'scanning'
         for key in ('blocked_path','blocked_count','error'):
             self.progress[collection].pop(key,None)
@@ -747,7 +823,7 @@ class PeerEngine(VaultEngineMixin):
                 self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
         while True:
             progress = self.scan_once(collection,max_entries=max_entries)
-            if all(value['phase'] in ('idle','relay','paused') for value in progress.values()):
+            if all(value['phase'] in ('idle','relay','paused','retrying') for value in progress.values()):
                 return progress
 
     def start_watching(self):
@@ -1235,6 +1311,7 @@ class PeerEngine(VaultEngineMixin):
                 'archive_discovery_pending_count':vault_status['discovery_pending_count'],
                 'archive_discovery_unavailable_count':vault_status['discovery_unavailable_count'],
                 'archive_discovery':vault_status['discovery_records'],
+                'archive_scan_retries':vault_status['scan_retries'],
                 'paused':dict(self.paused),
                 'conflicts':conflicts,'conflict_count':conflict_count,
                 'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,
@@ -1244,5 +1321,5 @@ class PeerEngine(VaultEngineMixin):
                 'storage_available':shutil.disk_usage(self.store.root).free,'storage_budget_bytes':self.store.storage_budget_bytes,
                 'progress':{k:dict(v) for k,v in self.progress.items()},'errors':dict(self._errors),
                 'local_errors':{**self._local_errors,**{
-                    'archive-scan:'+name:str(count)+' archive capture(s) awaiting automatic retry'
+                    'archive-scan:'+name:str(count)+' archive scan(s) awaiting automatic retry'
                     for name,count in self.store.db.execute('SELECT collection,count(*) FROM archive_scan_retries GROUP BY collection')}}}

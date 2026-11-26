@@ -125,7 +125,7 @@ Device release asset names and installation instructions are in [updates.md](upd
 The release bundle check is rerunnable after building the files:
 
 ```sh
-python3 tools/package_release.py --directory dist --tag v0.4.0-beta.1 \
+python3 tools/package_release.py --directory dist --tag v0.4.0-beta.2 \
   --public-key /path/to/independently-trusted-public.json
 ```
 

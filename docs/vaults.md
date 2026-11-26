@@ -5,6 +5,30 @@ indefinitely. Deleting or editing the source file leaves the vault's older
 versions available. Ordinary sync continues to mirror the current files and
 deletions between devices that share a folder.
 
+## Back up phone photos directly to a Windows laptop
+
+1. On a new laptop installation, choose **Receive and keep backups from my phone**.
+   Pick a folder on the drive that will hold the photos. On an existing installation,
+   open the installed app and keep the current storage location.
+2. Install the standalone peer on the phone. Connect and pair the phone and laptop
+   using the [device setup instructions](device-peer-setup.md).
+3. On the laptop, open **Archives**, allow the paired phone to deposit archives,
+   and save receiving permissions.
+4. On the phone, open **Folders → Add an existing folder**. Enter a name such as
+   `camera` and the full path to the camera folder that Termux can read.
+   A common path is `/storage/emulated/0/DCIM/Camera`. If the camera folder
+   is already listed, edit that folder's settings instead.
+5. Choose **Archive to vaults only**, leave **Keep a sender bridge copy** off,
+   select the laptop as the destination, and save. The first scan records photo
+   metadata. The phone sends the originals directly when the laptop is reachable.
+6. Take a test photo. On the phone's **Archives** page, check that photo's
+   receipt from the laptop. On the laptop, find it in **Archives**, restore a
+   copy to a new filename, and open it. Keep originals on the phone until each
+   has a confirmed laptop receipt.
+
+This setup uses available disk space on the laptop. The laptop keeps the
+captured versions if photos are later removed from the phone.
+
 ## Enable a vault
 
 1. Install and pair the source and destination using

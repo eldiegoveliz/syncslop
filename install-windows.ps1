@@ -13,6 +13,8 @@ param(
     [string]$SourceDir = $PSScriptRoot,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Syncslop'),
     [string]$CollectionRoot,
+    [ValidateSet("Sync", "ReceiveVault", "SendDirect")]
+    [string]$SetupMode,
     [string]$SyncslopRoot,
     [string]$PythonExe,
     [string]$EmbeddedArchive,
@@ -76,6 +78,47 @@ function Select-Folder([string]$Description) {
     } finally { $dialog.Dispose() }
 }
 
+function Select-SetupMode {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.Form
+    $dialog.Text = 'Set up Syncslop on this laptop'
+    $dialog.StartPosition = 'CenterScreen'
+    $dialog.FormBorderStyle = 'FixedDialog'
+    $dialog.MaximizeBox = $false
+    $dialog.MinimizeBox = $false
+    $dialog.AutoSize = $true
+    $dialog.AutoSizeMode = 'GrowAndShrink'
+    $choices = New-Object System.Windows.Forms.FlowLayoutPanel
+    $choices.AutoSize = $true
+    $choices.FlowDirection = 'TopDown'
+    $choices.WrapContents = $false
+    $choices.Padding = New-Object System.Windows.Forms.Padding(16)
+    $dialog.Controls.Add($choices)
+    foreach ($role in @(
+        @{ Id = 'ReceiveVault'; Label = 'Receive and keep backups from my phone' },
+        @{ Id = 'SendDirect'; Label = 'Back up a laptop folder directly to another device' },
+        @{ Id = 'Sync'; Label = 'Synchronize a folder both ways' }
+    )) {
+        $button = New-Object System.Windows.Forms.Button
+        $button.Text = $role.Label
+        $button.Tag = $role.Id
+        $button.AutoSize = $true
+        $button.Add_Click({
+            param($sender, $eventArgs)
+            $window = $sender.FindForm()
+            $window.Tag = $sender.Tag
+            $window.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        })
+        $choices.Controls.Add($button)
+    }
+    try {
+        if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
+            throw 'Installation canceled before configuration changed.'
+        }
+        return $dialog.Tag
+    } finally { $dialog.Dispose() }
+}
+
 function Invoke-Python([string[]]$Arguments) {
     & $script:PythonExe @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Syncslop setup command failed ($LASTEXITCODE)." }
@@ -108,11 +151,23 @@ $config = Join-Path $state 'config.json'
 
 # Preserve configured collections/pairing on rerun. Dialogs are only first-use.
 if (-not (Test-Path -LiteralPath $config)) {
+    if (-not $SetupMode) {
+        $SetupMode = if ($NonInteractive -or $CollectionRoot) { 'Sync' } else { Select-SetupMode }
+    }
+    if ($SetupMode -eq 'ReceiveVault' -and $CollectionRoot) {
+        throw 'ReceiveVault needs a vault storage location only. Omit -CollectionRoot.'
+    }
     if (-not $SyncslopRoot) {
         if ($NonInteractive) { throw '-SyncslopRoot is required for an unattended first install.' }
-        $SyncslopRoot = Select-Folder 'Choose separate Syncslop bridge and recoverable trash storage'
+        $prompt = if ($SetupMode -eq 'ReceiveVault') { 'Choose where this laptop will keep received backups' }
+                  else { 'Choose separate Syncslop storage for the app' }
+        $SyncslopRoot = Select-Folder $prompt
     }
-    if (-not $CollectionRoot) {
+    if ($SetupMode -eq 'SendDirect' -and -not $CollectionRoot) {
+        if ($NonInteractive) { throw 'SendDirect requires -CollectionRoot for an unattended install.' }
+        $CollectionRoot = Select-Folder 'Choose the laptop folder to back up'
+    }
+    if ($SetupMode -eq 'Sync' -and -not $CollectionRoot) {
         $CollectionRoot = Join-Path $SyncslopRoot 'files'
         if (-not $NonInteractive) {
             Add-Type -AssemblyName System.Windows.Forms
@@ -124,9 +179,11 @@ if (-not (Test-Path -LiteralPath $config)) {
             }
         }
     }
-    [void][System.IO.Directory]::CreateDirectory($CollectionRoot)
+    if ($CollectionRoot) {
+        [void][System.IO.Directory]::CreateDirectory($CollectionRoot)
+        $CollectionRoot = (Get-Item -LiteralPath $CollectionRoot).FullName
+    }
     [void][System.IO.Directory]::CreateDirectory($SyncslopRoot)
-    $CollectionRoot = (Get-Item -LiteralPath $CollectionRoot).FullName
     $SyncslopRoot = (Get-Item -LiteralPath $SyncslopRoot).FullName
 }
 
@@ -203,8 +260,17 @@ $launcher = Join-Path $InstallDir 'peer_windows_launcher.py'
 if (-not (Test-Path -LiteralPath $config)) {
     $configValue = @{
         version = 1; private_dir = $state; secrets_dir = $secrets; syncslop_root = $SyncslopRoot
-        collections = @(@{id = 'files'; root = $CollectionRoot; excludes = @()})
+        collections = @()
         peers = @(); mode = 'device'; open_browser = (-not $NonInteractive)
+    }
+    if ($SetupMode -ne 'ReceiveVault') {
+        $folder = @{id = 'files'; root = $CollectionRoot; excludes = @()}
+        if ($SetupMode -eq 'SendDirect') {
+            $configValue.version = 2
+            $folder.mode = 'vault'
+            $folder.sender_bridge = $false
+        }
+        $configValue.collections = @($folder)
     }
     $configJson = $configValue | ConvertTo-Json -Depth 10 -Compress
     # Use explicit UTF-8 private files across the PowerShell/native boundary.
@@ -222,15 +288,17 @@ sys.path.insert(0,sys.argv[1])
 from peer_platform import validate_root,durable_write_json
 with open(sys.argv[3],encoding='utf-8') as stream:
     value=json.load(stream)
-roots=[validate_root(value['private_dir']),validate_root(value['syncslop_root']),validate_root(value['collections'][0]['root'])]
-private,data,collection=roots
-for other in (data,collection):
+private=validate_root(value['private_dir'])
+data=validate_root(value['syncslop_root'])
+collections=[validate_root(folder['root']) for folder in value['collections']]
+for other in [data,*collections]:
     if private == other or private in other.parents or other in private.parents:
         raise ValueError('Private state must be outside synchronized and Syncslop storage')
-if data == collection or collection in data.parents:
-    raise ValueError('The synchronized folder cannot contain Syncslop storage')
-if data in collection.parents and collection != data/'files':
-    raise ValueError('Only the files child is a synchronized folder inside Syncslop storage')
+for collection in collections:
+    if data == collection or collection in data.parents:
+        raise ValueError('The synchronized folder cannot contain Syncslop storage')
+    if data in collection.parents and collection != data/'files':
+        raise ValueError('Only the files child is a synchronized folder inside Syncslop storage')
 durable_write_json(sys.argv[2],value)
 '@ | Set-Content -LiteralPath $bootstrap -Encoding UTF8
         & $PythonExe $bootstrap $InstallDir $config $configurationInput

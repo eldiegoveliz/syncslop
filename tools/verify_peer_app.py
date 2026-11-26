@@ -53,8 +53,8 @@ def verify_browser(test_peer_app, executable):
                 second.locator("#folders").get_by_role("button", name="Resume", exact=True).click()
                 fixture.wait_bytes(right, "browser-paused.txt", b"browser pause preserved bytes")
                 first.locator('[data-page="folders"]').click()
-                first.get_by_label('Folder use', exact=True).select_option('vault')
-                first.get_by_label('Keep a sender bridge copy', exact=True).uncheck()
+                first.locator('#folders').get_by_label('Folder use', exact=True).select_option('vault')
+                first.locator('#folders').get_by_label('Keep a sender bridge copy', exact=True).uncheck()
                 first.locator('#folders fieldset input').check()
                 first.get_by_role('button', name='Save folder settings', exact=True).click()
                 test_peer_app.eventually(lambda: left.status()['collections'][0].get('sender_bridge') is False,

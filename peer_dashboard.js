@@ -17,7 +17,22 @@ document.querySelectorAll('[data-page],[data-go]').forEach(button=>button.addEve
 function row(title,detail){const element=node('div',undefined,'row'),info=node('div');info.append(node('div',title,'path'),node('p',detail));element.append(info);return element;}
 function empty(root,text){root.replaceChildren(node('p',text));}
 function button(text,handler,className='secondary'){const value=node('button',text,className);value.addEventListener('click',()=>Promise.resolve(handler(value)).catch(()=>{}));return value;}
-function renderPeers(status){const root=$('#peers'),entries=Object.entries(status.peers||{});if(!entries.length)return empty(root,'No other devices paired yet.');root.replaceChildren();for(const [id,peer]of entries){const waiting=peer.waiting||peer.pending;const item=row(peer.name||'Device '+id.slice(0,6),`${peer.pending||0} waiting · ${peer.received||0} received · ${peer.applied||0} applied`);item.append(node('span',waiting?'Waiting for device':'Connected','pill'+(waiting?' waiting':'')));root.append(item);}}
+function unconfiguredVaults(status){return (status.collections||[]).filter(folder=>folder.mode==='vault'&&!folder.archive_targets?.length);}
+function peerError(id,peer,status){return peer.error||status.errors?.[id];}
+function renderPeers(status){
+  const root=$('#peers'),entries=Object.entries(status.peers||{});if(!entries.length)return empty(root,'No other devices paired yet.');root.replaceChildren();
+  for(const [id,peer]of entries){
+    const backups=status.archive_targets_pending?.[id]||0,error=peerError(id,peer,status),unshared=peer.unshared_collections||[];
+    const waiting=peer.waiting||peer.pending||backups||error||unshared.length;
+    const item=row(peerName(id,status),`${peer.pending||0} sync changes waiting · ${backups} backup items waiting · ${peer.received||0} sync changes received`);
+    const label=error?(backups?'Vault needs connection or attention':'Connection needs attention'):unshared.length?'Folder setup needed':backups?'Waiting for vault receipt':waiting?'Waiting for device':'Paired';
+    item.append(node('span',label,'pill'+(waiting?' waiting':'')));
+    if(error)item.firstChild.append(node('p',`Last connection failed: ${error}. Check that this device is running and reachable. Syncslop retries automatically.`,'archive-error'));
+    if(unshared.length)item.firstChild.append(node('p',`Folders not shared here: ${unshared.join(', ')}. Add the same folder name in sync mode on this device, or use vault-only backup on the source.`));
+    if(backups)item.firstChild.append(button('Review backup receipts',()=>page('archives'),'text-button'));
+    root.append(item);
+  }
+}
 function peerName(id,status=latest){return id===status?.device_id?'This device':status?.peers?.[id]?.name||'Device '+String(id).slice(0,8);}
 function archivePeerChoice(id,checked,status){
   const label=node('label',undefined,'checkbox archive-peer'),input=node('input'),copy=node('span');
@@ -26,7 +41,7 @@ function archivePeerChoice(id,checked,status){
   label.append(input,copy);return label;
 }
 function renderFolders(status){
-  const root=$('#folders'),signature=JSON.stringify([status.collections,Object.entries(status.peers||{}).map(([id,p])=>[id,p.name]),pausedCollections(status),status.progress]);
+  const root=$('#folders'),signature=JSON.stringify([status.collections,Object.entries(status.peers||{}).map(([id,p])=>[id,p.name]),pausedCollections(status),status.progress,status.local_errors]);
   if(root.contains(document.activeElement)||root.dataset.dirty==='true'||root.dataset.signature===signature)return;
   root.dataset.signature=signature;root.replaceChildren();
   for(const folder of status.collections||[]){
@@ -35,7 +50,8 @@ function renderFolders(status){
     header.append(button(paused?'Resume':'Pause',async b=>{await action(paused?'sync.resume':'sync.pause',{collection:folder.id},b);root.dataset.signature='';await refresh();}));
     item.append(header,node('p',folder.root,'path'));
     const phase=status.progress?.[folder.id];
-    item.append(node('p',phase?.phase==='blocked'?`Preparation needs attention · ${phase.blocked_path||folder.id}: ${phase.error||'Check available storage and folder access.'}`:phase?.phase==='scanning'?`Preparing files · ${phase.scanned} found`:paused?'Paused · incoming files wait here':'Files transfer after they have been prepared','muted'));
+    const errors=Object.entries(status.local_errors||{}).filter(([key])=>key.endsWith(':'+folder.id)).map(([,value])=>String(value));
+    item.append(node('p',phase?.phase==='blocked'?`Preparation needs attention · ${phase.blocked_path||folder.id}: ${phase.error||'Check available storage and folder access.'}`:errors.length?'Preparation needs attention · '+errors.join(' · '):paused?'Paused · transfers wait here':folder.mode==='vault'&&!folder.archive_targets?.length?'No vault selected. Choose a destination below; these files have no confirmed vault backup.':phase?.phase==='scanning'?`Preparing files · ${phase.scanned} found`:'Files transfer after they have been prepared','muted'));
     const form=node('form',undefined,'folder-rules'),label=node('label','Skip these names or patterns, one per line'),area=node('textarea');
     area.rows=3;area.value=(folder.excludes||[]).join('\n');label.append(area);form.append(label);
     const modeLabel=node('label','Folder use'),mode=node('select');
@@ -56,6 +72,8 @@ function renderFolders(status){
     form.addEventListener('change',()=>{form.dataset.dirty='true';root.dataset.dirty='true';});
     form.addEventListener('submit',async event=>{event.preventDefault();try{
       const archive_targets=[...targets.querySelectorAll('input:checked')].map(input=>input.value);
+      if(folder.mode==='vault'&&mode.value==='sync'&&!confirm('Switch '+folder.id+' to two-way sync? Devices sharing this folder can apply file changes and deletions here. Existing vault archives remain retained.'))return;
+      if(mode.value==='vault'&&!archive_targets.length&&(folder.mode!=='vault'||folder.archive_targets?.length)&&!confirm('No vault is selected for '+folder.id+'. New files will not be backed up to another device. Save anyway?'))return;
       const savedInput=JSON.stringify([area.value,archive_targets,mode.value,bridge.checked]);
       const collections=latest.collections.map(value=>value.id===folder.id?{...value,excludes:area.value.split('\n').map(value=>value.trim()).filter(Boolean),archive_targets,mode:mode.value,sender_bridge:bridge.checked}:value);
       await action('settings.save',{collections},$('button',form));form.dataset.dirty=String(savedInput!==JSON.stringify([area.value,[...targets.querySelectorAll('input:checked')].map(input=>input.value),mode.value,bridge.checked]));root.dataset.dirty=String([...root.querySelectorAll('form')].some(value=>value.dataset.dirty==='true'));root.dataset.signature='';notice('Folder settings saved. Archive transfers still need a receipt from each destination.');await refresh();
@@ -63,6 +81,20 @@ function renderFolders(status){
     item.append(form);root.append(item);
   }
   $('#storage-root').textContent=status.syncslop_root;
+}
+function updateAddFolderMode(){
+  const form=$('#add-folder'),mode=$('[name=mode]',form),bridge=$('[name=sender_bridge]',form);
+  bridge.disabled=mode.value!=='vault';
+  $('#add-folder-mode-help').textContent=mode.value==='sync'?'Two-way sync shares changes and deletions. Add the same folder name on the other device. Sync needs a local transfer copy.':bridge.checked?'Vault-only backup keeps a local transfer copy. Originals can change after preparation; confirm vault receipts before relying on the backup.':'Sends directly from the originals, without an extra sender copy. Keep originals unchanged until every selected vault confirms receipt. Files and deletions on the vault do not sync back to this folder.';
+}
+$('#add-folder').addEventListener('change',updateAddFolderMode);
+updateAddFolderMode();
+function renderAddFolderTargets(status){
+  const root=$('#add-folder-targets'),signature=JSON.stringify(Object.entries(status.peers||{}).map(([id,p])=>[id,p.name]));
+  if(root.dataset.signature===signature)return;
+  const selected=new Set([...root.querySelectorAll('input:checked')].map(input=>input.value));root.dataset.signature=signature;root.replaceChildren(node('legend','Archive every captured version to'));
+  if(!Object.keys(status.peers||{}).length)root.append(node('p','Pair the receiving laptop under Connect devices to choose it here.','muted'));
+  for(const id of Object.keys(status.peers||{}))root.append(archivePeerChoice(id,selected.has(id),status));
 }
 function renderVaultSettings(status){
   const root=$('#vault-source-options'),form=$('#vault-sources-form');
@@ -86,7 +118,9 @@ function renderVaultSettings(status){
 function renderArchiveSummary(status){
   if(status.engine_ready===false){$('#archive-outbox-summary').textContent='Reconnect storage to read archive receipt counts.';return;}
   const captured=status.archive_captured_count??0,pending=status.archive_pending_count??0,archived=status.archive_archived_count??0;
-  $('#archive-outbox-summary').textContent=`${status.archive_discovery_pending_count||0} files waiting to prepare · ${captured} prepared versions · ${archived} received by all selected vaults · ${pending} still awaiting backup`;
+  $('#archive-outbox-summary').textContent=`${pending} items awaiting backup (including files waiting to prepare) · ${status.archive_discovery_pending_count||0} waiting to prepare · ${captured} prepared versions · ${archived} received by every selected vault`;
+  const root=$('#archive-setup'),missing=unconfiguredVaults(status);root.hidden=!missing.length;
+  if(missing.length)root.replaceChildren(node('h2','Choose a vault to start backup'),node('p',`No vault is selected for: ${missing.map(folder=>folder.id).join(', ')}. A sender copy alone is not a vault backup. Keep the originals.`),button('Choose vault in Folders',()=>page('folders')));
 }
 function archiveIntegrity(record){
   const state=record.integrity;
@@ -205,31 +239,117 @@ $('#archives-prev').addEventListener('click',()=>{archiveOffset=Math.max(0,archi
 $('#archives-next').addEventListener('click',()=>{archiveOffset+=archivePageSize;loadArchives();});
 $('#archive-outbox-prev').addEventListener('click',()=>{archiveOutboxOffset=Math.max(0,archiveOutboxOffset-archivePageSize);loadArchiveOutbox();});
 $('#archive-outbox-next').addEventListener('click',()=>{archiveOutboxOffset+=archivePageSize;loadArchiveOutbox();});
-function renderRecovery(status){const approvals=$('#deletion-approvals');if(!(status.held_deletions||[]).length)empty(approvals,'No deletion batches awaiting approval.');else{approvals.replaceChildren();for(const batch of status.held_deletions){const item=row(batch.collection,`${batch.deletions.length} deletions paused for review`);const detail=node('details'),summary=node('summary','Review exact paths');detail.append(summary);for(const value of batch.deletions)detail.append(node('p',value.path,'path'));item.firstChild.append(detail);item.append(button('Approve these deletions',async b=>{if(!confirm('Apply these exact deletions? Recoverable files will be kept in local trash.'))return;await action('deletions.approve',{id:batch.id},b);await refresh();}));approvals.append(item);}}
-const conflicts=$('#conflicts');if(!(status.conflicts||[]).length)empty(conflicts,'No conflicting files.');else{conflicts.replaceChildren();for(const conflict of status.conflicts){const item=row(conflict.path,'Both versions are preserved until you choose.');const controls=node('div',undefined,'actions'),select=node('select');select.setAttribute('aria-label','Version to keep for '+conflict.path);for(const version of conflict.versions){const option=node('option',`${version.kind==='deleted'?'Deletion':bytes(version.size)} · ${version.origin===status.device_id?'This device':'Device '+version.origin.slice(0,6)}`);option.value=version.id;select.append(option);}controls.append(select,button('Keep selected',async b=>{await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value},b);await refresh();}));item.append(controls);conflicts.append(item);}}
-const trash=$('#trash');if(!(status.trash||[]).length)empty(trash,'No retained files on this page.');else{trash.replaceChildren();for(const record of status.trash){const item=row(record.path,`${bytes(record.size)} · deleted ${date(record.deleted_at)} · expires ${date(record.expires_at)}`),controls=node('div',undefined,'actions');controls.append(button('Restore',async b=>{await action('trash.restore',{id:record.id},b);notice('File restored. It will sync to the other device when reachable.');await refresh();}),button('Delete copy',async b=>{if(!confirm('Delete this recovery copy from local trash?'))return;await action('trash.purge',{record_ids:[record.id],expired_only:false},b);await refresh();},'danger'));item.append(controls);trash.append(item);}}const count=status.trash_count||status.trash?.length||0;$('#trash-page').textContent=count?`${trashOffset+1}–${Math.min(trashOffset+(status.trash||[]).length,count)} of ${count}`:'';$('#trash-prev').disabled=trashOffset===0;$('#trash-next').disabled=trashOffset+100>=count;}
+function recoveryChanged(root,value){const signature=JSON.stringify(value);if(root.dataset.signature===signature)return false;root.dataset.signature=signature;return true;}
+function trashRestore(record){
+  const controls=node('div',undefined,'trash-controls'),actions=node('div',undefined,'actions'),details=node('details'),form=node('form'),label=node('label','New name within '+record.collection),input=node('input'),result=node('p',undefined,'archive-error');
+  result.hidden=true;result.setAttribute('role','status');input.required=true;input.name='target';input.placeholder='photos/restored-photo.jpg';input.autocomplete='off';label.append(input);
+  async function restore(target,b){try{
+    const args={id:record.id};if(target)args.target=target;
+    const saved=await action('trash.restore',args,b);result.hidden=true;notice('Restored '+(saved.restored||record.path)+'. It will sync when the other device is reachable.');await refresh();
+  }catch(error){result.hidden=false;result.textContent=error.message;details.open=true;input.focus();}}
+  actions.append(button('Restore',b=>restore(null,b)),button('Delete copy',async b=>{if(!confirm('Delete this recovery copy from local trash?'))return;await action('trash.purge',{record_ids:[record.id],expired_only:false},b);await refresh();},'danger'));
+  details.append(node('summary','Restore with a different name'));
+  form.append(label,node('p','Use a relative file path in this folder. Existing files are never overwritten.','muted'),node('button','Restore new copy'));
+  form.addEventListener('submit',event=>{event.preventDefault();if(input.value.trim())restore(input.value.trim(),$('button',form));});details.append(form);controls.append(actions,details,result);return controls;
+}
+function renderRecovery(status){
+  const approvals=$('#deletion-approvals');
+  if(recoveryChanged(approvals,status.held_deletions||[])){
+    const opened=new Set([...approvals.querySelectorAll('details[open]')].map(detail=>detail.dataset.id));
+    if(!(status.held_deletions||[]).length)empty(approvals,'No deletion batches awaiting approval.');else{
+      approvals.replaceChildren();for(const batch of status.held_deletions){
+        const item=row(batch.collection,`${batch.deletions.length} deletions paused for review`),detail=node('details');detail.dataset.id=batch.id;detail.open=opened.has(batch.id);detail.append(node('summary','Review exact paths'));
+        for(const value of batch.deletions)detail.append(node('p',value.path,'path'));item.firstChild.append(detail);
+        item.append(button('Approve these deletions',async b=>{if(!confirm('Apply these exact deletions? Recoverable files will be kept in local trash.'))return;await action('deletions.approve',{id:batch.id},b);await refresh();}));approvals.append(item);
+      }
+    }
+  }
+  const conflicts=$('#conflicts');
+  if(recoveryChanged(conflicts,[status.device_id,status.conflicts||[]])){
+    const selections=new Map([...conflicts.querySelectorAll('select')].map(select=>[select.dataset.key,select.value]));
+    if(!(status.conflicts||[]).length)empty(conflicts,'No conflicting files.');else{
+      conflicts.replaceChildren();for(const conflict of status.conflicts){
+        const item=row(conflict.path,'Both versions are preserved until you choose.'),controls=node('div',undefined,'actions'),select=node('select');
+        select.dataset.key=JSON.stringify([conflict.collection,conflict.path]);select.setAttribute('aria-label','Version to keep for '+conflict.path);
+        const placeholder=node('option','Choose a version…');placeholder.value='';select.append(placeholder);
+        for(const version of conflict.versions){const option=node('option',`${version.kind==='deleted'?'Deletion':bytes(version.size)} · ${peerName(version.origin,status)}`);option.value=version.id;select.append(option);}
+        select.value=conflict.versions.some(version=>version.id===selections.get(select.dataset.key))?selections.get(select.dataset.key):'';
+        const keep=button('Keep selected',async b=>{if(!select.value)return;if(!confirm('Keep '+select.selectedOptions[0].textContent+' for '+conflict.path+'? This choice will sync to devices sharing the folder.'))return;await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value},b);await refresh();});
+        keep.disabled=!select.value;select.addEventListener('change',()=>{keep.disabled=!select.value;});controls.append(select,keep);item.append(controls);conflicts.append(item);
+      }
+    }
+  }
+  const trash=$('#trash');
+  if(recoveryChanged(trash,status.trash||[])){
+    // Reuse unchanged records so polling and unrelated restores preserve typed paths.
+    const previous=new Map([...trash.children].map(item=>[item.dataset.id,item]));trash.replaceChildren();
+    if(!(status.trash||[]).length)empty(trash,'No retained files on this page.');else for(const record of status.trash){
+      let item=previous.get(record.id);const signature=JSON.stringify(record);
+      if(!item||item.dataset.signature!==signature){item=row(record.path,`${bytes(record.size)} · deleted ${date(record.deleted_at)} · expires ${date(record.expires_at)}`);item.dataset.id=record.id;item.dataset.signature=signature;item.append(trashRestore(record));}
+      trash.append(item);
+    }
+  }
+  const count=status.trash_count??status.trash?.length??0;$('#trash-page').textContent=count?`${trashOffset+1}–${Math.min(trashOffset+(status.trash||[]).length,count)} of ${count}`:'';$('#trash-prev').disabled=trashOffset===0;$('#trash-next').disabled=trashOffset+100>=count;
+}
+function renderIssues(status){
+  const root=$('#sync-issues');root.replaceChildren();
+  for(const [key,message]of Object.entries(status.local_errors||{}))root.append(row(key,String(message)));
+  for(const retry of status.archive_scan_retries||[]){
+    const path=retry.path?`${retry.collection}/${retry.path}`:retry.collection;
+    root.append(row(path,`${retry.inventory?'Folder scan incomplete':'File waiting to be read'}. ${retry.error}. Syncslop will retry automatically.`));
+  }
+  for(const [id,phase]of Object.entries(status.progress||{}))if(phase.phase==='blocked')root.append(row(id,`${phase.blocked_path||'Folder preparation'}: ${phase.error||'Check folder access and available storage.'}`));
+  for(const [key,message]of Object.entries(status.errors||{}))if(!status.peers?.[key]&&!status.local_errors?.[key])root.append(row(key,String(message)));
+  if(status.archive_discovery_unavailable_count)root.append(row('Originals unavailable',`${status.archive_discovery_unavailable_count} files cannot be backed up. Open Archives for the affected paths.`));
+  if(status.runtime_error)root.prepend(row('This device',String(status.runtime_error)));
+  root.hidden=!root.children.length;
+}
 function render(status){
   latest=status;$('#device-name').textContent=status.device_name||'This device';
   const peers=Object.values(status.peers||{}),collections=status.collections||[],archivePending=status.archive_pending_count||0;
   const pending=peers.reduce((sum,peer)=>sum+(peer.pending||0),0)+(status.pending_apply||0);
   const scanning=Object.values(status.progress||{}).some(value=>value.phase==='scanning'||value.phase==='not-scanned');
-  const needsAttention=Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
+  const needsAttention=Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.entries(status.errors||{}).some(([key])=>!status.peers?.[key])||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
   const paused=pausedCollections(status),allPaused=collections.length>0&&paused.length===collections.length;
-  const waiting=peers.some(peer=>peer.waiting||peer.pending);
-  $('#pending-count').textContent=pending;$('#bridge-size').textContent=bytes(status.bridge_bytes);$('#trash-count').textContent=status.trash_count??status.trash?.length??0;
+  const waiting=pending>0||peers.some(peer=>peer.waiting),missing=unconfiguredVaults(status),unshared=peers.some(peer=>peer.unshared_collections?.length),connectionError=Object.entries(status.peers||{}).some(([id,peer])=>peerError(id,peer,status));
+  $('#pending-count').textContent=pending+archivePending;$('#pending-detail').textContent=`${pending} sync changes · ${archivePending} items awaiting backup`;
+  $('#bridge-size').textContent=bytes(status.bridge_bytes);$('#trash-count').textContent=status.trash_count??status.trash?.length??0;
   $('#pause-all').textContent=!collections.length?'No synced folders':allPaused?'Resume sync':'Pause sync';
-  $('#scan-progress').hidden=!scanning;$('#state-dot').classList.toggle('waiting',waiting||archivePending>0||allPaused||needsAttention);
-  $('#sync-state').textContent=needsAttention?'Sync needs attention':allPaused?'Sync paused':!collections.length?'Archive vault ready':scanning?'Preparing your folders':status.conflict_count||status.conflicts?.length?'Versions need your choice':status.held_deletion_count||status.held_deletions?.length?'Deletions need approval':archivePending?'Photos waiting for backup':waiting?'Waiting for the other device':peers.length?(collections.length&&collections.every(value=>value.mode==='vault')?'Backup queue is clear':'Your devices are caught up'):'Ready to connect a device';
-  $('#sync-detail').textContent=needsAttention?'Some files need attention. Check missing originals, folder access, and available storage. Open Archives for backup details.':scanning?'Files are being checked and prepared for transfer. You can keep using this app.':allPaused?'Transfers will continue when you resume. Keep original photos used for direct sending.':!collections.length?'Allowed devices may deposit versions here. Open Archives to manage receiving and stored copies.':archivePending?`${archivePending} discovered versions still need vault receipts. Open Archives to see each destination. For direct sending, keep the original photos until all receipts are confirmed.`:waiting?'Pending files stay in the local bridge until another device is reachable.':peers.length?'No transfers are currently pending. Check Archives for confirmed vault receipts.':'Choose your network and pair a phone or laptop.';
-  renderPeers(status);renderFolders(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderAvailability(status);
+  const next=$('#sync-next');next.hidden=false;
+  const summary=(title,detail,destination,label)=>{$('#sync-state').textContent=title;$('#sync-detail').textContent=detail;next.hidden=!destination;next.onclick=()=>page(destination);next.textContent=label||'';};
+  $('#scan-progress').hidden=!scanning;$('#state-dot').classList.toggle('waiting',Boolean(waiting||archivePending||allPaused||needsAttention||missing.length||unshared||connectionError));
+  if(needsAttention)summary('Sync needs attention','Review the affected files below. Other readable files can continue. Keep originals until their vault receipts are confirmed.','archives','Review backup details');
+  else if(allPaused)summary('Sync paused','Transfers will continue when you resume. Keep original photos used for direct sending.','folders','Review paused folders');
+  else if(missing.length)summary('Choose a vault to start backup',`No vault is selected for: ${missing.map(folder=>folder.id).join(', ')}. These folders are not backed up to another device. Choose the receiving laptop, then allow this source in Archives on that laptop.`,'folders','Choose a vault');
+  else if(status.conflict_count||status.conflicts?.length)summary('Versions need your choice','Review the preserved versions before choosing which one to keep.','recovery','Review versions');
+  else if(status.held_deletion_count||status.held_deletions?.length)summary('Deletions need approval','Review the exact paths before approving these deletions.','recovery','Review deletions');
+  else if(archivePending)summary('Photos waiting for backup',`${archivePending} items still await backup, including files waiting to prepare. ${connectionError?'A device could not be reached; check its connection and receiving permissions. ':''}Keep originals until every selected vault confirms receipt.`,'archives','Review backup receipts');
+  else if(scanning)summary('Preparing your folders','Files are being checked and prepared for transfer. Keep the originals while backup is in progress.');
+  else if(waiting)summary('Waiting for the other device','Sync changes are waiting to be sent or applied. Check that the other device is running and reachable.');
+  else if(connectionError)summary('Connection needs attention','A paired device could not be reached. See its last connection error below. Saved receipts remain available in Archives.','archives','Review backup receipts');
+  else if(unshared){
+    const backedUp=status.archive_archived_count>0&&status.archive_archived_count===status.archive_captured_count;
+    summary(backedUp?'Backups confirmed':'Folder setup needed',backedUp?'Every prepared version has a vault receipt. Some two-way folders have no matching folder on a peer. See Other devices for details.':'Some two-way folders have no matching folder on a paired device. See Other devices below.',backedUp?'archives':'folders',backedUp?'Review backup receipts':'Review folder settings');
+  }
+  else if(!collections.length)summary(status.vault_sources?.length?'Archive vault ready':'Choose devices to back up here',status.vault_sources?.length?'Allowed devices may deposit versions here. Browse Archives to check stored copies.':'Pair the source device, then allow it under Archives to start receiving backups.','archives','Manage archives');
+  else if(collections.every(folder=>folder.mode==='vault')){
+    const captured=status.archive_captured_count||0,archived=status.archive_archived_count||0;
+    summary(captured&&archived===captured?'Backups confirmed':captured?'Review backup receipts':'Ready to back up',`${archived} prepared versions have receipts from every selected vault. Only confirmed receipts establish a vault backup. Keep originals for any unconfirmed version.`,'archives','Review backup receipts');
+  }else summary(peers.length?'Your devices are caught up':'Ready to connect a device',peers.length?'No sync transfers are currently pending. Open Archives for separate vault receipts.':'Choose your network and pair a phone or laptop.',peers.length?null:'setup','Connect a device');
+  renderPeers(status);renderFolders(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);
 }
 async function refresh(){try{const status=await api('/api/status'+(trashOffset?'?offset='+trashOffset:''));authenticated=true;$('#signed-out').hidden=true;render(status);}catch(error){if(!authenticated){$('#signed-out').hidden=false;document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=true);}else notice('Local app is restarting or stopped. Reopen Syncslop if it does not return.',true);}}
-function renderAvailability(status){const missing=status.engine_ready===false;$('#retry-storage').hidden=!missing;$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){$('#sync-state').textContent='Waiting for this device storage';$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Saved changes remain protected.';$('#pending-count').textContent='—';$('#bridge-size').textContent='—';$('#trash-count').textContent='—';empty($('#trash'),'Reconnect storage to view recovery files.');}}
+function renderAvailability(status){const missing=status.engine_ready===false;$('#retry-storage').hidden=!missing;$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){$('#sync-state').textContent='Waiting for this device storage';$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#scan-progress').hidden=true;$('#pending-count').textContent='—';$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='—';$('#trash-count').textContent='—';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
 $('#retry-storage').addEventListener('click',async event=>{try{const result=await action('sync.retry',{},event.target);if(!result.engine_ready)notice(result.message||'Storage is still unavailable.',true);await refresh();}catch{}});
 $('#pause-all').addEventListener('click',async event=>{try{await action(event.target.textContent.startsWith('Resume')?'sync.resume':'sync.pause',{},event.target);await refresh();}catch{}});
 $('#purge-expired').addEventListener('click',async event=>{try{await action('trash.purge',{expired_only:true},event.target);await refresh();}catch{}});
 $('#trash-prev').addEventListener('click',()=>{trashOffset=Math.max(0,trashOffset-100);refresh();});$('#trash-next').addEventListener('click',()=>{trashOffset+=100;refresh();});
-$('#add-folder').addEventListener('submit',async event=>{event.preventDefault();try{const form=new FormData(event.target);await action('settings.save',{collections:[...latest.collections,{id:form.get('id'),root:form.get('root'),excludes:[],archive_targets:[]}]},$('button',event.target));event.target.reset();notice('Folder added. Add its shared name on the other device too.');await refresh();}catch{}});
+$('#add-folder').addEventListener('submit',async event=>{event.preventDefault();try{
+  const form=new FormData(event.target),mode=form.get('mode'),archive_targets=[...$('#add-folder-targets').querySelectorAll('input:checked')].map(input=>input.value);
+  if(mode==='vault'&&!archive_targets.length&&!confirm('No vault is selected. This folder will not be backed up to another device until you choose one. Add it anyway?'))return;
+  const folder={id:form.get('id'),root:form.get('root'),excludes:[],mode,sender_bridge:mode==='sync'||form.has('sender_bridge'),archive_targets};
+  await action('settings.save',{collections:[...latest.collections,folder]},$('button',event.target));event.target.reset();$('#add-folder-targets').querySelectorAll('input').forEach(input=>input.checked=false);updateAddFolderMode();notice(mode==='vault'?'Vault-only folder added. Keep originals until every selected vault confirms receipt.':'Sync folder added. Add its shared name on the other device too.');await refresh();
+}catch{}});
 function networkChoice(){const choice=$('input[name=choice]:checked').value;$('#existing-network').hidden=choice!=='existing';$('#headscale-options').hidden=!['connect','host'].includes(choice);$('#host-options').hidden=choice!=='host';$('#apply-network').hidden=true;$('#network-plan').hidden=true;}
 document.querySelectorAll('input[name=choice]').forEach(input=>input.addEventListener('change',networkChoice));
 function networkResult(result){const root=$('#network-result');root.replaceChildren(node('p',result.phase==='ready'?'Network ready. Continue with pairing.':result.error||'Saved progress. Complete the steps below, then apply setup again.'));for(const value of result.actions||[]){root.append(node('p',value.message||value.description||value.kind));const link=value.url||value.auth_url||value.login_url;if(link&&/^https:\/\//.test(link)){const anchor=node('a','Open sign-in page');anchor.href=link;anchor.target='_blank';anchor.rel='noreferrer noopener';root.append(anchor);}}}
