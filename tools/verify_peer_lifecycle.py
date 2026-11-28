@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Rerunnable real-directory, real-network durable peer lifecycle verification."""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from peer_engine import PeerEngine
@@ -187,6 +189,42 @@ def lifecycle(root):
             saved.rename(storage); disk.engines['a']=PeerEngine(disk.configs['a'])
             assert disk.engines['a'].store.heads('shared','known')
             cases.append('missing storage is never recreated and original disk returns without a leaked lease')
+            if os.name == 'posix':
+                engine = disk.engines['a']
+                device_id = engine.device_id
+                engine.close()
+                database = Path(disk.configs['a']['private_dir']) / 'peer.sqlite3'
+                with closing(sqlite3.connect(database)) as db, db:
+                    binding = json.loads(db.execute("SELECT value FROM metadata WHERE key='storage_root'").fetchone()[0])
+                    old_binding = json.loads(json.dumps(binding))
+                    for identity in [old_binding['identity'], *old_binding['folders'].values()]:
+                        identity[0] ^= 1
+                    db.execute("UPDATE metadata SET value=? WHERE key='storage_root'", (json.dumps(old_binding),))
+                try:
+                    PeerEngine(disk.configs['a'])
+                except PeerError as error:
+                    assert 'storage root was replaced' in str(error)
+                else:
+                    raise AssertionError('Desktop mounts must keep their exact device number')
+                with patch.object(sys, 'prefix', '/data/data/com.termux/files/usr'), patch.object(Path, 'home', return_value=storage.parent):
+                    objects = storage / 'bridge/objects'
+                    original = objects.with_name('retained-objects')
+                    objects.rename(original)
+                    objects.mkdir()
+                    try:
+                        PeerEngine(disk.configs['a'])
+                    except PeerError as error:
+                        assert 'storage folder was replaced' in str(error)
+                    else:
+                        raise AssertionError('Termux must reject a replaced retained folder after renumbering')
+                    objects.rmdir()
+                    original.rename(objects)
+                    disk.engines['a'] = PeerEngine(disk.configs['a'])
+                    assert disk.engines['a'].device_id == device_id
+                    assert disk.engines['a'].store.heads('shared', 'known')
+                with closing(sqlite3.connect(database)) as db:
+                    assert json.loads(db.execute("SELECT value FROM metadata WHERE key='storage_root'").fetchone()[0]) == binding
+                cases.append('Termux internal mount renumbering preserves journal and rejects replaced folders')
         finally:
             disk.close()
         a,b = lab.engines['a'],lab.engines['b']
