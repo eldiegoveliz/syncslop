@@ -147,7 +147,8 @@ class PeerEngine(VaultEngineMixin):
                     identity=stat_key(stat_path(root))[:2]
                 except OSError as error:
                     raise PeerError('Previously bound collection root is unavailable; reconnect the original folder') from error
-                if identity!=binding['identity'] or root.is_symlink():
+                if root.is_symlink() or (identity != binding['identity']
+                        and not self.store.termux_mount_renumbered(root, binding['identity'], identity)):
                     raise PeerError('Previously bound collection root was replaced; reconnect the original folder')
             if root:
                 root=ensure_directory(root)

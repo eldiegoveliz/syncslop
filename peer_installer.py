@@ -177,7 +177,7 @@ def _release(value):
         raise InstallError('Unsupported release metadata fields')
     if value['format'] != 1 or value['package'] != PACKAGE or type(value['version']) is not int or value['version'] < 1:
         raise InstallError('Unsupported peer release')
-    if not isinstance(value['bundle_name'], str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.zip', value['bundle_name']):
+    if not isinstance(value['bundle_name'], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.zip', value['bundle_name']):
         raise InstallError('Invalid bundle name')
     if type(value['bytes']) is not int or not 1 <= value['bytes'] <= MAX_BUNDLE:
         raise InstallError('Invalid bundle size')

@@ -148,24 +148,18 @@ class PeerStore:
             self.close()
             raise
 
-    def _termux_mount_renumbered(self, binding, identity):
+    def termux_mount_renumbered(self, path, previous, current):
         # Android can give the internal data mount a new device number on
         # restart. Trust inode continuity only inside Termux's private home,
-        # where both the journal and all retained folders share that mount.
+        # where the journal and the bound folder share that mount.
+        if previous[0] == current[0] or previous[1] != current[1] or current[1] <= 0:
+            return False
         if not sys.prefix.startswith(('/data/data/com.termux/', '/data/user/0/com.termux/')):
             return False
         home = Path.home().resolve()
-        if not self.root.is_relative_to(home) or not self.private.is_relative_to(home):
+        if not path.is_relative_to(home) or not self.private.is_relative_to(home):
             return False
-        device, inode = identity
-        old_device, old_inode = binding['identity']
-        folders = binding.get('folders', {})
-        return (
-            device != old_device and inode == old_inode and inode > 0
-            and set(folders) == set(RETAINED_STORAGE)
-            and all(expected[0] == old_device and expected[1] > 0 for expected in folders.values())
-            and stat_path(home).st_dev == stat_path(self.private).st_dev == device
-        )
+        return stat_path(home).st_dev == stat_path(self.private).st_dev == current[0]
 
     def _initialize(self, config, *, platform=None, fault_hook=None):
         self.config = dict(config)
@@ -261,10 +255,15 @@ class PeerStore:
                 identity=stat_key(stat_path(self.root))[:2]
             except OSError as error:
                 raise PeerError('Syncslop storage root is unavailable; reconnect the original disk') from error
-            renumbered = identity != binding['identity'] and self._termux_mount_renumbered(binding, identity)
+            retained = binding.get('folders', {})
+            renumbered = (
+                self.termux_mount_renumbered(self.root, binding['identity'], identity)
+                and set(retained) == set(RETAINED_STORAGE)
+                and all(expected[0] == binding['identity'][0] and expected[1] > 0 for expected in retained.values())
+            )
             if self.root.is_symlink() or (identity != binding['identity'] and not renumbered):
                 raise PeerError('Syncslop storage root was replaced; reconnect the original disk')
-            for relative,expected in binding.get('folders',{}).items():
+            for relative,expected in retained.items():
                 try:
                     folder=self.root/relative
                     if renumbered:

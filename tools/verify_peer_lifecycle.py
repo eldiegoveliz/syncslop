@@ -195,11 +195,13 @@ def lifecycle(root):
                 engine.close()
                 database = Path(disk.configs['a']['private_dir']) / 'peer.sqlite3'
                 with closing(sqlite3.connect(database)) as db, db:
-                    binding = json.loads(db.execute("SELECT value FROM metadata WHERE key='storage_root'").fetchone()[0])
-                    old_binding = json.loads(json.dumps(binding))
-                    for identity in [old_binding['identity'], *old_binding['folders'].values()]:
-                        identity[0] ^= 1
-                    db.execute("UPDATE metadata SET value=? WHERE key='storage_root'", (json.dumps(old_binding),))
+                    read_bindings = "SELECT key,value FROM metadata WHERE key IN ('storage_root','collection_root:shared')"
+                    bindings = dict(db.execute(read_bindings))
+                    for key, raw in bindings.items():
+                        old = json.loads(raw)
+                        for identity in [old['identity'], *old.get('folders', {}).values()]:
+                            identity[0] ^= 1
+                        db.execute('UPDATE metadata SET value=? WHERE key=?', (json.dumps(old), key))
                 try:
                     PeerEngine(disk.configs['a'])
                 except PeerError as error:
@@ -219,12 +221,28 @@ def lifecycle(root):
                         raise AssertionError('Termux must reject a replaced retained folder after renumbering')
                     objects.rmdir()
                     original.rename(objects)
+                    collection = disk.file('a', 'known').parent
+                    original = collection.with_name('original-files')
+                    collection.rename(original)
+                    collection.mkdir()
+                    try:
+                        PeerEngine(disk.configs['a'])
+                    except PeerError as error:
+                        assert 'collection root was replaced' in str(error)
+                    else:
+                        raise AssertionError('Termux must reject a replaced collection after renumbering')
+                    collection.rmdir()
+                    original.rename(collection)
+                    # The storage root was already accepted before the collection
+                    # failed, just as after a partial v22 upgrade.
                     disk.engines['a'] = PeerEngine(disk.configs['a'])
                     assert disk.engines['a'].device_id == device_id
                     assert disk.engines['a'].store.heads('shared', 'known')
+                    assert set(disk.engines['a'].store.peers) == {'b'}
+                    assert disk.file('a', 'known').read_bytes() == b'known on original disk'
                 with closing(sqlite3.connect(database)) as db:
-                    assert json.loads(db.execute("SELECT value FROM metadata WHERE key='storage_root'").fetchone()[0]) == binding
-                cases.append('Termux internal mount renumbering preserves journal and rejects replaced folders')
+                    assert dict(db.execute(read_bindings)) == bindings
+                cases.append('Termux mount renumbering preserves journal and pairing and rejects replaced storage and collections')
         finally:
             disk.close()
         a,b = lab.engines['a'],lab.engines['b']
