@@ -28,6 +28,7 @@ fieldset{border:0;padding:0;margin:18px 0}legend{padding:0;font-size:13px;font-w
 #guide-actions:empty, #guide-status:empty { display: none; }
 #status-checked { margin-top: 8px; }
 @media (max-width: 480px) {
+  .guide-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .guide-nav, #guide-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   #guide-actions button { text-align: start; }
   .phone-guide h1 { font-size: 28px; }

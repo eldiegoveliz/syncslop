@@ -342,6 +342,7 @@ function render(status){
   renderPeers(status);renderFolders(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);
 }
 let statusRequest=0;
+const staleStatusMessage='Syncslop is temporarily unavailable. Reopen it from the phone if this continues.';
 function setText(element,value){if(element.textContent!==value)element.textContent=value;}
 async function refresh(){
   const request=++statusRequest;
@@ -350,6 +351,7 @@ async function refresh(){
     if(request!==statusRequest)return;
     authenticated=true;
     $('#signed-out').hidden=true;
+    if($('#notice').textContent===staleStatusMessage)$('#notice').hidden=true;
     render(status);
     setText($('#status-checked'),'Updated at '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));
   }catch(error){
@@ -359,7 +361,8 @@ async function refresh(){
       document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=true);
     }else{
       setText($('#status-checked'),'Status may be out of date');
-      notice('Syncslop is temporarily unavailable. Reopen it from the phone if this continues.',true);
+      if(guideMode&&guideStep<2)$('#guide-next').disabled=true;
+      notice(staleStatusMessage,true);
     }
   }
 }
@@ -475,7 +478,10 @@ function showGuideStep(focus=true){
   updateGuideProgress(latest);
   try{sessionStorage.setItem('syncslop-phone-guide',JSON.stringify([guideMode,guideStep]));}catch{}
   page(guidePage());
-  if(focus)focusGuide();
+  if(focus){
+    if(!$('#notice').classList.contains('error'))$('#notice').hidden=true;
+    focusGuide();
+  }
 }
 function focusGuide(){
   window.scrollTo(0,0);
