@@ -1162,9 +1162,33 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
         return {'running': True, 'version': release['version'], 'state_dir': str(state)}
 
 def android_overview(value):
-    """Describe an existing status snapshot without exposing paths or peer identifiers."""
+    """Project an existing snapshot to labels and counts for the Android launcher."""
+    peers = value.get('peers', {})
+    folders = value.get('collections', [])
+    progress = value.get('progress', {})
+    paused = value.get('paused', {})
+    paused_ids = {name for name, enabled in paused.items() if enabled} if isinstance(paused, dict) else set(paused)
+    folder_rows, device_rows = [], []
+    if value.get('running') and value.get('engine_ready') is not False:
+        for folder in folders[:64]:
+            name = folder['id']
+            phase = progress.get(name, {}).get('phase')
+            state = ('Paused' if name in paused_ids else 'Needs attention' if phase == 'blocked'
+                     else 'Preparing' if phase in ('scanning', 'not-scanned')
+                     else 'Choose a vault' if folder.get('mode') == 'vault' and not folder.get('archive_targets')
+                     else '')
+            folder_rows.append({'name': name, 'state': state})
+        for peer_id, peer in list(peers.items())[:64]:
+            name = ''.join(c for c in (peer.get('name') or '')[:80] if c.isprintable()).strip()
+            pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
+            state = ('Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
+            device_rows.append({'name': name or 'Paired device', 'state': state})
+
     def status(title, detail, tone='neutral'):
-        return {'title': title, 'detail': detail, 'tone': tone}
+        result = {'title': title, 'detail': detail, 'tone': tone}
+        if value.get('running') and value.get('engine_ready') is not False:
+            result.update(folders=folder_rows, devices=device_rows, folder_count=len(folders), device_count=len(peers))
+        return result
 
     if not value.get('running'):
         return status('Sync is stopped', 'Open device controls to start Syncslop.', 'attention')
@@ -1172,23 +1196,18 @@ def android_overview(value):
         return status('Waiting for phone storage', 'Reconnect storage or check folder access.', 'attention')
     if value.get('held_deletion_count') or value.get('conflict_count'):
         return status('Review changes', 'Open Trash & conflicts to review deletions or file versions.', 'attention')
-    progress = value.get('progress', {}).values()
     if (value.get('runtime_error') or value.get('local_errors') or value.get('archive_discovery_unavailable_count')
-            or any(item.get('phase') == 'blocked' for item in progress)):
+            or any(item.get('phase') == 'blocked' for item in progress.values())):
         return status('Some files need attention',
                       'Open device controls for details. Keep originals until their backups are confirmed.', 'attention')
 
-    peers = value.get('peers', {})
-    folders = value.get('collections', [])
     if not peers:
         return status('Connect another device', 'Pair with the device that will sync files or keep backups.')
     if any(folder.get('mode') == 'vault' and not folder.get('archive_targets') for folder in folders):
         return status('Choose a backup destination', 'Open Folders to choose the device that will keep copies.')
-    paused = value.get('paused', {})
-    paused_ids = {name for name, enabled in paused.items() if enabled} if isinstance(paused, dict) else set(paused)
     if folders and all(folder.get('id') in paused_ids for folder in folders):
         return status('Sync is paused', 'Open device controls to resume sending files.')
-    if any(item.get('phase') in ('scanning', 'not-scanned') for item in progress):
+    if any(item.get('phase') in ('scanning', 'not-scanned') for item in progress.values()):
         return status('Preparing your folders', 'Syncslop is checking files before it can send them.')
 
     archive_wait = value.get('archive_pending_count', 0)

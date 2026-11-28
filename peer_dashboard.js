@@ -48,6 +48,7 @@ function renderFolders(status){
   root.dataset.signature=signature;root.replaceChildren();
   for(const folder of status.collections||[]){
     const item=node('div',undefined,'card'),header=node('div',undefined,'section-row');header.append(node('h2',folder.id));
+    item.dataset.folder=folder.id;
     const paused=pausedCollections(status).includes(folder.id);
     header.append(button(paused?'Resume':'Pause',async b=>{await action(paused?'sync.resume':'sync.pause',{collection:folder.id},b);root.dataset.signature='';await refresh();}));
     item.append(header,node('p',folder.root,'path'));
@@ -500,24 +501,68 @@ $('#guide-next').addEventListener('click',()=>{
   if(guideStep===2){closeGuide();return;}
   guideStep++;showGuideStep();
 });
-async function boot(){
+const darkPreference=matchMedia('(prefers-color-scheme: dark)');
+let updateSystemAppearance;
+function applyAppearance(fragment){
+  if(updateSystemAppearance)darkPreference.removeEventListener('change',updateSystemAppearance);
+  updateSystemAppearance=null;
+  const modes=['system','light','dark'], accents=['icon','plum','copper'];
+  let stored={};
+  try{stored=JSON.parse(localStorage.getItem('syncslop-appearance')||'{}')||{};}catch{}
+  const mode=fragment.get('appearance'), accent=fragment.get('accent');
+  const selection={
+    mode:modes.includes(mode)?mode:modes.includes(stored.mode)?stored.mode:'system',
+    accent:accents.includes(accent)?accent:accents.includes(stored.accent)?stored.accent:'icon',
+  };
+  try{localStorage.setItem('syncslop-appearance',JSON.stringify(selection));}catch{}
+  const renderTheme=()=>{
+    document.documentElement.dataset.theme=selection.mode==='system'?(darkPreference.matches?'dark':'light'):selection.mode;
+    document.documentElement.dataset.accent=selection.accent;
+  };
+  renderTheme();
+  if(selection.mode==='system'){
+    updateSystemAppearance=renderTheme;
+    darkPreference.addEventListener('change',updateSystemAppearance);
+  }
+}
+
+async function enterFromLink(){
   const fragment=new URLSearchParams(location.hash.slice(1));
-  const ticket=fragment.get('ticket'), mode=fragment.get('guide');
-  if(ticket||mode)history.replaceState(null,'',location.pathname);
+  const ticket=fragment.get('ticket'), mode=fragment.get('guide'), view=fragment.get('view');
+  applyAppearance(fragment);
+  if(ticket||mode||view||fragment.has('appearance')||fragment.has('accent'))history.replaceState(null,'',location.pathname);
   if(ticket){try{await api('/api/session',{ticket});}catch(error){notice(error.message,true);}}
   await refresh();
   if(authenticated){
+    if(guideMode&&(view||ticket))closeGuide(false);
     if(guideContent[mode]&&['sync','vault'].includes(mode)){
       guideMode=mode;
       guideStep=Object.keys(latest.peers||{}).length?1:0;
-    }else if(!ticket){
+    }else if(!ticket&&!view){
       try{
         const [saved,step]=JSON.parse(sessionStorage.getItem('syncslop-phone-guide')||'[]');
         if(['sync','vault'].includes(saved)&&[0,1,2].includes(step)){guideMode=saved;guideStep=step;}
       }catch{}
     }
     if(guideMode)showGuideStep(false);
+    else if(view==='folders'){
+      page('folders');
+      const match=[...document.querySelectorAll('#folders [data-folder]')].find(item=>item.dataset.folder===fragment.get('folder'));
+      if(match){
+        const title=$('h2',match);
+        title.tabIndex=-1;
+        title.focus({preventScroll:true});
+        match.scrollIntoView({block:'start'});
+      }
+    }else if(view==='devices'){
+      if(Object.keys(latest.peers||{}).length){page('overview');jumpTo('#peers');}
+      else page('setup');
+    }else if(ticket)page('overview');
   }
+}
+async function boot(){
+  await enterFromLink();
+  window.addEventListener('hashchange',()=>{if(location.hash)enterFromLink();});
   setInterval(()=>{if(!document.hidden)refresh();},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 }

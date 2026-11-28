@@ -1,7 +1,8 @@
 # Android experience review
 
-The first screen should answer “What happens to my files?” The screen people
-return to should answer “What’s happening now, and do I need to do anything?”
+Overview should answer “What’s happening now, and do I need to do anything?”
+On first launch it points to phone setup. The choice of what happens to files
+comes after pairing, when a destination is known.
 Setup and status are the two primary experiences. Installation details, engine
 updates, and older dashboard reporting belong in Settings.
 
@@ -9,8 +10,8 @@ updates, and older dashboard reporting belong in Settings.
 
 | Finding | Effect | Direction |
 | --- | --- | --- |
-| **Install standalone sync** led immediately into Termux and storage decisions. | A person could grant access before seeing whether deletes travel both ways. | Start with the two outcomes. Explain the next Android prompt in ordinary language just before opening it. Use the established data location as the default. |
-| The app handed users off to a general controls page. | They had to infer where to pair, whether the receiver needed to agree, which folder rules to use, and how to know they were done. | Carry the mode into a three-step guide. Use the same actions as the regular dashboard. Finish with a test file the user opens on the other device. |
+| **Install standalone sync** led immediately into Termux and storage decisions. | A person could grant access before seeing whether deletes travel both ways. | Explain the next Android prompt just before opening it. Ask what happens to files before configuring the folder. Use the established data location as the default. |
+| The app handed users off to a general controls page. | They had to infer where to pair, whether the receiver needed to agree, which folder rules to use, and how to know they were done. | Open the relevant device controls directly. Offer matching setup guides for Full sync and Vault backup. Finish with a test file the user opens on the other device. |
 | A status label below settings mixed local process output with older reporting. | A running process could look like a finished transfer. A setup error could look like a terminal log. | Put a short status at the top, with an action and a last-checked time. Place a readable next step on the main screen and retain diagnostics in Settings. |
 | The dashboard gave waiting work, transfer storage, and trash similar visual weight. | A first-time user had to translate the counts into a decision. | Lead with one outcome or problem. Use counts as evidence below it and open the relevant folder, receipt, or review when someone needs details. |
 | The native helper checked update state when returning to the app. | A user arriving to check files could be looking at update output and find the next action busy. | Make checks for transfer status explicit and timestamped. Keep opted-in update behavior and resumable update requests behind their existing controls. |
@@ -59,12 +60,13 @@ a known total. A spinner or a short label suits preparation and network waits.
 
 ## Visual direction
 
-Use warm paper, forest green, Android system type, and plain language.
-Two native radio rows make the first decision scannable. Use one filled action
-per screen. Put secondary actions below it or in Settings. Let labels wrap at
-large font sizes and keep native system bars and touch targets. Status gets the
-strongest emphasis on the returning screen. Text carries the meaning when
-color or motion is unavailable.
+Use the launcher icon’s blue for actions with alternate accents in Settings.
+Use one palette per appearance across the launcher and local browser controls.
+Overview leads with status and a timestamp when available. Folders and Devices
+use flat rows with secondary labels where the engine reports a meaningful state.
+A tinted, glass-like navigation bar groups those three views. Native press states
+give immediate feedback, and the brief tab selection transition respects
+Android’s animation setting.
 
 The references contributed interaction patterns. Android's data-transfer
 setup asks what to copy before starting. Google Photos puts backup state at the

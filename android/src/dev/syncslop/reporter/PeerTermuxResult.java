@@ -47,9 +47,11 @@ public class PeerTermuxResult extends BroadcastReceiver {
    String action=report.optString("action");
    if(overview){
     if(!"status".equals(action))throw new IllegalArgumentException();
-    // This value only contains the fixed labels and counts from overview().
+    // The installer projects the snapshot to display labels and counts.
     JSONObject safe=new JSONObject().put("title",result.getString("title"))
         .put("detail",result.getString("detail")).put("tone",result.getString("tone"));
+    if(result.has("folders"))safe.put("folders",result.getJSONArray("folders")).put("folder_count",result.getInt("folder_count"));
+    if(result.has("devices"))safe.put("devices",result.getJSONArray("devices")).put("device_count",result.getInt("device_count"));
     prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false)
         .putLong("peer_overview_at",System.currentTimeMillis()).apply();
     return;

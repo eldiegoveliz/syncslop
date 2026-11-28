@@ -17,13 +17,13 @@ matching guide. It leaves any existing folder rules in place.
 
 1. Install Syncslop on your [other device](device-peer-setup.md). Open Syncslop there.
 2. Install and open the signed [Syncslop Android app](updates.md).
-3. Pick **Full sync** or **Vault backup**. Tap **Continue**.
+3. In **Overview**, tap **Set up this phone**.
 4. If Syncslop shows **Get Termux**, use that button to find the official
    Termux install. Open Termux once after installing, then return to Syncslop.
 5. Tap **Allow and set up**. Choose **Allow** if Android asks about Termux.
 6. If you see the folder picker, open its menu, choose **Termux**, then tap
    **Use this folder** and **Allow**. If Termux opens, return to Syncslop.
-7. Wait for **Phone ready**, then tap **Continue setup**. The guide opens in
+7. Wait for **Phone ready**, then tap **Continue setup**. Pairing opens in
    your browser on this phone.
 
 The default setup creates its own storage folder. Use a fresh test folder if
@@ -31,16 +31,17 @@ an older sync app already manages your files.
 
 ## Connect the two devices
 
-1. In the phone guide, tap **Choose Wi-Fi or another network**. Select **I already
-   have a network**, then **Use this Wi-Fi or Ethernet network directly**. Tap
-   **Review setup**, then **Apply this setup**. Do the same under **Connect devices**
-   on the other device.
+1. On both devices, open **Connect devices**. Select **I already have a
+   network**, then **Use this Wi-Fi or Ethernet network directly**. Tap
+   **Review setup**, then **Apply this setup**.
 2. On your phone, tap **Create invitation**, then **Copy invitation**. Pass the
    code privately to yourself and paste it on the other device under
    **Connect devices → Join a device**. Tap **Join and create reply**.
 3. Copy the reply back to the phone. Paste it into **Reply from the other device**
    and tap **Finish pairing**.
-4. When the phone lists a paired device, tap **Continue** in the guide.
+4. Return to the Android app. In **Overview**, tap **Setup guide**. Choose
+   **Full sync** or **Vault backup**, then tap **Continue** to configure a
+   folder and check your first transfer.
 
 If you already use a private network to connect the devices, you can use it
 instead of direct Wi-Fi. Keep invitations private. They expire after ten minutes.
@@ -85,9 +86,10 @@ and check the folder again. Camera locations can vary by phone or app.
 
 ## Check what is happening
 
-Open Syncslop to see the last status check. Tap **Refresh status** for a new
-check, or **Open device controls** for folder status, backup receipts, and
-changes that need approval. Use **Setup guide** to revisit either path.
+Open **Overview** for the latest status check and your folder and device counts.
+Tap **Refresh status** to check again. Use **Folders** and **Devices** to see
+their latest states. Tap a folder to open its browser controls. Use **Open device
+controls** for backup receipts and changes that need approval.
 
 - **Preparing your folders** means Syncslop is checking files before sending.
 - **Waiting for a device** means the devices need a working connection. Keep
@@ -96,3 +98,11 @@ changes that need approval. Use **Setup guide** to revisit either path.
   **Trash & conflicts**.
 - **Backups confirmed** refers to the versions that have receipts. Check the
   specific file and each destination before deleting an original.
+
+
+## Change the appearance
+
+In the Android app, open **Settings → Appearance**. Choose **System**,
+**Light**, or **Dark** under **Theme**. Under **Accent color**, choose
+**App icon blue**, **Plum**, or **Copper**. Syncslop remembers both choices and
+passes them to the browser controls in the matching peer bundle.

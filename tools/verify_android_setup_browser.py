@@ -3,19 +3,20 @@
 import argparse
 from pathlib import Path
 import sys
+from urllib.parse import urlencode
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
 
 
-def open_page(page, device, mode=None):
+def open_page(page, device, **params):
     status, ticket, _ = device.request('POST', '/api/ticket', {}, direct=True)
     assert status == 200
-    suffix = '&guide=' + mode if mode else ''
+    suffix = '&' + urlencode(params) if params else ''
     page.goto(ticket['url'] + suffix)
     from playwright.sync_api import expect
     expect(page.locator('#status-checked')).to_contain_text('Updated at')
-    assert '#' not in page.url
+    expect(page).to_have_url(device.origin + '/')
 
 
 def verify(fixture, browser, mode, width, captures):
@@ -33,7 +34,12 @@ def verify(fixture, browser, mode, width, captures):
     for page in (phone, computer):
         page.on('pageerror', lambda error: errors.append(str(error)))
     try:
-        open_page(phone, source, mode)
+        theme, accent = ('dark', 'plum') if mode == 'vault' else ('light', 'icon')
+        open_page(phone, source, guide=mode, appearance=theme, accent=accent)
+        expect(phone.locator('html')).to_have_attribute('data-theme', theme)
+        expect(phone.locator('html')).to_have_attribute('data-accent', accent)
+        expected_accent = '#d0b2f5' if mode == 'vault' else '#2862b5'
+        assert phone.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == expected_accent
         open_page(computer, other)
         title = phone.locator('#guide-title')
         next_step = phone.locator('#guide-next')
@@ -64,6 +70,7 @@ def verify(fixture, browser, mode, width, captures):
         next_step.click()
         phone.reload()
         expect(title).to_have_text(folder_title)
+        expect(phone.locator('html')).to_have_attribute('data-theme', theme)
 
         payload = b'Android setup browser test file\n'
         if mode == 'vault':
@@ -120,6 +127,16 @@ def verify(fixture, browser, mode, width, captures):
         next_step.click()
         expect(guide).not_to_be_visible()
         expect(phone.locator('[data-panel=overview]')).to_be_visible()
+        open_page(phone, source, view='folders', folder='camera' if mode == 'vault' else 'files',
+                  appearance='system', accent='copper')
+        expect(phone.locator('[data-panel=folders]')).to_be_visible()
+        expect(phone.get_by_role('heading', name='camera' if mode == 'vault' else 'files', exact=True)).to_be_focused()
+        expect(phone.locator('html')).to_have_attribute('data-accent', 'copper')
+        phone.emulate_media(color_scheme='dark')
+        expect(phone.locator('html')).to_have_attribute('data-theme', 'dark')
+        open_page(phone, source, view='devices')
+        expect(phone.locator('[data-panel=overview]')).to_be_visible()
+        expect(phone.locator('#peers')).to_be_focused()
         assert not errors, errors
     finally:
         context.close()
@@ -151,7 +168,7 @@ def main():
                 browser.close()
     finally:
         fixture.tearDown()
-    print('Both guided browser flows passed with real file delivery. Native Android screens were not exercised.')
+    print('Both guided browser flows, appearance handoff, and folder and device routes passed. Native Android screens were not exercised.')
 
 
 if __name__ == '__main__':

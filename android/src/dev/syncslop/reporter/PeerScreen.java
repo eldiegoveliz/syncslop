@@ -1,64 +1,114 @@
 package dev.syncslop.reporter;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.text.SpannableString;
 import android.text.Spanned;
-import android.text.style.AbsoluteSizeSpan;
-import android.text.style.StyleSpan;
 import android.text.format.DateFormat;
+import android.text.style.AbsoluteSizeSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.animation.PathInterpolator;
 import android.widget.Button;
-import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.Date;
 
 final class PeerScreen {
-    private static final int PAPER = 0xfff7f8f3;
-    private static final int INK = 0xff182d23;
-    private static final int MUTED = 0xff4a6054;
-    private static final int GREEN = 0xff245c46;
-    private static final int MINT = 0xffe5efe6;
-    private static final int LINE = 0xffc7d0c7;
-    private static final int AMBER = 0xffffefdc;
-    private static final int CONTENT_WIDTH = 560;
+    private static final int CONTENT_WIDTH = 544;
     private final MainActivity activity;
+    private final AppAppearance colors;
     private final SharedPreferences prefs;
+    private final String screen;
     private final LinearLayout content;
-    final ScrollView scroll;
-    private TextView title, detail, info, checked, working;
-    private LinearLayout statusCard;
-    private Button primary, secondary, guide;
+    final FrameLayout root;
+    private TextView headline, detail, note;
+    private LinearLayout rows;
+    private Button primary, refresh;
+    private String renderedData;
 
-    PeerScreen(MainActivity activity, String screen) {
+    PeerScreen(MainActivity activity, String screen, boolean animateTab) {
         this.activity = activity;
+        this.screen = screen;
+        colors = activity.appearance;
         prefs = ReportService.prefs(activity);
-        scroll = createScroll(activity);
+
+        root = new FrameLayout(activity);
+        root.setBackgroundColor(colors.paper);
+        applyInsets(root);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         content = column(activity);
-        content.setPadding(dp(24), dp(16), dp(24), dp(24));
-        scroll.addView(content);
-        content.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
-                Math.min(activity.getResources().getDisplayMetrics().widthPixels, dp(CONTENT_WIDTH)),
-                -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        header();
-        switch (screen) {
-            case "choice": choice(); break;
-            case "install": install(); break;
-            default: home();
+        content.setPadding(dp(22), dp(8), dp(22), dp(isRoot(screen) ? 112 : 18));
+        scroll.addView(content, new FrameLayout.LayoutParams(contentWidth(), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+        LinearLayout navigation = new LinearLayout(activity);
+        navigation.setGravity(Gravity.CENTER_VERTICAL);
+        if (!isRoot(screen)) {
+            Button back = actionRow(activity, "‹  Overview", "", () -> activity.showPeerScreen("home"));
+            navigation.addView(back, new LinearLayout.LayoutParams(-2, -2));
         }
+        navigation.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
+        Button settings = actionRow(activity, "Settings", "", activity::showSettings);
+        settings.setTextColor(colors.accent);
+        navigation.addView(settings, new LinearLayout.LayoutParams(-2, -2));
+        add(content, navigation, 0);
+        TextView title = text(screenTitle(screen), 37, colors.ink, true);
+        title.setLetterSpacing(-.035f);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        add(content, title, 13);
+
+        if ("choice".equals(screen)) {
+            modeChoice();
+        } else if ("install".equals(screen)) {
+            install();
+        } else {
+            if ("home".equals(screen)) {
+                headline = text("", 23, colors.ink, true);
+                headline.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                add(content, headline, 20);
+                detail = text("", 15, colors.muted, false);
+                add(content, detail, 5);
+            }
+            note = text("", 13, colors.muted, false);
+            add(content, note, 9);
+            rows = column(activity);
+            add(content, rows, 10);
+            addDock(animateTab);
+        }
+        refresh();
+    }
+
+    static boolean isRoot(String screen) {
+        return "home".equals(screen) || "folders".equals(screen) || "devices".equals(screen);
+    }
+
+    static String screenTitle(String screen) {
+        if ("folders".equals(screen)) return "Folders";
+        if ("devices".equals(screen)) return "Devices";
+        if ("install".equals(screen)) return "This phone";
+        if ("choice".equals(screen)) return "How to share";
+        return "Overview";
     }
 
     static LinearLayout column(MainActivity activity) {
@@ -69,8 +119,13 @@ final class PeerScreen {
 
     static ScrollView createScroll(MainActivity activity) {
         ScrollView view = new ScrollView(activity);
-        view.setBackgroundColor(PAPER);
+        view.setBackgroundColor(activity.appearance.paper);
         view.setFillViewport(true);
+        applyInsets(view);
+        return view;
+    }
+
+    private static void applyInsets(View view) {
         view.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
@@ -82,10 +137,15 @@ final class PeerScreen {
             }
             return insets;
         });
-        return view;
     }
 
-    private int dp(float value) {
+    private int contentWidth() {
+        return Math.min(dp(CONTENT_WIDTH), dp(activity.getResources().getConfiguration().screenWidthDp));
+    }
+
+    private int dp(int value) { return dp(activity, value); }
+
+    private static int dp(MainActivity activity, int value) {
         return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }
 
@@ -94,7 +154,7 @@ final class PeerScreen {
         view.setText(copy);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return view;
     }
 
@@ -104,220 +164,259 @@ final class PeerScreen {
         target.addView(view, params);
     }
 
-    private GradientDrawable shape(int color, int radius, int border) {
+    private static GradientDrawable shape(int color, float radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
-        drawable.setCornerRadius(dp(radius));
-        if (border != Color.TRANSPARENT) drawable.setStroke(dp(1), border);
+        drawable.setCornerRadius(radius);
         return drawable;
     }
 
-    private Button button(String label, boolean filled, Runnable action) {
-        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
-        button.setAllCaps(false);
-        button.setTextSize(16);
-        button.setText(label);
-        button.setTextColor(filled ? Color.WHITE : GREEN);
-        button.setMinimumHeight(dp(filled ? 52 : 48));
-        button.setPadding(dp(14), dp(10), dp(14), dp(10));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24245c46),
-                shape(filled ? GREEN : Color.TRANSPARENT, 12, Color.TRANSPARENT),
-                shape(Color.WHITE, 12, Color.TRANSPARENT)));
-        button.setOnClickListener(v -> action.run());
-        return button;
+    private static RippleDrawable ripple(MainActivity activity, Drawable fill, int radius) {
+        int tint = activity.appearance.accent & 0x00ffffff;
+        return new RippleDrawable(ColorStateList.valueOf(0x24000000 | tint), fill,
+                shape(Color.WHITE, dp(activity, radius)));
     }
 
-    private void header() {
-        LinearLayout header = new LinearLayout(activity);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView mark = new ImageView(activity);
-        mark.setImageResource(activity.getResources().getIdentifier("sync_mark", "drawable", activity.getPackageName()));
-        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(mark, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        TextView brand = text("Syncslop", 22, INK, true);
-        LinearLayout.LayoutParams name = new LinearLayout.LayoutParams(0, -2, 1);
-        name.setMarginStart(dp(10));
-        header.addView(brand, name);
-        Button settings = button("Settings", false, activity::showSettings);
-        settings.setPadding(dp(8), dp(10), 0, dp(10));
-        header.addView(settings);
-        add(content, header, 0);
+    static Button actionRow(MainActivity activity, String label, String detail, Runnable action) {
+        Button row = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+        row.setAllCaps(false);
+        row.setTextSize(16);
+        row.setTextColor(activity.appearance.ink);
+        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.setMinWidth(0);
+        row.setMinimumWidth(0);
+        row.setMinHeight(dp(activity, 48));
+        row.setPadding(dp(activity, 3), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+        row.setBackground(ripple(activity, null, 8));
+        row.setOnClickListener(v -> action.run());
+        if (detail.isEmpty()) row.setText(label);
+        else row.setText(twoLines(label, detail, activity.appearance.muted, 13));
+        return row;
     }
 
-    private TextView heading(LinearLayout parent, String copy, int size, int top) {
-        TextView view = text(copy, size, INK, true);
-        if (Build.VERSION.SDK_INT >= 28) view.setAccessibilityHeading(true);
-        add(parent, view, top);
-        return view;
+    private static SpannableString twoLines(String label, String detail, int muted, int size) {
+        SpannableString copy = new SpannableString(label + "\n" + detail);
+        copy.setSpan(new StyleSpan(Typeface.BOLD), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        copy.setSpan(new ForegroundColorSpan(muted), label.length() + 1, copy.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        copy.setSpan(new AbsoluteSizeSpan(size, true), label.length() + 1, copy.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return copy;
     }
 
-    private RadioButton option(RadioGroup group, String label, String body) {
+    private void addDock(boolean animate) {
+        LinearLayout dock = new LinearLayout(activity);
+        dock.setPadding(dp(5), dp(5), dp(5), dp(5));
+        GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xf0000000 | (colors.glassTop & 0x00ffffff),
+                          0xe0000000 | (colors.glassBottom & 0x00ffffff)});
+        glass.setCornerRadius(dp(40));
+        glass.setStroke(dp(1), colors.glassEdge);
+        dock.setBackground(glass);
+        dock.setElevation(dp(6));
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
+                Math.min(dp(310), contentWidth() - dp(34)), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        position.bottomMargin = dp(12);
+        root.addView(dock, position);
+        dockTab(dock, "home", "tab_overview", animate);
+        dockTab(dock, "folders", "tab_folders", animate);
+        dockTab(dock, "devices", "tab_devices", animate);
+    }
+
+    private void dockTab(LinearLayout dock, String destination, String iconName, boolean animate) {
+        boolean selected = screen.equals(destination);
+        Button tab = actionRow(activity, screenTitle(destination), "",
+                () -> { if (!selected) activity.showPeerScreen(destination, true); });
+        tab.setSelected(selected);
+        tab.setTextSize(12);
+        tab.setTextColor(selected ? colors.accent : colors.muted);
+        tab.setGravity(Gravity.CENTER);
+        tab.setPadding(dp(2), dp(5), dp(2), dp(2));
+        Drawable icon = activity.getDrawable(activity.getResources().getIdentifier(iconName, "drawable", activity.getPackageName()));
+        if (icon != null) {
+            icon = icon.mutate();
+            icon.setTint(selected ? colors.accent : colors.muted);
+            tab.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null);
+        }
+        GradientDrawable selection = selected
+                ? shape(0x28000000 | (colors.accent & 0x00ffffff), dp(29)) : null;
+        tab.setBackground(ripple(activity, selection, 29));
+        dock.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
+        if (selection != null && animate && ValueAnimator.areAnimatorsEnabled()) {
+            ObjectAnimator transition = ObjectAnimator.ofInt(selection, "alpha", 90, 255);
+            transition.setDuration(150);
+            transition.setInterpolator(new PathInterpolator(.23f, 1f, .32f, 1f));
+            transition.start();
+        }
+    }
+
+    private void modeChoice() {
+        RadioGroup group = new RadioGroup(activity);
+        group.setOrientation(LinearLayout.VERTICAL);
+        RadioButton sync = option(group, "Full sync", "Edits and deletions travel both ways.");
+        RadioButton vault = option(group, "Vault backup", "Keep received copies after originals are deleted.");
+        add(content, group, 20);
+        primary = actionRow(activity, "Continue", "", () ->
+                activity.chooseMode(group.getCheckedRadioButtonId() == vault.getId() ? "vault" : "sync"));
+        primary.setTextColor(colors.accent);
+        add(content, primary, 12);
+        group.setOnCheckedChangeListener((choices, id) -> enabled(primary, id != -1));
+        String saved = prefs.getString("peer_setup_mode", "");
+        if ("vault".equals(saved)) group.check(vault.getId());
+        if ("sync".equals(saved)) group.check(sync.getId());
+        enabled(primary, group.getCheckedRadioButtonId() != -1);
+    }
+
+    private RadioButton option(RadioGroup group, String label, String detail) {
         RadioButton option = new RadioButton(activity);
         option.setId(View.generateViewId());
-        SpannableString copy = new SpannableString(label + "\n" + body);
-        copy.setSpan(new AbsoluteSizeSpan(20, true), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        copy.setSpan(new StyleSpan(Typeface.BOLD), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        option.setText(copy);
+        option.setText(twoLines(label, detail, colors.muted, 14));
+        option.setTextColor(colors.ink);
         option.setTextSize(16);
-        option.setTextColor(INK);
-        option.setButtonTintList(ColorStateList.valueOf(GREEN));
-        option.setGravity(Gravity.CENTER_VERTICAL);
-        // The framework positions the button before CompoundButton's text padding.
-        option.setPadding(dp(16), dp(16), dp(14), dp(16));
-        option.setMinHeight(dp(96));
-        option.setBackground(shape(Color.WHITE, 16, LINE));
-        RadioGroup.LayoutParams params = new RadioGroup.LayoutParams(-1, -2);
-        params.topMargin = dp(12);
-        group.addView(option, params);
+        option.setButtonTintList(ColorStateList.valueOf(colors.accent));
+        option.setMinHeight(dp(64));
+        option.setPadding(0, dp(8), dp(8), dp(8));
+        option.setBackground(ripple(activity, null, 8));
+        group.addView(option, new RadioGroup.LayoutParams(-1, -2));
         return option;
     }
 
-    private void choice() {
-        heading(content, "What should this phone do?", 34, 40);
-        add(content, text("Choose what happens to files in the folders you add.", 16, MUTED, false), 12);
-        RadioGroup options = new RadioGroup(activity);
-        options.setOrientation(LinearLayout.VERTICAL);
-        RadioButton sync = option(options, "Full sync",
-                "Keep matching folders on both devices. Changes and deletions travel both ways.");
-        RadioButton vault = option(options, "Vault backup",
-                "Keep copies on another device, even after you delete the originals.");
-        add(content, options, 14);
-        primary = button("Continue", true, () -> activity.chooseMode(options.getCheckedRadioButtonId() == vault.getId() ? "vault" : "sync"));
-        add(content, primary, 24);
-        RadioGroup.OnCheckedChangeListener changed = (group, id) -> {
-            sync.setBackground(shape(id == sync.getId() ? MINT : Color.WHITE, 16, id == sync.getId() ? GREEN : LINE));
-            vault.setBackground(shape(id == vault.getId() ? MINT : Color.WHITE, 16, id == vault.getId() ? GREEN : LINE));
-            enabled(primary, id != -1);
-        };
-        options.setOnCheckedChangeListener(changed);
-        String saved = prefs.getString("peer_setup_mode", "");
-        if ("vault".equals(saved)) options.check(vault.getId());
-        else if ("sync".equals(saved)) options.check(sync.getId());
-        changed.onCheckedChanged(options, options.getCheckedRadioButtonId());
-    }
-
     private void install() {
-        heading(content, "Get this phone ready", 34, 40);
-        add(content, text("Syncslop uses Termux to find your files and send them while you use your phone.", 16, MUTED, false), 12);
-        heading(content, "Allow Syncslop to use Termux", 19, 28);
-        detail = text("", 16, MUTED, false);
-        add(content, detail, 6);
-
-        info = text("", 14, MUTED, false);
-        info.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(content, info, 16);
-        primary = button("", true, activity::beginSetup);
-        add(content, primary, 18);
-        add(content, button("Change setup choice", false, () -> activity.showPeerScreen("choice")), 6);
-        refresh();
-    }
-
-    private void home() {
-        heading(content, "This phone", 34, 32);
-        statusCard = column(activity);
-        statusCard.setPadding(dp(20), dp(18), dp(20), dp(18));
-        title = heading(statusCard, "", 23, 0);
-        title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        detail = text("", 16, MUTED, false);
-        add(statusCard, detail, 6);
-        checked = text("", 13, MUTED, false);
-        add(statusCard, checked, 12);
-        add(content, statusCard, 20);
-
-        primary = button("", true, activity::openFromHome);
-        add(content, primary, 20);
-        working = text("", 14, MUTED, false);
-        working.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(content, working, 4);
-        secondary = button("Refresh status", false, () -> activity.checkPeerStatus(true));
-        add(content, secondary, 4);
-        guide = button("Setup guide", false, () -> activity.showPeerScreen("choice"));
-        add(content, guide, 0);
-        refresh();
-    }
-
-    private static void label(TextView view, String value) {
-        if (!value.contentEquals(view.getText())) view.setText(value);
+        detail = text("", 15, colors.muted, false);
+        add(content, detail, 8);
+        note = text("", 14, colors.muted, false);
+        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(content, note, 8);
+        primary = actionRow(activity, "", "", activity::beginSetup);
+        primary.setTextColor(colors.accent);
+        add(content, primary, 10);
     }
 
     private static void enabled(Button button, boolean enabled) {
         button.setEnabled(enabled);
-        button.setAlpha(enabled ? 1f : .55f);
+        button.setAlpha(enabled ? 1f : .6f);
     }
 
-    private String readableStatus(String status) {
-        // The full diagnostic remains visible in Settings for troubleshooting.
+    private static void label(TextView view, String value) {
+        if (!value.contentEquals(view.getText())) view.setText(value);
+        view.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void refreshInstall(boolean installed, boolean busy, String action) {
+        boolean termux = activity.hasTermux();
+        label(detail, installed ? "" : termux
+                ? "Tap Allow if Android asks. In the folder picker, choose Termux and tap Use this folder."
+                : "Install Termux. Open it once, then return to Syncslop.");
+        String status = prefs.getString("peer_status", "");
         int diagnostic = status.indexOf(" (");
-        return diagnostic < 0 ? status : status.substring(0, diagnostic);
+        if (diagnostic >= 0) status = status.substring(0, diagnostic);
+        if (installed) status = "Phone ready.";
+        else if ("prepare".equals(action)) status = "Getting Termux ready…";
+        else if ("bootstrap".equals(action)) status = "Installing Syncslop…";
+        else if (busy) status = "Getting this phone ready…";
+        label(note, status);
+        label(primary, installed ? "Continue setup" : termux ? "Allow and set up" : "Get Termux");
+        enabled(primary, !busy);
+    }
+
+    private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known) {
+        String signature = stored + "|" + installed + known + prefs.getBoolean("peer_guide_pending", false);
+        if (signature.equals(renderedData)) return;
+        renderedData = signature;
+        rows.removeAllViews();
+        primary = refresh = null;
+        if (!installed) {
+            rows.addView(actionRow(activity, "Set up this phone", "", () -> activity.showPeerScreen("install")));
+            return;
+        }
+
+        JSONArray folders = known ? data.optJSONArray("folders") : null;
+        JSONArray devices = known ? data.optJSONArray("devices") : null;
+        if ("home".equals(screen)) {
+            rows.addView(actionRow(activity, "Folders", folders == null ? "" : String.valueOf(data.optInt("folder_count")),
+                    () -> activity.showPeerScreen("folders", true)));
+            rows.addView(actionRow(activity, "Devices", devices == null ? "" : data.optInt("device_count") + " paired",
+                    () -> activity.showPeerScreen("devices", true)));
+            boolean guide = prefs.getBoolean("peer_guide_pending", false);
+            boolean connect = devices != null && devices.length() == 0;
+            primary = actionRow(activity, guide ? "Continue setup" : connect ? "Connect a computer" : "Open device controls", "",
+                    guide || !connect ? activity::openFromHome : () -> activity.openDevicePage("devices"));
+            rows.addView(primary);
+        } else if ("folders".equals(screen)) {
+            for (int i = 0; folders != null && i < folders.length(); i++) {
+                JSONObject folder = folders.optJSONObject(i);
+                if (folder == null) continue;
+                String name = folder.optString("name", "Folder");
+                rows.addView(actionRow(activity, name, folder.optString("state"), () -> activity.openFolder(name)));
+            }
+            primary = actionRow(activity, "Manage folders", "", () -> activity.openDevicePage("folders"));
+            rows.addView(primary);
+        } else {
+            for (int i = 0; devices != null && i < devices.length(); i++) {
+                JSONObject device = devices.optJSONObject(i);
+                if (device == null) continue;
+                rows.addView(actionRow(activity, device.optString("name", "Device"), device.optString("state"),
+                        () -> activity.openDevicePage("devices")));
+            }
+            primary = actionRow(activity, devices != null && devices.length() == 0 ? "Connect a computer" : "Manage devices",
+                    "", () -> activity.openDevicePage("devices"));
+            rows.addView(primary);
+        }
+        refresh = actionRow(activity, "Refresh status", "", () -> activity.checkPeerStatus(true));
+        refresh.setTextColor(colors.accent);
+        rows.addView(refresh);
+        if ("home".equals(screen) && !prefs.getBoolean("peer_guide_pending", false)) {
+            rows.addView(actionRow(activity, "Setup guide", "", () -> activity.showPeerScreen("choice")));
+        }
     }
 
     void refresh() {
+        if ("choice".equals(screen)) return;
+        boolean installed = prefs.getBoolean("peer_enabled", false);
         boolean busy = activity.peerBusy();
         String action = activity.activePeerAction();
-        if (info != null) {
-            boolean installed = prefs.getBoolean("peer_enabled", false);
-            boolean termux = activity.hasTermux();
-            label(detail, termux
-                    ? "Tap below and choose Allow if Android asks. If a folder picker opens, select Termux and tap Use this folder. When Termux opens, return to Syncslop."
-                    : "Install or update Termux from its official site. Open Termux once, then return here.");
-            detail.setVisibility(installed ? View.GONE : View.VISIBLE);
-            String status = prefs.getString("peer_status", "");
-            String next = installed ? "Phone ready. Next, connect the other device and choose what to share."
-                    : busy ? "Getting your phone ready…" : readableStatus(status);
-            if ("prepare".equals(action)) {
-                next = "Getting Termux ready. This can take a few minutes.";
-            } else if ("bootstrap".equals(action)) {
-                next = "Installing Syncslop. You can return here to check progress.";
-            } else if ("open".equals(action)) {
-                next = "Opening the setup guide in your browser…";
-            } else if (prefs.getBoolean("peer_open_failed", false)) {
-                next = "Could not open the device controls. Try again. If it still fails, open Settings for details.";
-            }
-            label(info, next);
-            info.setVisibility(info.getText().length() == 0 ? View.GONE : View.VISIBLE);
-            label(primary, installed ? "Continue setup" : termux ? "Allow and set up" : "Get Termux");
-            enabled(primary, !busy);
+        if ("install".equals(screen)) {
+            refreshInstall(installed, busy, action);
             return;
         }
-        if (statusCard == null) return;
 
-        long time = prefs.getLong("peer_overview_at", 0);
-        JSONObject state;
-        try { state = new JSONObject(prefs.getString("peer_overview", "{}")); }
-        catch (org.json.JSONException error) { state = new JSONObject(); }
-        String headline = state.optString("title", "Checking this phone");
-        String copy = state.optString("detail", "You can open your device controls while Syncslop checks its status.");
-        if (prefs.getBoolean("peer_overview_failed", false)) {
-            headline = "Status unavailable";
-            copy = "Refresh to try again, or open the device controls for details.";
-        } else if (time == 0 && !busy && !activity.hasTermux()) {
-            headline = "Termux needs attention";
-            copy = "Install or update Termux to check this phone.";
-        } else if (time > 0 && System.currentTimeMillis() - time > 90000) {
-            copy = "Last known status. Refresh to check what is happening now.";
+        String stored = prefs.getString("peer_overview", "{}");
+        JSONObject data;
+        try { data = new JSONObject(stored); }
+        catch (JSONException error) { data = new JSONObject(); }
+        long checked = prefs.getLong("peer_overview_at", 0);
+        boolean failed = prefs.getBoolean("peer_overview_failed", false);
+        boolean stale = checked > 0 && System.currentTimeMillis() - checked > 90000;
+        if (headline != null) {
+            String status = data.optString("title", "Checking this phone…");
+            String explanation = data.optString("detail");
+            boolean attention = data.optString("tone").equals("attention");
+            if (!installed) {
+                status = "Ready to get started";
+                explanation = "";
+                attention = false;
+            } else if (checked == 0 && !busy && !activity.canCheckPeerStatus()) {
+                status = "Termux needs attention";
+                explanation = "Check Termux access in Settings.";
+                attention = true;
+            } else if (failed) {
+                status = "Status unavailable";
+                explanation = "Refresh to check again.";
+                attention = true;
+            } else if (stale) {
+                explanation = "Last known status. Refresh for an update.";
+            }
+            label(headline, status);
+            label(detail, explanation);
+            headline.setTextColor(attention ? colors.attention : colors.ink);
         }
-        label(title, headline);
-        label(detail, copy);
-        label(checked, time == 0 ? "" : "Last checked " + DateFormat.getTimeFormat(activity).format(new Date(time)));
-        checked.setVisibility(time == 0 ? View.GONE : View.VISIBLE);
-        String tone = !headline.equals(state.optString("title")) ? "neutral" : state.optString("tone");
-        int color = "ready".equals(tone) ? MINT : "attention".equals(tone) ? AMBER : Color.WHITE;
-        if (!Integer.valueOf(color).equals(statusCard.getTag())) {
-            statusCard.setTag(color);
-            statusCard.setBackground(shape(color, 18, LINE));
-        }
-        boolean resume = prefs.getBoolean("peer_guide_pending", false);
-        label(primary, resume ? "Continue setup" : "Open device controls");
-        enabled(primary, (!busy || "status".equals(action)) && !activity.openQueued());
-        enabled(secondary, !busy && !activity.openQueued());
-        String feedback = busy ? "Working…" : "";
-        if ("status".equals(action)) feedback = "Checking status…";
+        String checkedAt = checked == 0 ? "" : "Checked " + DateFormat.getTimeFormat(activity).format(new Date(checked));
+        String feedback = "";
         if ("open".equals(action) || activity.openQueued()) feedback = "Opening device controls…";
-        if (!busy && !activity.openQueued() && prefs.getBoolean("peer_open_failed", false)) {
-            feedback = "Could not open device controls. Try again or open Settings for details.";
-        }
-        label(working, feedback);
-        working.setVisibility(feedback.isEmpty() ? View.GONE : View.VISIBLE);
-        guide.setVisibility(resume ? View.GONE : View.VISIBLE);
+        else if ("status".equals(action)) feedback = "Checking status…";
+        else if (prefs.getBoolean("peer_open_failed", false)) feedback = "Couldn’t open device controls. Try again.";
+        else if (failed && headline == null) feedback = "Status unavailable. Refresh to check again.";
+        label(note, feedback.isEmpty() ? checkedAt : feedback);
+        snapshotRows(stored, data, installed, !failed && checked > 0);
+        if (primary != null) enabled(primary, !activity.openQueued() && (!busy || "status".equals(action)));
+        if (refresh != null) enabled(refresh, !busy && !activity.openQueued());
     }
 }

@@ -321,7 +321,10 @@ def verify(args, root):
         invoke('handoff', 'status', program, stdin)
         overview = execute()['peer_result']
         assert overview['title'] == 'Connect another device', overview
-        assert set(overview) == {'title', 'detail', 'tone'}
+        assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices'}
+        assert overview['folder_count'] == 1 and overview['device_count'] == 0
+        assert overview['folders'][0]['name'] == config['collections'][0]['id']
+        assert set(overview['folders'][0]) == {'name', 'state'}
         assert str(home) not in json.dumps(overview)
         invoke('handoff', 'open', program, stdin)
         opened = execute()['peer_result']

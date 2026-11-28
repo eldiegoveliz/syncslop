@@ -1,11 +1,31 @@
 <resources>
-    <style name="SyncslopTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="SyncslopTheme" parent="SyncslopThemeLight" />
+    <style name="SyncslopThemeLight" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#245C46</item>
-        <item name="android:windowBackground">#F7F8F3</item>
+        <item name="android:colorAccent">@color/icon_blue</item>
+        <item name="android:windowBackground">@color/paper_light</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F7F8F3</item>
-        <item name="android:navigationBarColor">#F7F8F3</item>
+        <item name="android:statusBarColor">@color/paper_light</item>
+        <item name="android:navigationBarColor">@color/paper_light</item>
         <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="SyncslopThemeDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/icon_blue_dark_surface</item>
+        <item name="android:windowBackground">@color/paper_dark</item>
+        <item name="android:statusBarColor">@color/paper_dark</item>
+        <item name="android:navigationBarColor">@color/paper_dark</item>
+    </style>
+    <style name="SyncslopPlum">
+        <item name="android:colorAccent">@color/plum_accent</item>
+    </style>
+    <style name="SyncslopPlumDark">
+        <item name="android:colorAccent">@color/plum_accent_dark_surface</item>
+    </style>
+    <style name="SyncslopCopper">
+        <item name="android:colorAccent">@color/copper_accent</item>
+    </style>
+    <style name="SyncslopCopperDark">
+        <item name="android:colorAccent">@color/copper_accent_dark_surface</item>
     </style>
 </resources>
