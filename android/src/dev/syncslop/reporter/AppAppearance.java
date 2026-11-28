@@ -72,6 +72,16 @@ final class AppAppearance {
         return activity.getResources().getIdentifier(name, "style", activity.getPackageName());
     }
 
+    int status(String tone) {
+        switch (tone) {
+            case "ready": return dark ? 0xff8ddbb1 : 0xff176342;
+            case "active": return dark ? 0xff9cc7ff : 0xff225f9c;
+            case "attention": return attention;
+            case "error": return dark ? 0xffffb3b2 : 0xffa2282c;
+            default: return ink;
+        }
+    }
+
     String browserFragment() {
         return "&appearance=" + theme.id + "&accent=" + color.id;
     }

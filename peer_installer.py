@@ -1179,7 +1179,8 @@ def android_overview(value):
                      else 'Choose a vault' if folder.get('mode') == 'vault' and not folder.get('archive_targets')
                      else '')
             reads = progress.get(name, {})
-            folder_rows.append({'name': name, 'state': state, 'mode': folder.get('mode', 'sync'),
+            tone = 'attention' if unavailable or phase == 'blocked' else 'active' if phase == 'scanning' else ''
+            folder_rows.append({'name': name, 'state': state, 'tone': tone, 'mode': folder.get('mode', 'sync'),
                                 'scanned': reads.get('scanned', 0),
                                 'targets': len(folder.get('archive_targets', []))})
         for peer_id, peer in list(peers.items())[:64]:
@@ -1187,7 +1188,8 @@ def android_overview(value):
             pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
             state = ('Status unavailable' if unavailable else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
             device_rows.append({'id': peer_id, 'name': name or 'Paired device', 'state': state,
-                                'applied': peer.get('applied', 0)})
+                                'applied': peer.get('applied', 0), 'pending': peer.get('pending', 0),
+                                'tone': 'attention' if peer.get('error') else 'active' if pending and not unavailable else ''})
 
     def status(title, detail, tone='neutral'):
         result = {'title': title, 'detail': detail, 'tone': tone}
@@ -1195,6 +1197,8 @@ def android_overview(value):
             result.update(folders=folder_rows, devices=device_rows, folder_count=len(folders), device_count=len(peers))
         if value.get('native_folder_add') is True:
             result['can_add_folder'] = True
+        if type(value.get('release_version')) is int:
+            result['engine_version'] = value['release_version']
         endpoint = urllib.parse.urlsplit(value.get('peer_url') or '')
         if endpoint.hostname in ('127.0.0.1', '::1', 'localhost'):
             result['needs_network'] = True
@@ -1244,7 +1248,8 @@ def android_overview(value):
 
 
 def _android_control(state, manifest, request):
-    operations = {'retry': 'sync.retry', 'network': 'network.apply', 'invite': 'pairing.create', 'join': 'pairing.import',
+    operations = {'retry': 'sync.retry', 'pause': 'sync.pause', 'resume': 'sync.resume',
+                  'network': 'network.apply', 'invite': 'pairing.create', 'join': 'pairing.import',
                   'confirm': 'pairing.confirm', 'folder': 'folders.add'}
     operation = request.get('operation')
     identifier = request.get('request_id')
@@ -1252,10 +1257,14 @@ def _android_control(state, manifest, request):
         raise InstallError('Invalid local control request ID')
     if operation != 'poll':
         args = request.get('args', {})
-        fields = {'retry': set(), 'network': set(), 'invite': set(), 'join': {'code'}, 'confirm': {'code'},
+        fields = {'retry': set(), 'pause': {'collection'}, 'resume': {'collection'},
+                  'network': set(), 'invite': set(), 'join': {'code'}, 'confirm': {'code'},
                   'folder': {'id', 'root', 'mode', 'archive_targets'}}
         if operation not in operations or not isinstance(args, dict) or set(args) != fields[operation]:
             raise InstallError('Unsupported Android control')
+        if operation in ('pause', 'resume') and (not isinstance(args['collection'], str)
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', args['collection'])):
+            raise InstallError('Choose a sync folder')
         if operation == 'retry' and not _app(state, manifest, 'status').get('running'):
             control(state, 'start')
         if operation == 'folder' and not _local(state, manifest, '/api/status').get('native_folder_add'):

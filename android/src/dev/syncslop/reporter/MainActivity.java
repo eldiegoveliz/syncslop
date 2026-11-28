@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.*;
 import android.provider.*;
 import android.database.Cursor;
+import android.view.View;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
@@ -17,12 +18,15 @@ public class MainActivity extends Activity {
  private static final String TERMUX_SITE="https://github.com/termux/termux-app#installation";
  private SharedPreferences preferences;
  AppAppearance appearance;
- LinearLayout settingsLayout;
+ private final java.util.Map<String, LinearLayout> settingsPages=new java.util.HashMap<>();
+ private final java.util.Map<String, String> settingsTitles=new java.util.HashMap<>();
+ String detailKey="", detailTitle="", detailParent="home";
+ boolean detailExisting;
  private LinearLayout legacy;
  private PeerScreen peerScreen;
  private NativePeerControls nativeControls;
  private String screen, beforeSettings;
- private LinearLayout updatesLayout;
+ private long lastManualRefresh;
  private long lastVisibleCheck;
  private String dispatchingAction="";
  private boolean requestedResumeCheck;
@@ -42,7 +46,9 @@ public class MainActivity extends Activity {
   if(automaticUpdates.isChecked()!=enabled){refreshingUpdates=true;try{automaticUpdates.setChecked(enabled);}finally{refreshingUpdates=false;}}
   String text=preferences.getString("peer_status","Standalone sync is not installed");
   if(!text.contentEquals(status.getText()))status.setText(text);
-  if(!text.contentEquals(engineStatus.getText()))engineStatus.setText(text);
+  int engineVersion=NativePeerControls.json(preferences.getString("peer_overview","{}")).optInt("engine_version");
+  String engine=engineVersion>0?"Installed version "+engineVersion+"\n"+text:text;
+  if(!engine.contentEquals(engineStatus.getText()))engineStatus.setText(engine);
   String reporting=preferences.getString("status","Ready to connect")+"\n"+preferences.getString("termux_status","");
   if(!reporting.contentEquals(reportingStatus.getText()))reportingStatus.setText(reporting);
   String update=preferences.getString("update_status","");
@@ -50,7 +56,7 @@ public class MainActivity extends Activity {
   if(peerScreen!=null)peerScreen.refresh();
   nativeControls.poll();
   long now=SystemClock.elapsedRealtime();
-  if(now-lastVisibleCheck>=15000&&PeerScreen.isRoot(screen)&&!"settings".equals(screen)
+  if(now-lastVisibleCheck>=15000&&PeerScreen.isStatusPage(screen)
     &&preferences.getBoolean("peer_enabled",false)&&!peerBusy()&&!nativeControls.pending()){
    lastVisibleCheck=now;
    checkPeerStatus(false);
@@ -67,40 +73,53 @@ public class MainActivity extends Activity {
   String defaultScreen="home";
   screen=state==null?defaultScreen:state.getString("screen",defaultScreen);
   beforeSettings=state==null?defaultScreen:state.getString("before_settings",defaultScreen);
+  if(state!=null){
+   detailKey=state.getString("detail_key","");
+   detailTitle=state.getString("detail_title","");
+   detailParent=state.getString("detail_parent","home");
+   detailExisting=state.getBoolean("detail_existing");
+  }
   nativeControls=new NativePeerControls(this,preferences);
   buildSettings();
   showPeerScreen(screen);
   if(getIntent().getData()!=null&&"pair".equals(getIntent().getData().getHost())){
-   showSettings();legacy.setVisibility(android.view.View.VISIBLE);server.requestFocus();
+   showPeerScreen("settings.connection");server.requestFocus();
   }
   if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
  }
 
  private void buildSettings(){
-  LinearLayout layout=PeerScreen.column(this);
-  int padding=Math.round(24*getResources().getDisplayMetrics().density);
-  settingsLayout=layout;
+  LinearLayout layout=settingsCategory("settings","Settings");
+  int padding=Math.round(16*getResources().getDisplayMetrics().density);
   try{installedVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(PackageManager.NameNotFoundException ignored){}
-  TextView appearanceTitle=new TextView(this);
-  appearanceTitle.setText("Appearance");appearanceTitle.setTextColor(appearance.muted);
-  appearanceTitle.setPadding(0,padding,0,0);layout.addView(appearanceTitle);
-  layout.addView(PeerScreen.actionRow(this,"Theme",appearance.theme.label,()->chooseAppearance(true)));
-  layout.addView(PeerScreen.actionRow(this,"Accent color",appearance.color.label,()->chooseAppearance(false)));
-  LinearLayout advanced=PeerScreen.column(this);advanced.setVisibility(android.view.View.GONE);
-  button(layout,"Advanced device controls",()->advanced.setVisibility(advanced.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));
-  layout.addView(advanced);
+  settingsHeading(layout,"General");
+  LinearLayout style=settingsLink(layout,"appearance","Appearance");
+  style.addView(PeerScreen.actionRow(this,"Theme",appearance.theme.label,()->chooseAppearance(true)));
+  style.addView(PeerScreen.actionRow(this,"Accent color",appearance.color.label,()->chooseAppearance(false)));
+  LinearLayout sync=settingsLink(layout,"sync","Synchronization");
+  button(sync,"Start sync",()->peerAction("start"));
+  button(sync,"Stop sync",()->peerAction("stop"));
+  button(sync,"Check device status",()->checkPeerStatus(true));
+  LinearLayout connectivity=settingsLink(layout,"connectivity","Connectivity");
+  button(connectivity,"Devices",()->showPeerScreen("devices"));
+  LinearLayout connection=settingsLink(connectivity,"connection","Private server");
+  settingsHeading(layout,"Features");
+  addFeatureSettings(layout);
+  button(layout,"Notifications",()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+  settingsHeading(layout,"System");
+  LinearLayout updates=settingsLink(layout,"updates","Updates");
+  LinearLayout advanced=settingsLink(layout,"diagnostics","Diagnostics");
+  LinearLayout about=settingsLink(layout,"about","About Syncslop");
+  settingsHeading(advanced,"Engine access");
   button(advanced,"Choose setup data folder",()->{Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(picker,13);});
   peerFolder=new TextView(this);showPeerFolder();advanced.addView(peerFolder);
   peerMetadata=new EditText(this);peerMetadata.setSingleLine(true);peerMetadata.setHint("Signed update channel (optional HTTPS)");peerMetadata.setText(ReportService.prefs(this).getString("peer_metadata_url",""));advanced.addView(peerMetadata);
-  button(advanced,"Start sync",()->peerAction("start"));
-  button(advanced,"Stop sync",()->peerAction("stop"));
-  button(advanced,"Check device status",()->checkPeerStatus(true));
   button(advanced,"Repair Termux access",()->{ReportService.prefs(this).edit().putBoolean("peer_access_recheck",true).apply();installPeer();});
   button(advanced,"Check signed update",()->peerAction("check_update"));
   button(advanced,"Install signed update",()->new AlertDialog.Builder(this).setMessage("Install a verified sync update and restart? Device state and held approvals stay in place.").setPositiveButton("Update",(d,w)->peerAction("update")).setNegativeButton("Cancel",null).show());
   button(advanced,"Restore previous release",()->new AlertDialog.Builder(this).setMessage("Restore the previous source release while keeping current device state?").setPositiveButton("Restore",(d,w)->peerAction("rollback")).setNegativeButton("Cancel",null).show());
-  legacy=new LinearLayout(this);legacy.setOrientation(1);legacy.setVisibility(android.view.View.GONE);
-  button(layout,"Existing dashboard reporting",()->legacy.setVisibility(legacy.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));layout.addView(legacy);
+  legacy=connection;
   TextView intro=new TextView(this);intro.setText("Connect once. See your phone in your private dashboard. Reports are sent once a minute.");intro.setTextSize(16);intro.setPadding(0,12,0,20);legacy.addView(intro);
   server=new EditText(this);server.setSingleLine(true);server.setHint("Dashboard address");server.setText(ReportService.prefs(this).getString("server",""));legacy.addView(server);
   code=new EditText(this);code.setSingleLine(true);code.setHint("Setup code from the dashboard");legacy.addView(code);
@@ -121,10 +140,9 @@ public class MainActivity extends Activity {
    }catch(Exception e){message("Termux is not installed or not visible to the reporter.");}
   });
   reportingStatus=new TextView(this);legacy.addView(reportingStatus);
-  LinearLayout updates=PeerScreen.column(this);updatesLayout=updates;updates.setVisibility(android.view.View.GONE);
-  button(layout,"Updates",()->updates.setVisibility(updates.isShown()?android.view.View.GONE:android.view.View.VISIBLE));
-  layout.addView(updates);
-  TextView updateInfo=new TextView(this);updateInfo.setText("Choose who checks app updates. Manual checks run only when you tap. Obtainium manages the APK externally; the built-in updater uses your configured dashboard.");updates.addView(updateInfo);
+  settingsHeading(updates,"Application");
+  updates.addView(PeerScreen.actionRow(this,"App version",installedVersion,()->showPeerScreen("settings.about")));
+  settingsHeading(updates,"Update provider");
   Spinner modes=new Spinner(this);
   modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Manual", "External / Obtainium", "Built-in dashboard updater"}));
   String mode=ReportService.prefs(this).getString("update_mode",UpdateChoice.MANUAL);
@@ -141,7 +159,7 @@ public class MainActivity extends Activity {
    }
   });
   button(updates,"Open releases / Obtainium source",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/eldiegoveliz/syncslop/releases"))));
-  automaticUpdates=new Switch(this);automaticUpdates.setText("Check dashboard app updates automatically");automaticUpdates.setChecked(UpdateChoice.BUILTIN.equals(mode)&&ReportService.prefs(this).getBoolean("auto_updates",false));updates.addView(automaticUpdates);
+  automaticUpdates=new Switch(this);automaticUpdates.setText("Check automatically");automaticUpdates.setChecked(UpdateChoice.BUILTIN.equals(mode)&&ReportService.prefs(this).getBoolean("auto_updates",false));updates.addView(automaticUpdates);
   automaticUpdates.setOnCheckedChangeListener((button,checked)->{
    if(refreshingUpdates)return;
    if(checked&&!UpdateChoice.BUILTIN.equals(ReportService.prefs(this).getString("update_mode",UpdateChoice.MANUAL))){automaticUpdates.setChecked(false);message("Select Built-in dashboard updater first.");return;}
@@ -152,23 +170,23 @@ public class MainActivity extends Activity {
      .setNegativeButton("Cancel",null).show();
    }else{if(!checked)Updater.cancel(this);ReportService.prefs(this).edit().putBoolean("auto_updates",checked).putString("update_status",checked?"Dashboard update checks enabled":"Automatic app checks disabled").apply();if(checked)Updater.check(this,false);}
   });
-  button(updates,"Check dashboard app update now",()->{
+  button(updates,"Check for app updates",()->{
    if(UpdateChoice.EXTERNAL.equals(ReportService.prefs(this).getString("update_mode",UpdateChoice.MANUAL))){message("Obtainium manages app updates. Use its check control or open Releases.");return;}
    if(!getPackageManager().canRequestPackageInstalls()){startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),9);return;}
    Updater.check(this,true);
   });
-  TextView engineInfo=new TextView(this);engineInfo.setText("The Termux sync engine updates separately from this app. Its matching signed release is bundled here. Updates preserve device settings, approvals, queued files, and partial transfers.");updates.addView(engineInfo);
+  updateStatus=new TextView(this);updates.addView(updateStatus);
+  settingsHeading(updates,"Sync engine");
+  engineStatus=new TextView(this);updates.addView(engineStatus);
   button(updates,"Check bundled engine version",()->peerAction("bundle_status"));
   button(updates,"Install bundled engine / retry",()->new AlertDialog.Builder(this).setMessage("Update the Termux engine when its current transfer batch finishes? Older engines need Stop sync first. Saved work resumes after restart.")
    .setPositiveButton("Update",(d,w)->{String pending=ReportService.prefs(this).getString("peer_update_request","");peerAction(pending.isEmpty()?"bundle_update":"resume_update");}).setNegativeButton("Cancel",null).show());
-  Switch engineUpdates=new Switch(this);engineUpdates.setText("Keep Termux engine matched after app updates");engineUpdates.setChecked(ReportService.prefs(this).getBoolean("peer_auto_update",false));updates.addView(engineUpdates);
+  Switch engineUpdates=new Switch(this);engineUpdates.setText("Keep engine matched");engineUpdates.setChecked(ReportService.prefs(this).getBoolean("peer_auto_update",false));updates.addView(engineUpdates);
   engineUpdates.setOnCheckedChangeListener((button,checked)->{ReportService.prefs(this).edit().putBoolean("peer_auto_update",checked).apply();if(checked)peerAction("bundle_status");});
-  button(updates,"License and notices",()->{try{message(new String(PeerTermuxAccess.asset(this,"NOTICE"),"UTF-8")+"\n\n"+new String(PeerTermuxAccess.asset(this,"LICENSE"),"UTF-8"));}catch(Exception error){message("GNU GPL version 3 only. See the source repository for LICENSE and NOTICE.");}});
-  updateStatus=new TextView(this);updates.addView(updateStatus);
-  engineStatus=new TextView(this);updates.addView(engineStatus);
+  button(about,"License and notices",()->{try{message(new String(PeerTermuxAccess.asset(this,"NOTICE"),"UTF-8")+"\n\n"+new String(PeerTermuxAccess.asset(this,"LICENSE"),"UTF-8"));}catch(Exception error){message("GNU GPL version 3 only. See the source repository for LICENSE and NOTICE.");}});
   status=new TextView(this);status.setTextSize(14);status.setPadding(0,24,0,0);advanced.addView(status);
   TextView version=new TextView(this);version.setText("Version "+installedVersion);version.setTextSize(13);version.setTextColor(appearance.muted);
-  version.setPadding(0,padding,0,0);layout.addView(version);
+  version.setPadding(0,padding,0,0);about.addView(version);
  }
  private void chooseAppearance(boolean theme){
   CharSequence[] labels;
@@ -196,11 +214,54 @@ public class MainActivity extends Activity {
  }
 
  private void showPeerFolder(){String path=ReportService.prefs(this).getString("peer_data_root","");peerFolder.setText(path.isEmpty()?"Data folder: new Syncslop-peer folder in Termux":"Data folder: "+new java.io.File(path).getName());}
- void showUpdates(){
-  showSettings();
-  updatesLayout.setVisibility(android.view.View.VISIBLE);
-  updatesLayout.post(()->updatesLayout.requestRectangleOnScreen(new android.graphics.Rect(0,0,1,80),false));
+ LinearLayout settingsCategory(String route,String title){
+  LinearLayout page=PeerScreen.column(this);
+  settingsPages.put(route,page);
+  settingsTitles.put(route,title);
+  return page;
  }
+ LinearLayout settingsLink(LinearLayout parent,String id,String title){
+  String route="settings."+id;
+  button(parent,title,()->showPeerScreen(route));
+  return settingsCategory(route,title);
+ }
+ void settingsHeading(LinearLayout parent,String label){
+  TextView heading=new TextView(this);
+  heading.setText(label);heading.setTextColor(appearance.muted);
+  heading.setPadding(0,Math.round(16*getResources().getDisplayMetrics().density),0,4);
+  parent.addView(heading);
+ }
+ private void addFeatureSettings(LinearLayout layout){}
+ LinearLayout settingsPage(String route){return settingsPages.getOrDefault(route,settingsPages.get("settings"));}
+ View overviewAction(){return null;}
+ String pageTitle(String route){
+  if("folder.detail".equals(route)||"device.detail".equals(route))return detailTitle;
+  return settingsTitles.getOrDefault(route,PeerScreen.screenTitle(route));
+ }
+ void openDetail(boolean folder,String key,String title,boolean existing){
+  detailKey=key;detailTitle=title;detailExisting=existing;detailParent=screen;
+  showPeerScreen(folder?"folder.detail":"device.detail");
+ }
+ private String parentPage(){
+  if("folder.detail".equals(screen)||"device.detail".equals(screen))return detailParent;
+  if("settings.connection".equals(screen))return "settings.connectivity";
+  if(screen.startsWith("settings."))return "settings";
+  if("settings".equals(screen))return beforeSettings;
+  return "home";
+ }
+ String backLabel(){return pageTitle(parentPage());}
+ void goBack(){showPeerScreen(parentPage());}
+ void showUpdates(){showPeerScreen("settings.updates");}
+ void refreshExistingStatus(){}
+ void refreshStatusPage(){
+  long now=SystemClock.elapsedRealtime();
+  if(now-lastManualRefresh<1500)return;
+  lastManualRefresh=now;
+  if(peerScreen!=null)peerScreen.refresh();
+  if(existingSync()!=null)refreshExistingStatus();
+  if(preferences.getBoolean("peer_enabled",false))checkPeerStatus(false);
+ }
+ boolean manuallyRefreshing(){return lastManualRefresh>0&&SystemClock.elapsedRealtime()-lastManualRefresh<2000;}
 
  void showSettings(){
   showPeerScreen("settings");
@@ -209,8 +270,8 @@ public class MainActivity extends Activity {
  void showPeerScreen(String destination){
   boolean animate=!destination.equals(screen);
   PeerScreen.Dock dock=peerScreen==null?null:peerScreen.dock;
-  if("settings".equals(screen)&&animate)savePeerOptions();
-  if("settings".equals(destination)&&animate)beforeSettings=screen;
+  if(PeerScreen.isSettings(screen)&&animate)savePeerOptions();
+  if(PeerScreen.isSettings(destination)&&!PeerScreen.isSettings(screen)&&PeerScreen.isRoot(screen))beforeSettings=screen;
   screen=destination;
   peerScreen=new PeerScreen(this,destination,dock);
   setContentView(peerScreen.root);
@@ -302,7 +363,7 @@ public class MainActivity extends Activity {
 
  private void peerAction(String action){
   if(peerBusy())return;
-  if("settings".equals(screen))savePeerOptions();
+  if(PeerScreen.isSettings(screen))savePeerOptions();
   dispatchingAction=action;
   if(peerScreen!=null)peerScreen.refresh();
   new Thread(()->{
@@ -319,7 +380,7 @@ public class MainActivity extends Activity {
    runOnUiThread(()->{
     dispatchingAction="";
     if(peerScreen!=null)peerScreen.refresh();
-    if(messageText!=null&&"settings".equals(screen))message(messageText);
+    if(messageText!=null&&PeerScreen.isSettings(screen))message(messageText);
    });
   },"syncslop-device-control").start();
  }
@@ -444,13 +505,14 @@ public class MainActivity extends Activity {
  }
 
  @Override public void onBackPressed(){
-  if("settings".equals(screen))showPeerScreen(beforeSettings);
-  else if("install".equals(screen)||"choice".equals(screen)||"folders".equals(screen)||"devices".equals(screen))showPeerScreen("home");
+  if(!"home".equals(screen))goBack();
   else super.onBackPressed();
  }
 
  @Override protected void onSaveInstanceState(Bundle state){
   state.putString("screen",screen);state.putString("before_settings",beforeSettings);
+  state.putString("detail_key",detailKey);state.putString("detail_title",detailTitle);
+  state.putString("detail_parent",detailParent);state.putBoolean("detail_existing",detailExisting);
   super.onSaveInstanceState(state);
  }
 
@@ -464,7 +526,7 @@ public class MainActivity extends Activity {
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;
     peerAction(preferences.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");
-   }else if(PeerScreen.isRoot(screen)&&!"settings".equals(screen))checkPeerStatus(false);
+   }else if(PeerScreen.isStatusPage(screen))checkPeerStatus(false);
   }
  }
 

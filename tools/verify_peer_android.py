@@ -322,10 +322,11 @@ def verify(args, root):
         overview = execute()['peer_result']
         assert overview['title'] == 'Connect another device', overview
         assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices',
-                                 'can_add_folder', 'needs_network'}
+                                 'can_add_folder', 'needs_network', 'engine_version'}
         assert overview['folder_count'] == 1 and overview['device_count'] == 0
         assert overview['folders'][0]['name'] == config['collections'][0]['id']
-        assert set(overview['folders'][0]) == {'name', 'state', 'mode', 'scanned', 'targets'}
+        assert set(overview['folders'][0]) == {'name', 'state', 'tone', 'mode', 'scanned', 'targets'}
+        assert overview['engine_version'] == 1
         assert str(home) not in json.dumps(overview)
         selected = home / 'Phone photos'
         selected.mkdir()
@@ -340,6 +341,13 @@ def verify(args, root):
                                           home=home, trusted_public_key=public)
         assert result == {'state': 'done', 'engine_ready': True}
         assert installer.android_action({**cmd, 'operation': 'poll'}, home=home, trusted_public_key=public) == outcome
+        for operation, paused in (('pause', True), ('resume', False)):
+            outcome = installer.android_action({'action': 'native', 'operation': operation,
+                'request_id': 'c' * 32 if paused else 'd' * 32, 'args': {'collection': 'photos'}},
+                home=home, trusted_public_key=public)
+            assert outcome == {'state': 'done'}
+            local = installer.control(state, 'status')
+            assert local['paused']['photos'] == paused and not local['paused']['files']
         summary['native_add_and_retry_without_browser'] = True
         invoke('handoff', 'open', program, stdin)
         opened = execute()['peer_result']

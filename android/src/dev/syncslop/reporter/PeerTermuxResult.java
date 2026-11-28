@@ -65,6 +65,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
     if(result.optBoolean("stopped"))safe.put("stopped",true);
     if(result.optBoolean("can_add_folder"))safe.put("can_add_folder",true);
     if(result.optBoolean("needs_network"))safe.put("needs_network",true);
+    if(result.optInt("engine_version")>0)safe.put("engine_version",result.getInt("engine_version"));
     if(result.has("folders"))safe.put("folders",result.getJSONArray("folders")).put("folder_count",result.getInt("folder_count"));
     if(result.has("devices"))safe.put("devices",result.getJSONArray("devices")).put("device_count",result.getInt("device_count"));
     prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false)
