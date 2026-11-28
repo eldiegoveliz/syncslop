@@ -644,7 +644,7 @@ final class PeerScreen {
         }
         String checkedAt = checked == 0 ? "" : "Checked " + DateFormat.getTimeFormat(activity).format(new Date(checked));
         String feedback = "";
-        if (activity.manualRefreshing()) feedback = "Checking now…";
+        if (activity.manuallyRefreshing()) feedback = "Checking now…";
         else if (activity.nativeControls().pending()) feedback = "Working…";
         else if ("status".equals(action) && existing == null) feedback = "Checking status…";
         else if (failed && existing == null) feedback = "Can’t reach the sync engine.";
