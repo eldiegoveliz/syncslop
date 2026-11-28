@@ -18,7 +18,7 @@ deletions between devices that share a folder.
    `camera` and the full path to the camera folder that Termux can read.
    A common path is `/storage/emulated/0/DCIM/Camera`. If the camera folder
    is already listed, edit that folder's settings instead.
-5. Choose **Archive to vaults only**, leave **Keep a sender bridge copy** off,
+5. Choose **Vault backup only**, leave **Keep a sender bridge copy** off,
    select the laptop as the destination, and save. The first scan records photo
    metadata. The phone sends the originals directly when the laptop is reachable.
 6. Take a test photo. On the phone's **Archives** page, check that photo's
@@ -48,7 +48,7 @@ to keep independent copies on several devices.
 
 On Linux and Windows, open Syncslop from the installed launcher to reach the
 local page. On Android, start the installed standalone peer through the
-Syncslop helper, then tap **Open local page**. The Android helper uses the
+Syncslop helper, then tap **Open device controls**. The Android helper uses the
 Termux peer and the same local controls. Android storage permissions, VPN
 approval, battery restrictions, and background execution still apply.
 
@@ -179,7 +179,7 @@ fixture copies; a 10 GB normal-sync proof needs roughly 40 GB plus reserve.
 
 ### Choose whether the sender keeps a bridge copy
 
-In **Folders**, choose **Archive to vaults only** and set **Keep a sender bridge
+In **Folders**, choose **Vault backup only** and set **Keep a sender bridge
 copy**:
 
 - **On** (the default): prepare a durable sender copy. A captured version can

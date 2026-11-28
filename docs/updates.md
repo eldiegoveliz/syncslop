@@ -41,7 +41,7 @@ Each release contains these device packages:
 
 | Device | File | Installation |
 | --- | --- | --- |
-| Android 8+ | `syncslop-android.apk` | Install the signed APK, then use **Install standalone sync** with Termux 0.109+ |
+| Android 8+ | `syncslop-android.apk` | Install the signed APK, then use **Allow and set up** with Termux 0.109+ |
 | Windows x64 | `syncslop-windows.zip` | Extract, review the release, then run `Install-Syncslop.cmd` |
 | Linux | `syncslop-linux.zip` | Extract and install the signed bundle with Python 3.11+ and OpenSSL |
 | Termux | `syncslop-termux.zip` | Install through the APK, or extract and install the signed bundle with Termux Python and `openssl-tool` |
@@ -128,7 +128,7 @@ Termux, so the APK contains the matching signed engine ZIP and metadata.
 1. Open Syncslop after upgrading the APK.
 2. Tap **Check bundled engine version** to compare installed and bundled versions.
 3. Tap **Install bundled engine / retry**, then confirm the update.
-4. If Syncslop reports **waiting_stop**, use **More controls → Stop sync**, then
+4. If Syncslop reports **waiting_stop**, use **Settings → Advanced device controls → Stop sync**, then
    tap **Install bundled engine / retry** again.
 
 Current engines stop scheduling new work and finish the current outgoing batch.

@@ -67,7 +67,7 @@ async function check(browser, width) {
     assert.equal(fixture.actions[0].args.collections[0].sender_bridge, true);
 
     await scenario('offline-vault');
-    await visibleText('#sync-state', 'Photos waiting for backup');
+    await visibleText('#sync-state', 'Files waiting for backup');
     assert.equal(await page.locator('#pending-count').innerText(), '6', 'Discovery must not be counted twice');
     await visibleText('#pending-detail', '3 sync changes · 3 items awaiting backup');
     await visibleText('#peers', '3 backup items waiting');

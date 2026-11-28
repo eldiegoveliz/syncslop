@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Exercise both Android handoff modes against installed disposable peers."""
+import argparse
+from pathlib import Path
+import sys
+
+SOURCE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SOURCE))
+
+
+def open_page(page, device, mode=None):
+    status, ticket, _ = device.request('POST', '/api/ticket', {}, direct=True)
+    assert status == 200
+    suffix = '&guide=' + mode if mode else ''
+    page.goto(ticket['url'] + suffix)
+    from playwright.sync_api import expect
+    expect(page.locator('#status-checked')).to_contain_text('Updated at')
+    assert '#' not in page.url
+
+
+def verify(fixture, browser, mode, width, captures):
+    from playwright.sync_api import expect
+    from test_peer_app import eventually
+
+    source = fixture.device('phone-' + mode)
+    other = fixture.device('computer-' + mode, **({'collections': []} if mode == 'vault' else {}))
+    context = browser.new_context(viewport={'width': width, 'height': 844}, is_mobile=True, has_touch=True)
+    # Loopback cookies are shared across ports in one browser. The phone and
+    # computer represent two physical devices with independent browser storage.
+    other_context = browser.new_context(viewport={'width': 1024, 'height': 844})
+    phone, computer = context.new_page(), other_context.new_page()
+    errors = []
+    for page in (phone, computer):
+        page.on('pageerror', lambda error: errors.append(str(error)))
+    try:
+        open_page(phone, source, mode)
+        open_page(computer, other)
+        title = phone.locator('#guide-title')
+        next_step = phone.locator('#guide-next')
+        guide = phone.locator('#phone-guide')
+        expect(title).to_have_text('Connect the other device' if mode == 'sync' else 'Connect the backup device')
+        expect(next_step).to_be_disabled()
+        assert phone.evaluate('document.documentElement.scrollWidth === innerWidth')
+        if captures:
+            phone.screenshot(path=str(captures / (mode + '-connect.png')))
+
+        guide.get_by_role('button', name='Pair a device', exact=True).click()
+        phone.locator('#create-pairing').click()
+        expect(phone.locator('#invitation')).to_be_visible()
+        invite = phone.locator('#invite-code').input_value()
+        computer.locator('[data-page=setup]').click()
+        computer.locator('#join-pair-card summary').click()
+        computer.locator('#join-pairing textarea').fill(invite)
+        computer.locator('#join-pairing button').click()
+        expect(computer.locator('#reply')).to_be_visible()
+        phone.locator('#confirm-pairing textarea').fill(computer.locator('#reply-code').input_value())
+        phone.locator('#confirm-pairing button').click()
+        expect(next_step).to_be_enabled()
+        next_step.click()
+        folder_title = 'Choose a folder to sync' if mode == 'sync' else 'Choose what to back up'
+        expect(title).to_have_text(folder_title)
+        phone.locator('#guide-back').click()
+        expect(phone.locator('#guide-progress')).to_contain_text('Step 1 of 3')
+        next_step.click()
+        phone.reload()
+        expect(title).to_have_text(folder_title)
+
+        payload = b'Android setup browser test file\n'
+        if mode == 'vault':
+            expect(next_step).to_be_disabled()
+            guide.get_by_role('button', name='Use Camera folder').click()
+            form = phone.locator('#add-folder')
+            expect(form.locator('[name=root]')).to_have_value('/storage/emulated/0/DCIM/Camera')
+            photos = source.base / 'photos'
+            photos.mkdir()
+            form.locator('[name=root]').fill(str(photos))
+            expect(form.locator('[name=mode]')).to_have_value('vault')
+            form.get_by_role('button', name='Add folder').click()
+            expect(phone.locator('#notice')).to_have_text('Choose the device that will keep this backup.')
+            form.locator('#add-folder-targets input').check()
+            form.get_by_role('button', name='Add folder').click()
+            expect(next_step).to_be_enabled()
+
+            computer.locator('[data-page=archives]').click()
+            computer.locator('#vault-source-options input').check()
+            computer.locator('#save-vault-sources').click()
+            eventually(lambda: other.status()['vault_sources'], description='saved vault consent')
+
+            next_step.click()
+            expect(title).to_have_text('Check your first backup')
+            (photos / 'trial.txt').write_bytes(payload)
+            eventually(lambda: source.status()['archive_archived_count'] == 1,
+                       description='phone received the vault receipt')
+            guide.get_by_role('button', name='Find backup receipts').click()
+            phone.locator('#archive-outbox-refresh').click()
+            expect(phone.locator('#archive-outbox')).to_contain_text('Received by vault')
+            computer.locator('#archives-refresh').click()
+            record = computer.locator('#archives .archive-record').filter(has_text='trial.txt')
+            record.get_by_text('Restore a copy', exact=True).click()
+            target = other.base / 'restored-trial.txt'
+            record.locator('[name=target]').fill(str(target))
+            record.get_by_role('button', name='Restore new copy').click()
+            eventually(target.exists, description='test copy restored')
+            assert target.read_bytes() == payload
+        else:
+            next_step.click()
+            expect(title).to_have_text('Check your first sync')
+            (source.files / 'trial.txt').write_bytes(payload)
+            target = other.files / 'trial.txt'
+            eventually(target.exists, description='test file reached matching folder')
+            assert target.read_bytes() == payload
+            target.write_bytes(payload + b'Edited on the other device.\n')
+            eventually(lambda: (source.files / 'trial.txt').read_bytes() == target.read_bytes(),
+                       description='edit synced back to the phone')
+
+        expect(next_step).to_have_text('I checked the test file')
+        if captures:
+            phone.evaluate('window.scrollTo(0, 0)')
+            phone.screenshot(path=str(captures / (mode + '-verify.png')))
+        next_step.click()
+        expect(guide).not_to_be_visible()
+        expect(phone.locator('[data-panel=overview]')).to_be_visible()
+        assert not errors, errors
+    finally:
+        context.close()
+        other_context.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--playwright-path', type=Path)
+    parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--browser-executable', type=Path)
+    args = parser.parse_args()
+    if args.playwright_path:
+        sys.path.insert(0, str(args.playwright_path))
+    from playwright.sync_api import sync_playwright
+    from test_peer_app import AppFixture
+
+    if args.output_dir:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+    fixture = AppFixture()
+    fixture.setUp()
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(args=['--no-sandbox'], executable_path=args.browser_executable)
+            try:
+                verify(fixture, browser, 'sync', 390, args.output_dir)
+                verify(fixture, browser, 'vault', 360, args.output_dir)
+            finally:
+                browser.close()
+    finally:
+        fixture.tearDown()
+    print('Both guided browser flows passed with real file delivery. Native Android screens were not exercised.')
+
+
+if __name__ == '__main__':
+    main()

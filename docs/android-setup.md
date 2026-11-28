@@ -1,0 +1,98 @@
+# Set up Syncslop on Android
+
+Start with your phone and one other device, such as your laptop. Keep both
+awake and on the same home Wi-Fi for your first test.
+
+## Choose what you want
+
+| Choose | What happens |
+| --- | --- |
+| **Full sync** | The same folder is available on both devices. New files, changes, and deletions travel both ways. Start with a small test folder. |
+| **Vault backup** | Another device keeps copies and earlier versions of files from a folder on your phone. Deleting an original leaves copies the vault has already received. Check for a receipt before removing anything from your phone. |
+
+You can choose the mode for each new folder later. The setup choice opens the
+matching guide. It leaves any existing folder rules in place.
+
+## Get your phone ready
+
+1. Install Syncslop on your [other device](device-peer-setup.md). Open Syncslop there.
+2. Install and open the signed [Syncslop Android app](updates.md).
+3. Pick **Full sync** or **Vault backup**. Tap **Continue**.
+4. If Syncslop shows **Get Termux**, use that button to find the official
+   Termux install. Open Termux once after installing, then return to Syncslop.
+5. Tap **Allow and set up**. Choose **Allow** if Android asks about Termux.
+6. If you see the folder picker, open its menu, choose **Termux**, then tap
+   **Use this folder** and **Allow**. If Termux opens, return to Syncslop.
+7. Wait for **Phone ready**, then tap **Continue setup**. The guide opens in
+   your browser on this phone.
+
+The default setup creates its own storage folder. Use a fresh test folder if
+an older sync app already manages your files.
+
+## Connect the two devices
+
+1. In the phone guide, tap **Choose Wi-Fi or another network**. Select **I already
+   have a network**, then **Use this Wi-Fi or Ethernet network directly**. Tap
+   **Review setup**, then **Apply this setup**. Do the same under **Connect devices**
+   on the other device.
+2. On your phone, tap **Create invitation**, then **Copy invitation**. Pass the
+   code privately to yourself and paste it on the other device under
+   **Connect devices → Join a device**. Tap **Join and create reply**.
+3. Copy the reply back to the phone. Paste it into **Reply from the other device**
+   and tap **Finish pairing**.
+4. When the phone lists a paired device, tap **Continue** in the guide.
+
+If you already use a private network to connect the devices, you can use it
+instead of direct Wi-Fi. Keep invitations private. They expire after ten minutes.
+
+## Full sync
+
+1. Start with the **files** folder listed under **Folders** on both devices.
+   On the phone, find it in the Android file manager under
+   **Termux → Syncslop-peer → files** if you used the default setup location.
+   If you chose a different storage location, open the folder shown under
+   **Folders**. On your laptop, use the path shown under **Folders** there.
+2. Put a small test file in the folder on one device.
+3. Open the file on the other device. If it is still waiting, open Syncslop on
+   both devices and check that they can reach each other.
+4. Tap **I checked the test file** to leave the guide.
+
+For a different folder, choose **Add an existing folder** on both devices.
+Enter the same **Folder name** on both and choose **Full sync (two-way)**.
+Each device can use a different folder location. Use a test folder before
+sharing a folder whose deletions you want to mirror.
+
+## Vault backup
+
+1. On the receiving device, open **Archives**. Select your phone under **Allow
+   archives on this device**, then tap **Save receiving permissions**.
+2. On your phone, tap **Use Camera folder** to fill in the usual Android camera
+   location. For a different folder, tap **Add an existing folder**. If the
+   folder is already listed, edit its settings under **Folders**.
+3. Confirm **Vault backup only**, select the receiving device, and save. For
+   direct sending from your phone, leave **Keep a sender bridge copy** off.
+   This uses less phone space. Keep the original file until its backup is
+   confirmed.
+4. Tap **Continue** in the guide. Take a test photo. Find it under
+   **Archives → Versions sent from this device** and look for **Received by vault**.
+5. On the receiving device, find that photo under **Archives**. Choose
+   **Restore a copy**, give the test copy a new filename, and open it.
+6. Tap **I checked the test file** on the phone to leave the guide.
+
+If the Camera folder is unreadable, open Android **Settings → Apps → Termux →
+Permissions** and allow files or storage access if offered. Return to Syncslop
+and check the folder again. Camera locations can vary by phone or app.
+
+## Check what is happening
+
+Open Syncslop to see the last status check. Tap **Refresh status** for a new
+check, or **Open device controls** for folder status, backup receipts, and
+changes that need approval. Use **Setup guide** to revisit either path.
+
+- **Preparing your folders** means Syncslop is checking files before sending.
+- **Waiting for a device** means the devices need a working connection. Keep
+  the original files and check that Syncslop is running on both devices.
+- **Review changes** means a conflict or deletion needs a decision. Open
+  **Trash & conflicts**.
+- **Backups confirmed** refers to the versions that have receipts. Check the
+  specific file and each destination before deleting an original.

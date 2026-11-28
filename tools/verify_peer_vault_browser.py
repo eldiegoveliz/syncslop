@@ -90,7 +90,7 @@ def verify(playwright, executable=None, output=None):
                                  description='unconsented vault remains pending')
         assert records(vault)['total'] == 0, 'Vault accepted an archive before receiving consent'
         first.evaluate('refresh()')
-        expect(first.locator('#sync-state')).to_have_text('Photos waiting for backup')
+        expect(first.locator('#sync-state')).to_have_text('Files waiting for backup')
         first.locator('[data-page="archives"]').click()
         load(first, 'archive-outbox')
         pending = find_record(first, 'original.txt', 'archive-outbox')

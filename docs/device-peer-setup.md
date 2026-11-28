@@ -54,22 +54,15 @@ Headscale server or using a VPS.
 The APK packages the complete signed peer bundle, its signed metadata, the
 external public key, and the reviewed bootstrap.
 
-1. Install Termux 0.109 or later from its official source.
-2. Install the signed Syncslop APK and open it.
-3. To use shared storage or an SD card, tap **Choose peer data folder** and select
-   a new empty folder. The default is a separate `Syncslop-peer` folder in Termux.
-4. Tap **Install standalone sync** and approve Android's Termux permission.
-5. If Android opens the folder picker, select the Termux home folder. The helper
-   backs up its properties file before enabling external app access.
-6. Return to Syncslop after Termux opens. Setup installs Python and OpenSSL from
-   Termux's repositories only when they are missing, then verifies the signed peer.
-   The command-line OpenSSL prerequisite is Termux's `openssl-tool` package.
-7. Tap **Open local page** if setup finished while Syncslop was in the background.
-8. Choose a network and pair the other device on that page.
+Follow [Set up Syncslop on Android](android-setup.md) for both **Full sync**
+and **Vault backup**. Use the default data folder or open **Settings → Advanced
+device controls → Choose setup data folder** to select an empty location before
+installing.
 
-Open **More controls** for start, stop, status, signed updates, and rollback.
-Existing dashboard reporting has its own collapsed controls. Standalone setup
-preserves its settings, service, existing worker, and approval records.
+Open **Settings → Advanced device controls** for start, stop, status, signed
+updates, and rollback. Existing dashboard reporting has its own controls in
+Settings. Standalone setup preserves its settings, service, existing worker,
+and approval records.
 
 If setup fails, the app shows the exception class and a source location when
 available. With dashboard reporting enabled, it sends this status with the next
@@ -115,7 +108,7 @@ local controller releases that request after recording its accepted response.
 If the new runtime fails its identity, engine readiness, health, or served-page check, the updater
 restores the previous source and starts it again.
 
-On Android, open **More controls** and select **Restore previous release**.
+On Android, open **Settings → Advanced device controls** and select **Restore previous release**.
 On a signed Windows install, run the following in PowerShell to restore the previous engine through the signed updater:
 
 ```powershell

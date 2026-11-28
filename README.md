@@ -8,7 +8,8 @@ and signed updates.
 The standalone peer has Linux and Termux installers and a native Windows
 installer. Windows verification runs on actual Windows CI hosts; Android
 permissions, storage, reboot, and screen-off behavior still need device checks.
-Read [device setup](docs/device-peer-setup.md) for the current installation flow.
+Read [device setup](docs/device-peer-setup.md) to install on a laptop or server, or
+follow [Android setup](docs/android-setup.md) for full sync and vault backup.
 
 Each device has a dedicated `Syncslop/files`, `Syncslop/bridge`, and
 `Syncslop/trash` directory. Private keys and state live separately. Existing

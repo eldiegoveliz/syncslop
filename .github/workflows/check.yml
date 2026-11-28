@@ -86,6 +86,7 @@ jobs:
           python tools/verify_first_sync_dashboard.py
           python tools/verify_peer_app.py --browser-only
           python tools/verify_peer_vault_browser.py
+          python tools/verify_android_setup_browser.py
       - name: Build source, web, and disposable signed agent bundles
         shell: bash
         run: |

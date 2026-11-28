@@ -2,7 +2,6 @@ package dev.syncslop.reporter;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.*;
 import android.provider.*;
@@ -14,6 +13,20 @@ import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
  private EditText server,code,peerMetadata;
+ private static final String TERMUX_PERMISSION="com.termux.permission.RUN_COMMAND";
+ private static final String TERMUX_SITE="https://github.com/termux/termux-app#installation";
+ private SharedPreferences preferences;
+ private ScrollView settingsScreen;
+ private LinearLayout legacy;
+ private PeerScreen peerScreen;
+ private String screen, beforeSettings, openGuide="";
+ private String dispatchingAction="";
+ private boolean openAfterStatus;
+ private boolean requestedResumeCheck;
+ private final SharedPreferences.OnSharedPreferenceChangeListener peerChanges=(prefs,key)->{
+  if(key!=null&&key.startsWith("peer_")&&peerScreen!=null)peerScreen.refresh();
+  if("peer_running_until".equals(key)&&openAfterStatus)scheduleQueuedOpen();
+ };
  private TextView peerFolder;
  private TextView status;
  private Switch automaticUpdates;
@@ -26,33 +39,55 @@ public class MainActivity extends Activity {
   if(automaticUpdates.isChecked()!=enabled){refreshingUpdates=true;try{automaticUpdates.setChecked(enabled);}finally{refreshingUpdates=false;}}
   String text=preferences.getString("peer_status","Standalone sync is not installed");
   if(preferences.contains("token")||preferences.getBoolean("enabled",false)||preferences.getBoolean("termux",false))text+="\n"+preferences.getString("status","Ready to connect")+"\n"+preferences.getString("termux_status","")+"\n"+preferences.getString("update_status","");
-  status.setText(text);
+  if(!text.contentEquals(status.getText()))status.setText(text);
+  dispatchQueuedOpen();
+  if(peerScreen!=null)peerScreen.refresh();
   handler.postDelayed(this,2000);
  }};
  @Override public void onCreate(Bundle state){
   super.onCreate(state);
-  LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(24,28,24,20);layout.setBackgroundColor(Color.rgb(246,248,252));
-  ScrollView scroll=new ScrollView(this);scroll.addView(layout);setContentView(scroll);
-  TextView title=new TextView(this);title.setText("Syncslop Reporter");title.setTextSize(26);title.setTextColor(Color.rgb(23,50,77));layout.addView(title);
+  preferences=ReportService.prefs(this);
+  if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+  getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+      |android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+  String defaultScreen=preferences.getBoolean("peer_enabled",false)?"home"
+      :preferences.contains("peer_setup_mode")?"install":"choice";
+  screen=state==null?defaultScreen:state.getString("screen",defaultScreen);
+  beforeSettings=state==null?defaultScreen:state.getString("before_settings",defaultScreen);
+  openGuide=state==null?"":state.getString("open_guide","");
+  buildSettings();
+  if("settings".equals(screen))setContentView(settingsScreen);
+  else showPeerScreen(screen);
+  if(getIntent().getData()!=null&&"pair".equals(getIntent().getData().getHost())){
+   showSettings();legacy.setVisibility(android.view.View.VISIBLE);server.requestFocus();
+  }
+  if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
+ }
+
+ private void buildSettings(){
+  LinearLayout layout=PeerScreen.column(this);
+  int padding=Math.round(24*getResources().getDisplayMetrics().density);
+  layout.setPadding(padding,padding,padding,padding);
+  settingsScreen=PeerScreen.createScroll(this);settingsScreen.addView(layout);
+  button(layout,"Back to Syncslop",()->showPeerScreen(beforeSettings));
+  TextView title=new TextView(this);title.setText("Settings");title.setTextSize(30);title.setTextColor(0xff182d23);layout.addView(title);
   try{installedVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(PackageManager.NameNotFoundException ignored){}
   TextView version=new TextView(this);version.setText("Version "+installedVersion);version.setTextSize(14);layout.addView(version);
-  TextView peerTitle=new TextView(this);peerTitle.setText("Sync your devices");peerTitle.setTextSize(21);layout.addView(peerTitle);
-  TextView peerInfo=new TextView(this);peerInfo.setText("Install once, then connect and pair devices on the local page. Start in a new folder; your existing worker stays in place.");layout.addView(peerInfo);
-  button(layout,"Install standalone sync",this::installPeer);
-  button(layout,"Choose peer data folder",()->{Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(picker,13);});
-  peerFolder=new TextView(this);showPeerFolder();layout.addView(peerFolder);
-  button(layout,"Open local page",()->peerAction("open"));
-  LinearLayout advanced=new LinearLayout(this);advanced.setOrientation(1);advanced.setVisibility(android.view.View.GONE);
-  button(layout,"More controls",()->advanced.setVisibility(advanced.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));layout.addView(advanced);
+  TextView peerTitle=new TextView(this);peerTitle.setText("Device controls");peerTitle.setTextSize(21);layout.addView(peerTitle);
+  LinearLayout advanced=PeerScreen.column(this);advanced.setVisibility(android.view.View.GONE);
+  button(layout,"Advanced device controls",()->advanced.setVisibility(advanced.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));
+  layout.addView(advanced);
+  button(advanced,"Choose setup data folder",()->{Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(picker,13);});
+  peerFolder=new TextView(this);showPeerFolder();advanced.addView(peerFolder);
   peerMetadata=new EditText(this);peerMetadata.setSingleLine(true);peerMetadata.setHint("Signed update channel (optional HTTPS)");peerMetadata.setText(ReportService.prefs(this).getString("peer_metadata_url",""));advanced.addView(peerMetadata);
   button(advanced,"Start sync",()->peerAction("start"));
   button(advanced,"Stop sync",()->peerAction("stop"));
-  button(advanced,"Sync status",()->peerAction("status"));
+  button(advanced,"Check device status",()->checkPeerStatus(true));
   button(advanced,"Repair Termux access",()->{ReportService.prefs(this).edit().putBoolean("peer_access_recheck",true).apply();installPeer();});
   button(advanced,"Check signed update",()->peerAction("check_update"));
   button(advanced,"Install signed update",()->new AlertDialog.Builder(this).setMessage("Install a verified sync update and restart? Device state and held approvals stay in place.").setPositiveButton("Update",(d,w)->peerAction("update")).setNegativeButton("Cancel",null).show());
   button(advanced,"Restore previous release",()->new AlertDialog.Builder(this).setMessage("Restore the previous source release while keeping current device state?").setPositiveButton("Restore",(d,w)->peerAction("rollback")).setNegativeButton("Cancel",null).show());
-  LinearLayout legacy=new LinearLayout(this);legacy.setOrientation(1);legacy.setVisibility(android.view.View.GONE);
+  legacy=new LinearLayout(this);legacy.setOrientation(1);legacy.setVisibility(android.view.View.GONE);
   button(layout,"Existing dashboard reporting",()->legacy.setVisibility(legacy.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));layout.addView(legacy);
   TextView intro=new TextView(this);intro.setText("Connect once. See your phone in your private dashboard. Reports are sent once a minute.");intro.setTextSize(16);intro.setPadding(0,12,0,20);legacy.addView(intro);
   server=new EditText(this);server.setSingleLine(true);server.setHint("Dashboard address");server.setText(ReportService.prefs(this).getString("server",""));legacy.addView(server);
@@ -115,27 +150,140 @@ public class MainActivity extends Activity {
   engineUpdates.setOnCheckedChangeListener((button,checked)->{ReportService.prefs(this).edit().putBoolean("peer_auto_update",checked).apply();if(checked)peerAction("bundle_status");});
   button(layout,"License and notices",()->{try{message(new String(PeerTermuxAccess.asset(this,"NOTICE"),"UTF-8")+"\n\n"+new String(PeerTermuxAccess.asset(this,"LICENSE"),"UTF-8"));}catch(Exception error){message("GNU GPL version 3 only. See the source repository for LICENSE and NOTICE.");}});
   status=new TextView(this);status.setTextSize(14);status.setPadding(0,24,0,0);layout.addView(status);
-  if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
  }
  private void showPeerFolder(){String path=ReportService.prefs(this).getString("peer_data_root","");peerFolder.setText(path.isEmpty()?"Data folder: new Syncslop-peer folder in Termux":"Data folder: "+new java.io.File(path).getName());}
+ void showSettings(){
+  if("settings".equals(screen))return;
+  beforeSettings=screen;
+  openAfterStatus=false;
+  peerScreen=null;
+  screen="settings";
+  setContentView(settingsScreen);
+ }
+
+ void showPeerScreen(String destination){
+  if("settings".equals(screen))savePeerOptions();
+  screen=destination;
+  peerScreen=new PeerScreen(this,destination);
+  setContentView(peerScreen.scroll);
+ }
+
+ void chooseMode(String mode){
+  preferences.edit().putString("peer_setup_mode",mode).putBoolean("peer_guide_pending",true).apply();
+  showPeerScreen("install");
+ }
+
+ boolean hasTermux(){
+  try{return PeerTermuxAccess.supported(getPackageManager().getPackageInfo("com.termux",0).versionName);}
+  catch(PackageManager.NameNotFoundException error){return false;}
+ }
+
+ void beginSetup(){
+  if(preferences.getBoolean("peer_enabled",false)){openFromHome();return;}
+  if(!hasTermux()){
+   try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(TERMUX_SITE)));}
+   catch(ActivityNotFoundException error){message("Open github.com/termux/termux-app in your browser to get Termux.");}
+   return;
+  }
+  installPeer();
+ }
+
  private void installPeer(){
   savePeerOptions();
-  try{
-   if(!PeerTermuxAccess.supported(getPackageManager().getPackageInfo("com.termux",0).versionName)){message("Install Termux 0.109 or newer from its official source, then return here.");return;}
-   ReportService.prefs(this).edit().putBoolean("peer_install_pending",true).apply();
-   if(checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"},12);
-   else continuePeerInstall();
-  }catch(Exception error){message("Install Termux from its official source, then return here to finish setup.");}
+  if(!hasTermux()){message("Install or update Termux, then return to Syncslop.");return;}
+  preferences.edit().putBoolean("peer_install_pending",true).putString("peer_status","").apply();
+  if(checkSelfPermission(TERMUX_PERMISSION)!=PackageManager.PERMISSION_GRANTED)
+   requestPermissions(new String[]{TERMUX_PERMISSION},12);
+  else continuePeerInstall();
  }
+
  private void continuePeerInstall(){
-  SharedPreferences prefs=ReportService.prefs(this);
-  if(prefs.getBoolean("peer_access_recheck",false)||!(prefs.getBoolean("peer_access_ready",false)||prefs.getBoolean("termux",false))){
-   ReportService.prefs(this).edit().putBoolean("peer_access_pending",true).apply();chooseHome();
+  if(preferences.getBoolean("peer_access_recheck",false)||!(preferences.getBoolean("peer_access_ready",false)||preferences.getBoolean("termux",false))){
+   preferences.edit().putBoolean("peer_access_pending",true).apply();chooseHome();
   }else peerAction("prepare");
  }
- private void savePeerOptions(){ReportService.prefs(this).edit().putString("peer_metadata_url",peerMetadata.getText().toString().trim()).apply();}
- private void peerAction(String action){savePeerOptions();new Thread(()->{try{PeerTermuxAccess.send(this,action);}catch(Exception e){String failure="Sync setup could not start ("+e.getClass().getSimpleName()+"). Tap Install standalone sync to enable Termux access.";ReportService.prefs(this).edit().putLong("peer_running_until",0).putString("peer_status",failure).apply();runOnUiThread(()->message(failure));}}).start();}
- void openPeerPage(String url){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
+ private void savePeerOptions(){
+  preferences.edit().putString("peer_metadata_url",peerMetadata.getText().toString().trim()).apply();
+ }
+
+ boolean peerBusy(){
+  return !dispatchingAction.isEmpty()||preferences.getLong("peer_running_until",0)>System.currentTimeMillis();
+ }
+
+ String activePeerAction(){
+  if(!dispatchingAction.isEmpty())return dispatchingAction;
+  return peerBusy()?preferences.getString("peer_active_action",""):"";
+ }
+
+ boolean openQueued(){return openAfterStatus;}
+
+ private void scheduleQueuedOpen(){handler.post(this::dispatchQueuedOpen);}
+
+ private void dispatchQueuedOpen(){
+  if(!openAfterStatus||peerBusy()||PeerTermuxResult.foreground.get()!=this)return;
+  openAfterStatus=false;
+  if("home".equals(screen))openFromHome();
+ }
+
+ void openFromHome(){
+  if(peerBusy()){
+   if("status".equals(activePeerAction())){
+    openAfterStatus=true;
+    if(peerScreen!=null)peerScreen.refresh();
+   }
+   return;
+  }
+  preferences.edit().putBoolean("peer_open_failed",false).apply();
+  openGuide=preferences.getBoolean("peer_guide_pending",false)?preferences.getString("peer_setup_mode",""):"";
+  peerAction("open");
+ }
+
+ void checkPeerStatus(boolean manual){
+  if(!hasTermux()||checkSelfPermission(TERMUX_PERMISSION)!=PackageManager.PERMISSION_GRANTED){
+   if(manual)message("To check this phone, allow Syncslop to use Termux in Android settings. You can also use Repair Termux access in Settings.");
+   return;
+  }
+  peerAction("status");
+ }
+
+ private void peerAction(String action){
+  if(peerBusy())return;
+  if("settings".equals(screen))savePeerOptions();
+  dispatchingAction=action;
+  if(peerScreen!=null)peerScreen.refresh();
+  new Thread(()->{
+   String failure=null;
+   try{PeerTermuxAccess.send(this,action);}
+   catch(Exception error){
+    if("status".equals(action))preferences.edit().putBoolean("peer_overview_failed",true).apply();
+    else{
+     if("open".equals(action))preferences.edit().putBoolean("peer_open_failed",true).apply();
+     failure="Could not complete this step. Open Termux once, return to Syncslop, then try again.";
+     preferences.edit().putString("peer_status",failure).putBoolean("peer_install_pending",false).apply();
+    }
+   }
+   final String messageText=failure;
+   runOnUiThread(()->{
+    dispatchingAction="";
+    dispatchQueuedOpen();
+    if(peerScreen!=null)peerScreen.refresh();
+    if(messageText!=null&&"settings".equals(screen))message(messageText);
+   });
+  },"syncslop-device-control").start();
+ }
+
+ void openPeerPage(String url){
+  boolean guide="vault".equals(openGuide)||"sync".equals(openGuide);
+  try{
+   startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(guide?url+"&guide="+openGuide:url)));
+   if(guide){
+    preferences.edit().putBoolean("peer_guide_pending",false).apply();
+    openGuide="";
+    showPeerScreen("home");
+   }
+  }catch(ActivityNotFoundException error){message("Install or enable a web browser to continue to your device controls.");}
+ }
+
  private void openDashboard(){
   final String address=ReportService.prefs(this).contains("token")?ReportService.prefs(this).getString("server",""):server.getText().toString();
   new Thread(()->{try{
@@ -148,7 +296,7 @@ public class MainActivity extends Activity {
    runOnUiThread(()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))));
   }catch(Exception e){runOnUiThread(()->message(e.getMessage()));}}).start();
  }
- private void button(LinearLayout layout,String label,Runnable action){Button b=new Button(this);b.setText(label);layout.addView(b);b.setOnClickListener(v->action.run());}
+ private void button(LinearLayout layout,String label,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(label);layout.addView(b);b.setOnClickListener(v->action.run());}
  private void message(String text){new AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK",null).show();}
  private void connect(){
   final String enteredServer=server.getText().toString(),enteredCode=code.getText().toString().trim();
@@ -169,7 +317,14 @@ public class MainActivity extends Activity {
  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] granted){
   super.onRequestPermissionsResult(request,permissions,granted);
   if(request==1&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)startReporting();
-  if(request==12){if(granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)continuePeerInstall();else ReportService.prefs(this).edit().putBoolean("peer_install_pending",false).apply();}
+  if(request==12){if(granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)continuePeerInstall();else {
+   preferences.edit().putBoolean("peer_install_pending",false).putString("peer_status","Permission is needed to set up this phone. If Android no longer asks, open Syncslop’s permissions in Android settings.").apply();
+   if(!shouldShowRequestPermissionRationale(TERMUX_PERMISSION)){
+    new AlertDialog.Builder(this).setMessage("Allow Syncslop to use Termux commands in Android settings. Then return here to try again.")
+     .setPositiveButton("Open app settings",(dialog,which)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+     .setNegativeButton("Later",null).show();
+   }
+  }}
   if(request==2&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)chooseHome();
  }
  private void chooseHome(){Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri("com.termux.documents","/data/data/com.termux/files/home"));startActivityForResult(picker,3);}
@@ -195,9 +350,18 @@ public class MainActivity extends Activity {
    if(path.isEmpty()||java.util.Arrays.asList(path.split("/")).contains("..")){message("Choose a shared-storage, SD-card, or Termux folder. Termux must also have write access; the installer checks it.");return;}
    ReportService.prefs(this).edit().putString("peer_data_root",path).apply();showPeerFolder();message("Selected peer data folder. Install checks Termux write access and requires an empty destination.");return;
   }
-  if(request!=3||result!=RESULT_OK||data==null)return;
+  if(request!=3)return;
+  if(result!=RESULT_OK||data==null){
+   if(preferences.getBoolean("peer_access_pending",false))preferences.edit().putBoolean("peer_access_pending",false)
+    .putBoolean("peer_install_pending",false).putString("peer_status","Folder selection cancelled. Try again when you’re ready.").apply();
+   return;
+  }
   final Uri tree=data.getData();
-  if(tree==null||!"com.termux.documents".equals(tree.getAuthority())||!"/data/data/com.termux/files/home".equals(DocumentsContract.getTreeDocumentId(tree))){message("Choose the home folder under Termux in the folder picker.");return;}
+  if(tree==null||!"com.termux.documents".equals(tree.getAuthority())||!"/data/data/com.termux/files/home".equals(DocumentsContract.getTreeDocumentId(tree))){
+   preferences.edit().putBoolean("peer_install_pending",false).putBoolean("peer_access_pending",false).apply();
+   message("Open the folder picker menu, select Termux, then tap Use this folder.");return;
+  }
+  final boolean peerAccess=preferences.getBoolean("peer_access_pending",false);
   new Thread(()->{try{
    Uri home=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
    Uri dot=child(tree,home,".termux");if(dot==null)dot=DocumentsContract.createDocument(getContentResolver(),home,DocumentsContract.Document.MIME_TYPE_DIR,".termux");
@@ -210,26 +374,63 @@ public class MainActivity extends Activity {
     if(!existing.isEmpty()&&child(tree,dot,"termux.properties.before-syncslop")==null){Uri backup=DocumentsContract.createDocument(getContentResolver(),dot,"text/plain","termux.properties.before-syncslop");try(OutputStream out=getContentResolver().openOutputStream(backup,"wt")){out.write(existing.getBytes(StandardCharsets.UTF_8));}}
     try(OutputStream out=getContentResolver().openOutputStream(properties,"wt")){out.write(updated.getBytes(StandardCharsets.UTF_8));}
    }
-   final boolean peerAccess=ReportService.prefs(this).getBoolean("peer_access_pending",false);
    if(peerAccess)ReportService.prefs(this).edit().putBoolean("peer_access_pending",false).putBoolean("peer_access_ready",true).putBoolean("peer_access_recheck",false).putString("peer_status","Termux access enabled. Preparing standalone sync…").apply();
    else ReportService.prefs(this).edit().putBoolean("termux",true).putString("termux_status","Termux access enabled. Collecting processes…").apply();
    // Termux caches this property and accepts its reload broadcast only while visible.
    runOnUiThread(()->{
     Intent open=getPackageManager().getLaunchIntentForPackage("com.termux");
-    if(open==null){message("Open Termux once, then return to Syncslop.");return;}
+    if(open==null){
+     preferences.edit().putBoolean("peer_install_pending",false).putBoolean("peer_access_recheck",peerAccess).apply();
+     message("Open Termux once, then return to Syncslop.");return;
+    }
     startActivity(open);
     new Thread(()->{try{
      Thread.sleep(1500);
      Intent reload=new Intent("com.termux.app.reload_style");reload.setPackage("com.termux");
      reload.putExtra("com.termux.app.TermuxActivity.EXTRA_RECREATE_ACTIVITY",false);sendBroadcast(reload);
      Thread.sleep(500);if(peerAccess)PeerTermuxAccess.send(this,"prepare");else TermuxAccess.collect(this);
-    }catch(Exception e){ReportService.prefs(this).edit().putString("termux_status",e.getMessage()).apply();}}).start();
+    }catch(Exception e){
+     if(peerAccess)preferences.edit().putBoolean("peer_install_pending",false)
+      .putString("peer_status","Open Termux, return to Syncslop, and try again.").apply();
+     else preferences.edit().putString("termux_status",e.getMessage()).apply();
+    }}).start();
    });
-  }catch(Exception e){runOnUiThread(()->message(e.getMessage()));}}).start();
+  }catch(Exception e){runOnUiThread(()->{
+   if(peerAccess)preferences.edit().putBoolean("peer_install_pending",false).putBoolean("peer_access_pending",false)
+    .putString("peer_status","Could not read Termux settings. Choose the Termux home folder and try again.").apply();
+   else message(e.getMessage());
+  });}}).start();
  }
- @Override protected void onResume(){super.onResume();PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);handler.post(update);
-  SharedPreferences prefs=ReportService.prefs(this);
-  if(prefs.getBoolean("peer_enabled",false))peerAction(prefs.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");
+
+ @Override public void onBackPressed(){
+  if("settings".equals(screen))showPeerScreen(beforeSettings);
+  else if("install".equals(screen))showPeerScreen("choice");
+  else if("choice".equals(screen)&&preferences.getBoolean("peer_enabled",false))showPeerScreen("home");
+  else super.onBackPressed();
  }
- @Override protected void onPause(){PeerTermuxResult.foreground.clear();handler.removeCallbacks(update);super.onPause();}
+
+ @Override protected void onSaveInstanceState(Bundle state){
+  state.putString("screen",screen);state.putString("before_settings",beforeSettings);state.putString("open_guide",openGuide);
+  super.onSaveInstanceState(state);
+ }
+
+ @Override protected void onResume(){
+  super.onResume();
+  PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);
+  preferences.registerOnSharedPreferenceChangeListener(peerChanges);
+  handler.post(update);
+  if(preferences.getBoolean("peer_enabled",false)){
+   if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
+    requestedResumeCheck=true;
+    peerAction(preferences.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");
+   }else if("home".equals(screen))checkPeerStatus(false);
+  }
+ }
+
+ @Override protected void onPause(){
+  PeerTermuxResult.foreground.clear();
+  preferences.unregisterOnSharedPreferenceChangeListener(peerChanges);
+  handler.removeCallbacks(update);
+  super.onPause();
+ }
 }

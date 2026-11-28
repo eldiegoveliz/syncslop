@@ -1161,6 +1161,58 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
         (Path(state) / 'peer-update-activation.json').unlink()
         return {'running': True, 'version': release['version'], 'state_dir': str(state)}
 
+def android_overview(value):
+    """Describe an existing status snapshot without exposing paths or peer identifiers."""
+    def status(title, detail, tone='neutral'):
+        return {'title': title, 'detail': detail, 'tone': tone}
+
+    if not value.get('running'):
+        return status('Sync is stopped', 'Open device controls to start Syncslop.', 'attention')
+    if value.get('engine_ready') is False:
+        return status('Waiting for phone storage', 'Reconnect storage or check folder access.', 'attention')
+    if value.get('held_deletion_count') or value.get('conflict_count'):
+        return status('Review changes', 'Open Trash & conflicts to review deletions or file versions.', 'attention')
+    progress = value.get('progress', {}).values()
+    if (value.get('runtime_error') or value.get('local_errors') or value.get('archive_discovery_unavailable_count')
+            or any(item.get('phase') == 'blocked' for item in progress)):
+        return status('Some files need attention',
+                      'Open device controls for details. Keep originals until their backups are confirmed.', 'attention')
+
+    peers = value.get('peers', {})
+    folders = value.get('collections', [])
+    if not peers:
+        return status('Connect another device', 'Pair with the device that will sync files or keep backups.')
+    if any(folder.get('mode') == 'vault' and not folder.get('archive_targets') for folder in folders):
+        return status('Choose a backup destination', 'Open Folders to choose the device that will keep copies.')
+    paused = value.get('paused', {})
+    paused_ids = {name for name, enabled in paused.items() if enabled} if isinstance(paused, dict) else set(paused)
+    if folders and all(folder.get('id') in paused_ids for folder in folders):
+        return status('Sync is paused', 'Open device controls to resume sending files.')
+    if any(item.get('phase') in ('scanning', 'not-scanned') for item in progress):
+        return status('Preparing your folders', 'Syncslop is checking files before it can send them.')
+
+    archive_wait = value.get('archive_pending_count', 0)
+    sync_wait = value.get('pending_apply', 0) + sum(peer.get('pending', 0) for peer in peers.values())
+    if any(peer.get('error') for peer in peers.values()):
+        return status('Waiting for a device',
+                      'Check that the other device is awake, connected, and running Syncslop.', 'attention')
+    if archive_wait or sync_wait:
+        return status('Files still waiting',
+                      f'{sync_wait} sync changes and {archive_wait} backups pending. Open device controls for details.')
+    archived = value.get('archive_archived_count', 0)
+    if archived and archived == value.get('archive_captured_count'):
+        return status('Backups confirmed',
+                      f'{archived} backed-up versions have receipts from every selected vault. See Archives for individual files.',
+                      'ready')
+    if any(folder.get('mode') == 'vault' for folder in folders):
+        return status('Ready to back up', 'Check Archives for the first confirmed copy.')
+    if any(peer.get('unshared_collections') for peer in peers.values()):
+        return status('Match your folders', 'Open Folders to see what needs to be added on the other device.')
+    if not folders:
+        return status('Connected', 'Choose which files to share or use Archives to receive backups.')
+    return status('No sync changes waiting', 'Open device controls to check folders or backup receipts.', 'ready')
+
+
 def android_action(request, *, trusted_public_key, home=None, bundle_path=None, metadata_path=None):
     """Typed APK/Termux boundary. The returned browser URL is transient local IPC."""
     if not isinstance(request, dict) or set(request) - {'action', 'bundle_url', 'metadata_url', 'data_root', 'startup', 'request_id'}:

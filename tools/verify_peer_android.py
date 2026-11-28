@@ -318,12 +318,20 @@ def verify(args, root):
         while not stored.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         assert stored.read_bytes() == data
+        invoke('handoff', 'status', program, stdin)
+        overview = execute()['peer_result']
+        assert overview['title'] == 'Connect another device', overview
+        assert set(overview) == {'title', 'detail', 'tone'}
+        assert str(home) not in json.dumps(overview)
         invoke('handoff', 'open', program, stdin)
         opened = execute()['peer_result']
         assert opened['action'] == 'open_local_page'
         assert re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/?#ticket=[0-9a-f]{64}', opened['url'])
         invoke('handoff', 'stop', program, stdin)
         assert execute()['peer_result']['running'] is False
+        invoke('handoff', 'status', program, stdin)
+        assert execute()['peer_result']['title'] == 'Sync is stopped'
+        summary['android_overview_excludes_private_paths'] = True
         occupied = root / 'occupied-folder'
         occupied.mkdir()
         (occupied / 'preserved.txt').write_text('Do not initial-merge this folder')
