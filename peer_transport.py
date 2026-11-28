@@ -20,7 +20,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 import uuid
 
-from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, PeerCapacityError, PeerSourceUnavailable, SHA, canonical, identifier, digest_file
+from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, PeerRejectedError, PeerCapacityError, PeerSourceUnavailable, SHA, canonical, identifier, digest_file
 
 
 def request_signature(key, method, path, device, timestamp, nonce, body):
@@ -104,8 +104,11 @@ class PeerClient:
             if len(value) > limit or not hmac.compare_digest(response.getheader('X-Syncslop-Response',''),response_signature(self.key,nonce,response.status,value)):
                 raise PeerError('Unauthenticated or oversized peer response')
             if response.status != 200:
-                if _json(value).get('error') == 'PeerCapacityError':
+                error = _json(value).get('error')
+                if error == 'PeerCapacityError':
                     raise PeerCapacityError('Peer storage is full; file remains pending')
+                if response.status == 400 and error == 'PeerError':
+                    raise PeerRejectedError('Peer rejected request metadata')
                 raise PeerError('Peer rejected request')
             return _json(value) if json_result else value
         except (http.client.HTTPException,ssl.SSLError) as error:
@@ -327,7 +330,36 @@ class PeerClient:
                 with self.engine.lock:
                     vault.state(self.peer_id,ids,'error','Vault receiving is disabled for this source')
                 return {'archived':reconciled_archives,'purged':reconciled_purges,'error':'receiving-disabled'}
-            result=self.request('POST','/v1/archive/offer',canonical({'records':records}))
+            result=self._push_archive_batch(records)
+            result['archived']+=reconciled_archives
+            result['purged']+=reconciled_purges
+            return result
+        except (OSError,PeerError,ValueError,KeyError,TypeError) as error:
+            with self.engine.lock:
+                vault.state(self.peer_id,ids,'error',type(error).__name__)
+            return {'archived':reconciled_archives,'purged':reconciled_purges,'error':type(error).__name__}
+
+    def _push_archive_batch(self, records):
+        vault=self.engine.store.vault
+        ids=[record['id'] for record in records]
+        try:
+            try:
+                result=self.request('POST','/v1/archive/offer',canonical({'records':records}))
+            except PeerRejectedError:
+                if len(records)<=1:
+                    raise
+                # V1 rejects an entire offer when one record exceeds receiver
+                # policy. Split only explicit authenticated rejections, never
+                # network failures, bad signatures, storage, or malformed responses.
+                # Each nonempty half shrinks: at most 2*MAX_VERSIONS-1 offers.
+                middle=len(records)//2
+                left=self._push_archive_batch(records[:middle])
+                right=self._push_archive_batch(records[middle:])
+                result={'archived':left['archived']+right['archived'],
+                    'purged':left['purged']+right['purged']}
+                if left.get('error') or right.get('error'):
+                    result['error']=left.get('error') or right['error']
+                return result
             failed=self._archive_objects(records,result['missing'])
             with self.engine.lock:
                 for state in ('error','source_unavailable'):
@@ -337,7 +369,7 @@ class PeerClient:
             records=[record for record in records if record['digest'] not in failed]
             ids=[record['id'] for record in records]
             if not ids:
-                return {'archived':reconciled_archives,'purged':reconciled_purges,
+                return {'archived':0,'purged':0,
                     'error':'source_unavailable' if 'source_unavailable' in failed.values() else 'PeerCapacityError'}
             response=self.request('POST','/v1/archive/commit',canonical({'ids':ids}))
             archived,purged=response['archived'],response['purged']
@@ -347,11 +379,11 @@ class PeerClient:
             with self.engine.lock:
                 vault.state(self.peer_id,archived,'archived',integrity=response.get('integrity'))
                 vault.state(self.peer_id,purged,'purged',integrity=response.get('integrity'))
-            return {'archived':len(archived)+reconciled_archives,'purged':len(purged)+reconciled_purges}
+            return {'archived':len(archived),'purged':len(purged)}
         except (OSError,PeerError,ValueError,KeyError,TypeError) as error:
             with self.engine.lock:
                 vault.state(self.peer_id,ids,'error',type(error).__name__)
-            return {'archived':reconciled_archives,'purged':reconciled_purges,'error':type(error).__name__}
+            return {'archived':0,'purged':0,'error':type(error).__name__}
 
     def archive_list(self, limit, offset):
         response=self.request('GET','/v1/archive/list?'+urlencode({'limit':limit,'offset':offset}))

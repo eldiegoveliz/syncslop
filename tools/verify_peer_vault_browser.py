@@ -121,7 +121,7 @@ def verify(playwright, executable=None, output=None):
             and source.status().get('archive_pending_count') == 0,
             description='dedicated vault leaves no unshared ordinary pending work')
         first.evaluate('refresh()')
-        expect(first.locator('#sync-state')).to_have_text('Your devices are caught up')
+        expect(first.locator('#sync-state')).to_have_text('Backups confirmed')
         second.evaluate('refresh()')
         expect(second.locator('#sync-state')).to_have_text('Archive vault ready')
         expect(second.locator('#pause-all')).to_be_disabled()

@@ -30,6 +30,10 @@ class PeerError(Exception):
     pass
 
 
+class PeerRejectedError(PeerError):
+    """An authenticated peer explicitly rejected a request."""
+
+
 class PeerCapacityError(PeerError):
     """A file remains pending while other independent files can proceed."""
 

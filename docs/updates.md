@@ -17,7 +17,7 @@ publication and the download URLs embedded in signed engine metadata.
 | All releases, including betas | https://github.com/eldiegoveliz/syncslop/releases |
 | Latest stable release | https://github.com/eldiegoveliz/syncslop/releases/latest |
 | Obtainium GitHub source | https://github.com/eldiegoveliz/syncslop |
-| Next planned beta | https://github.com/eldiegoveliz/syncslop/releases/tag/v0.4.0-beta.1 |
+| Next planned beta | https://github.com/eldiegoveliz/syncslop/releases/tag/v0.4.0-beta.2 |
 
 After a stable release is published, its device downloads use these addresses:
 
@@ -28,7 +28,7 @@ https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-linux
 https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-termux.zip
 ```
 
-Beta downloads use `/releases/download/v0.4.0-beta.1/` instead of
+Beta downloads use `/releases/download/v0.4.0-beta.2/` instead of
 `/releases/latest/download/`. Obtainium discovers beta assets from the GitHub
 source when prereleases are enabled; it should not track a fixed beta asset URL.
 These are configured destinations, not a claim that the new assets exist yet.
@@ -67,7 +67,7 @@ Rerunning the original bootstrap keeps the active signed release in place.
 
    ```sh
    python3 tools/package_release.py --directory /path/to/downloads \
-     --tag v0.4.0-beta.1 --public-key /path/to/trusted-public.json
+     --tag v0.4.0-beta.2 --public-key /path/to/trusted-public.json
    ```
 
 The signed `release-manifest.json` binds the version, source commit, asset names,

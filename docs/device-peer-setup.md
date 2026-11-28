@@ -35,7 +35,7 @@ Rerunning the installer retains the saved destination and identity.
    with the external release public key.
 2. Extract the entire ZIP into a new folder.
 3. Open `Install-Syncslop.cmd`. Keep its companion files in the extracted folder.
-4. Choose a separate destination for Syncslop data.
+4. Choose how to use this laptop, then select a storage folder. For phone backups, choose **Receive and keep backups from my phone**. The laptop starts with an empty list of source folders.
 5. Open the local setup page after installation, choose a network, and pair the other device.
 
 The kit includes the pinned embedded Python runtime and its pinned TLS
@@ -115,7 +115,16 @@ local controller releases that request after recording its accepted response.
 If the new runtime fails its identity, engine readiness, health, or served-page check, the updater
 restores the previous source and starts it again.
 
-Use **Restore previous peer release** to return to the previous source version.
+On Android, open **More controls** and select **Restore previous release**.
+On a signed Windows install, run the following in PowerShell to restore the previous engine through the signed updater:
+
+```powershell
+$install = Join-Path $env:LOCALAPPDATA 'Syncslop'
+$active = Get-Content (Join-Path $install 'activation.json') -Raw | ConvertFrom-Json
+$updater = Join-Path $install 'peer_installer.py'
+& $active.python $updater --state-dir $install rollback
+```
+
 Device configuration, TLS keys, queue data, trash, and held approval records stay
 in place. Signed update versions increase. An explicit rollback does not lower
 the highest accepted update version.

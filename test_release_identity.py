@@ -31,7 +31,8 @@ class ReleaseIdentityTests(unittest.TestCase):
         value = json.loads(path.read_text())
         value['version'] = '0.4.0'
         path.write_text(json.dumps(value))
-        for name, old in [('pyproject.toml', '0.4.0b1'), ('android/AndroidManifest.xml', '0.4.0-beta.1')]:
+        for name, old in [('pyproject.toml', release['version'].replace('-beta.', 'b')),
+                          ('android/AndroidManifest.xml', release['version'])]:
             file = self.root / name
             file.write_text(file.read_text().replace(old, '0.4.0'))
         self.assertFalse(read_release(self.root, 'v0.4.0')['prerelease'])
