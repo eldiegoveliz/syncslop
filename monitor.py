@@ -23,10 +23,12 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from device_reports import DeviceReports, ReportError
+from clipboard_relay import ClipboardRelay
 from automation import Coordinator, AutomationError, value_digest
 from management import Management, ManagementError
 from web_sessions import WebSessions, SessionError
 from settings_changes import SettingsChanges
+from sync_status import sync_status
 from cloud import CloudError
 from device_manager import public_key
 
@@ -303,6 +305,8 @@ class Monitor:
         self.stopped = threading.Event()
         self.management_address = '127.0.0.1'
         self.devices = DeviceReports(report_root or self.work / 'monitor-state', addresses)
+        self.clipboard = ClipboardRelay()
+        self.sync_clients = {}
         self.sessions = WebSessions(self.devices)
         self.management = Management(self.devices.root)
         self.settings = SettingsChanges(self.management, self.work, self.queue)
@@ -310,7 +314,7 @@ class Monitor:
     def refresh(self):
         self.settings.start()
         problems = []
-        value = {'sampled_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        value = {'clipboard': self.clipboard.read(), 'sampled_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                  'sample_interval_seconds': self.interval}
         for name, read in (('queue', lambda: queue_status(self.queue)),
                            ('collections', lambda: collection_status(self.work)),
@@ -340,9 +344,12 @@ class Monitor:
 
     def read(self):
         with self.lock:
-            return {**self.snapshot, 'devices': self.devices.read(), 'management': self.management.read(),
-                    'first_sync': self.settings.initial_state(),
-                    'settings_change': self.settings.read()}
+            value = {**self.snapshot, 'devices': self.devices.read(), 'management': self.management.read(),
+                     'settings_change': self.settings.read()}
+        value['sync'] = sync_status(self.work, self.devices.root, value)
+        with self.lock:
+            value['sync_status_clients'] = dict(self.sync_clients)
+        return value
 
 
 def laptop_package(server, pairing):
@@ -491,6 +498,22 @@ def handler_for(monitor, html, host, downloads=None):
                     if set(value) != {'code'} or not isinstance(value['code'], str):
                         raise ReportError('Invalid setup code')
                     result = monitor.devices.redeem(value['code'], self.client_address[0])
+                elif path == '/api/sync-status':
+                    auth = self.headers.get('Authorization', '')
+                    if not auth.startswith('Bearer '):
+                        raise ReportError('Device credential required')
+                    device = monitor.devices.authenticate(auth[7:], self.client_address[0])
+                    if value:
+                        raise ReportError('Sync status request must be empty')
+                    result = monitor.read()['sync']
+                    with monitor.lock:
+                        monitor.sync_clients[device] = int(time.time())
+                elif path == '/api/clipboard':
+                    auth = self.headers.get('Authorization', '')
+                    if not auth.startswith('Bearer '):
+                        raise ReportError('Device credential required')
+                    device = monitor.devices.authenticate(auth[7:], self.client_address[0])
+                    result = monitor.clipboard.exchange(device, value)
                 elif path == '/api/report':
                     auth = self.headers.get('Authorization', '')
                     if not auth.startswith('Bearer ') or not 20 <= len(auth[7:]) <= 100:

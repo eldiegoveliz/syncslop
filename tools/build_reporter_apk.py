@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--keystore', type=Path, help='Existing external APK signing keystore; omit for an unsigned build')
     parser.add_argument('--password-file', type=Path, help='External keystore password file')
     parser.add_argument('--alias', default='syncslop')
+    parser.add_argument('--preserve-assets-from', type=Path, help='Keep all helper assets from an already signed APK for an app-only update')
     parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'dist/syncslop-reporter.apk')
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1]
@@ -66,6 +67,19 @@ def main():
             (assets / 'peer_release_key.json').write_text(json.dumps(peer_key))
         (assets / 'release_key.json').write_text(json.dumps(key))
         shutil.copy2(source / 'LICENSE', assets / 'LICENSE')
+        if args.preserve_assets_from:
+            run(build_tools / 'apksigner', 'verify', args.preserve_assets_from)
+            with zipfile.ZipFile(args.preserve_assets_from) as previous:
+                names = [name for name in previous.namelist() if name.startswith('assets/')]
+                if not names or len(names) != len(set(names)):
+                    raise ValueError('Invalid previous APK assets')
+                shutil.rmtree(assets)
+                assets.mkdir()
+                for name in names:
+                    relative = Path(name).relative_to('assets')
+                    if len(relative.parts) != 1 or previous.getinfo(name).file_size > 20 * 1024 * 1024:
+                        raise ValueError('Unexpected previous APK asset')
+                    (assets / relative).write_bytes(previous.read(name))
         run(build_tools / 'aapt2', 'compile', '--dir', source / 'android/res', '-o', work / 'resources.zip')
         run(build_tools / 'aapt2', 'link', '-o', work / 'unsigned.apk', '-I', android,
             '--manifest', source / 'android/AndroidManifest.xml', '-A', assets, work / 'resources.zip')

@@ -31,6 +31,28 @@ class AutomationError(Exception):
     pass
 
 
+class DirectoryRecovery(AutomationError):
+    def __init__(self, path, children):
+        self.path, self.children = path, children
+        super().__init__('Directory contents changed; reconciling children first')
+
+
+class PathsChanged(AutomationError):
+    def __init__(self, paths):
+        self.paths = sorted(set(paths))
+        super().__init__('Files are still changing; retrying these paths')
+
+
+def unstable_paths(result, requested):
+    if not isinstance(result, dict):
+        raise AutomationError('agent path inspection structure is invalid')
+    paths = result.get('unstable_paths', [])
+    if (not isinstance(paths, list) or any(not isinstance(path, str) for path in paths)
+            or not set(paths).issubset(requested)):
+        raise AutomationError('agent returned invalid changing paths')
+    return paths
+
+
 MAX_BATCH_BYTES = 600_000_000
 MAX_BATCH_FILES = 200
 MAX_DELETE_ENTRIES = 100
@@ -242,6 +264,10 @@ def snapshots_equal(left, right):
 def snapshot_from_inspection(baseline, device, result, requested):
     """Overlay exact inspected paths on a baseline without walking the collection."""
     validate_snapshot(baseline)
+    changing = unstable_paths(result, requested)
+    if changing:
+        raise PathsChanged(changing)
+    result = {key: value for key, value in result.items() if key != 'unstable_paths'}
     required = {"root", "paths", "entries", "policy", "hashing"}
     if not isinstance(result, dict) or set(result) != required:
         raise AutomationError("agent path inspection structure is invalid")
@@ -635,7 +661,8 @@ class Coordinator:
     def make_job(self, device, action, payload, lifetime=None):
         if device not in ("laptop", "phone"):
             raise AutomationError("device must be laptop or phone")
-        lifetime = min(self.timeout, 21600) if lifetime is None else lifetime
+        stage_limit = 60 if action == 'ping' else 180 if action == 'inspect-paths' else 900
+        lifetime = min(self.timeout, stage_limit) if lifetime is None else lifetime
         if lifetime < 1 or lifetime > 21600:
             raise AutomationError("job lifetime is invalid")
         now = int(time.time())
@@ -691,6 +718,24 @@ class Coordinator:
                 path.unlink(missing_ok=True)
                 (self.jobs / f"{job['id']}.json").unlink(missing_ok=True)
                 if not value["ok"]:
+                    recovery = value.get('recovery')
+                    if recovery is not None:
+                        if (job['action'] != 'apply-plan' or not isinstance(recovery, dict)
+                                or set(recovery) != {'kind', 'path', 'children'}
+                                or recovery['kind'] != 'directory-not-empty'):
+                            raise AutomationError('Invalid recovery detail')
+                        parent = valid_path(recovery['path'])
+                        planned = job['payload'].get('plan', {}).get('operations', [])
+                        if not any(x['path'] == parent and x['action'] == 'quarantine'
+                                   and x['destination_device'] == job['device']
+                                   and x['destination_kind'] == 'directory' for x in planned):
+                            raise AutomationError('Recovery path is outside the deletion plan')
+                        children = recovery['children']
+                        if (not isinstance(children, list) or len(children) > 200 or
+                                any(not isinstance(x, str) or valid_path(x) != x or
+                                    str(Path(x).parent) != parent for x in children)):
+                            raise AutomationError('Invalid recovery children')
+                        raise DirectoryRecovery(parent, sorted(set(children)))
                     raise AutomationError(
                         f"{job['device']} {job['action']} failed: {value.get('error', 'unknown error')}"
                     )
@@ -715,20 +760,35 @@ class Coordinator:
             requested = sorted({valid_path(path) for path in paths})
             if not requested or len(requested) > 200:
                 raise AutomationError("incremental cycle requires 1 to 200 paths")
-            results = self.request_both("inspect-paths", {"paths": requested})
-            policies = {
-                device: validate_policy(value.get("policy"), self.collection)
-                for device, value in results.items()
-            }
-            if policies["laptop"] != policies["phone"]:
-                raise AutomationError("device scan policies do not match")
-            snapshots = {
-                device: snapshot_from_inspection(
-                    baseline, device, value, requested
-                )
-                for device, value in results.items()
-            }
-            return snapshots, policies["laptop"]
+            known = {item['path'] for item in baseline['entries']}
+            inspect = set(requested)
+            for path in requested:
+                while '/' in path:
+                    path = path.rsplit('/', 1)[0]
+                    if path not in known:
+                        inspect.add(path)
+            # New files may arrive before their directory events. Inspect their
+            # unknown ancestors too, so mkdir operations are explicitly planned
+            # and revalidated instead of weakening the destination preconditions.
+            snapshots = {device: baseline for device in ('laptop', 'phone')}
+            policy = None
+            inspect = sorted(inspect)
+            for offset in range(0, len(inspect), 200):
+                batch = inspect[offset:offset+200]
+                results = self.request_both('inspect-paths', {'paths': batch})
+                changing = {path for result in results.values()
+                            for path in unstable_paths(result, batch)}
+                if changing:
+                    raise PathsChanged(changing)
+                policies = {device: validate_policy(value.get('policy'), self.collection)
+                            for device,value in results.items()}
+                if (policies['laptop'] != policies['phone'] or
+                        policy is not None and policies['laptop'] != policy):
+                    raise AutomationError('device scan policies do not match')
+                policy = policies['laptop']
+                snapshots = {device: snapshot_from_inspection(snapshots[device], device, value, batch)
+                             for device,value in results.items()}
+            return snapshots, policy
 
         scan_timeout = min(self.timeout, 900)
         jobs = {
@@ -1113,6 +1173,22 @@ class Coordinator:
         if deferred is not None:
             report["deferred"] = deferred
         atomic_json(run / "plan.json", plan)
+
+        if execute and not plan['operations']:
+            if not snapshots_equal(current['laptop'], current['phone']):
+                raise AutomationError('Empty plan has unequal device snapshots')
+            # The initial inspection is the verification for a no-change batch.
+            # No transfer, apply, or second scan is needed when nothing mutates.
+            atomic_json(self.baseline_path, current['laptop'])
+            report['summary'] = {**report['summary'], 'delete': 0}
+            report.update(status='converged', incremental=requested_paths is not None,
+                          verified={'paths': len(requested_paths) if requested_paths is not None else len(current['laptop']['entries']),
+                                    'files': 0, 'bytes': 0})
+            atomic_json(run / 'report.json', report)
+            prune_directories(self.runs, RUN_RETENTION)
+            if approved:
+                self.clear_pending_deletion()
+            return report
 
         if execute:
             report['trash_recovery'] = self.recover_deletions(plan, current)

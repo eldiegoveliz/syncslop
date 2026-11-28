@@ -21,6 +21,7 @@ from bridge_client import Client, ClientError
 from local_trash import LocalTrash
 from cloud import (
     CloudError,
+    DirectoryNotEmpty,
     Entry,
     State,
     apply_plan,
@@ -45,7 +46,7 @@ ACTIONS = {
     "send-trash-plan", "archive-plan",
 }
 MODES = {"read-only", "read-write", "direct", "test"}
-AGENT_VERSION = 22
+AGENT_VERSION = 25
 COMPLETED_JOB_LIMIT = 1000
 REJECTED_JOB_LIMIT = 100
 
@@ -736,28 +737,40 @@ class Agent:
 
         cache = FileHashCache(self.agent_db, load_all=False)
         entries = []
+        unstable = []
         for relative in paths:
-            target = local_path(self.root, relative)
-            before = safe_lstat(self.root, relative)
-            if before is None:
-                continue
-            if stat.S_ISLNK(before.st_mode) or not (
-                stat.S_ISREG(before.st_mode) or stat.S_ISDIR(before.st_mode)
-            ):
-                continue
-            if stat.S_ISDIR(before.st_mode):
-                entries.append(Entry(relative, "directory", 0, before.st_mtime_ns, None))
-                continue
-            sha256 = cache.lookup(relative, before)
-            after = before
-            if sha256 is None:
-                sha256, after = file_digest(target, before)
-                cache.remember(relative, after, sha256)
-            entries.append(Entry(
-                relative, "file", after.st_size, after.st_mtime_ns, sha256,
-            ))
+            for attempt in range(3):
+                self.check_root_identity()
+                target = local_path(self.root, relative)
+                before = safe_lstat(self.root, relative)
+                if before is None:
+                    break  # A confirmed absence is a deletion; a read error is not.
+                if stat.S_ISLNK(before.st_mode) or not (
+                    stat.S_ISREG(before.st_mode) or stat.S_ISDIR(before.st_mode)
+                ):
+                    raise AgentError(f"cannot sync non-regular path: {relative}")
+                if stat.S_ISDIR(before.st_mode):
+                    entries.append(Entry(relative, "directory", 0, before.st_mtime_ns, None))
+                    break
+                sha256 = cache.lookup(relative, before)
+                after = before
+                if sha256 is None:
+                    try:
+                        sha256, after = file_digest(target, before)
+                    except CloudError as error:
+                        if (not str(error).startswith('source changed while hashing:')
+                                and not isinstance(error.__cause__, FileNotFoundError)):
+                            raise
+                        if attempt == 2:
+                            unstable.append(relative)
+                        else:
+                            time.sleep(0.05 * (attempt + 1))
+                        continue
+                    cache.remember(relative, after, sha256)
+                entries.append(Entry(relative, "file", after.st_size, after.st_mtime_ns, sha256))
+                break
         cache.finish(prune=False)
-        return {
+        result = {
             "root": str(self.root),
             "paths": paths,
             "entries": [
@@ -773,6 +786,9 @@ class Agent:
                 "reused_hashes": cache.reused_hashes,
             },
         }
+        if unstable:
+            result['unstable_paths'] = unstable
+        return result
 
     def send_plan(self, plan):
         if self.mode == "read-only":
@@ -991,6 +1007,27 @@ class Agent:
             raise AgentError("mutate-test payload is invalid")
         return self.mutate_test(payload["operations"])
 
+    def recovery_detail(self, error):
+        if not isinstance(error, DirectoryNotEmpty):
+            return None
+        self.check_root_identity()
+        path = valid_path(error.path)
+        # Only list direct children of the failed, validated directory. Each
+        # child will undergo ordinary two-device inspection before any change.
+        target = local_path(self.root, path)
+        item = safe_lstat(self.root, path)
+        if item is None or not stat.S_ISDIR(item.st_mode):
+            return {'kind': 'directory-not-empty', 'path': path, 'children': []}
+        children = []
+        with os.scandir(target) as entries:
+            for entry in entries:
+                child = valid_path(path + '/' + entry.name)
+                if not is_excluded_path(child, self.excludes) and not entry.is_symlink():
+                    children.append(child)
+                    if len(children) == 200:
+                        break
+        return {'kind': 'directory-not-empty', 'path': path, 'children': sorted(children)}
+
     def process_once(self):
         if self.trash is not None:
             self.trash.cleanup()
@@ -1020,11 +1057,17 @@ class Agent:
                         "version": 1, "job_id": job["id"], "device": self.device,
                         "action": job["action"], "ok": False, "error": str(error),
                     }
-                except (AgentError, CloudError, ClientError, OSError, sqlite3.Error) as error:
+                except (CloudError, AgentError, ClientError, OSError, sqlite3.Error) as error:
                     response = {
                         "version": 1, "job_id": job["id"], "device": self.device,
                         "action": job["action"], "ok": False, "error": str(error),
                     }
+                    try:
+                        detail = self.recovery_detail(error)
+                        if detail is not None:
+                            response['recovery'] = detail
+                    except (OSError, CloudError, AgentError):
+                        pass  # Preserve the original failure if inspection also fails.
                 result_path = self.results / f"{job['id']}.json"
                 atomic_json(result_path, response)
                 self.client.send(
@@ -1701,6 +1744,12 @@ class MultiAgent:
                         "version": 1, "job_id": job["id"], "device": self.device,
                         "action": job["action"], "ok": False, "error": str(error),
                     }
+                    try:
+                        detail = handler.recovery_detail(error)
+                        if detail is not None:
+                            response['recovery'] = detail
+                    except (OSError, CloudError, AgentError):
+                        pass  # Preserve the original failure if inspection also fails.
                 result_path = self.results / f"{job['id']}.json"
                 atomic_json(result_path, response)
                 self.client.send(

@@ -7,21 +7,68 @@ import org.json.*;
 import java.util.concurrent.*;
 
 public class ReportService extends Service {
- private ScheduledExecutorService executor;
+ private ScheduledExecutorService executor,syncExecutor;
+ private static final SyncStatus.Feed syncFeed=new SyncStatus.Feed();
+ private final Handler syncHandler=new Handler(Looper.getMainLooper());
+ private volatile boolean stopping;
+ private String notificationKey;
+ private final Runnable refreshNotification=new Runnable(){public void run(){
+  if(stopping)return;
+  showSyncNotification();
+  syncHandler.postDelayed(this,5000);
+ }};
+ static SyncStatus currentSyncStatus(Context context){
+  SharedPreferences settings=prefs(context);
+  String token=settings.getString("token",null);
+  if(token==null||token.isEmpty())return SyncStatus.local("unknown","Connect to see sync status","Connect existing dashboard reporting to see sync progress. Standalone sync uses its local page.");
+  if(!settings.getBoolean("enabled",false))return SyncStatus.local("unknown","Sync status monitoring paused","Start reporting to resume status updates. Your sync worker may still be running.");
+  return syncFeed.current(settings.getString("server",""),token,System.currentTimeMillis(),SystemClock.elapsedRealtime());
+ }
+ private Notification syncNotification(SyncStatus status){
+  PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
+  PendingIntent sendClipboard=PendingIntent.getActivity(this,2,new Intent(this,ClipboardSendActivity.class),PendingIntent.FLAG_IMMUTABLE);
+  return new Notification.Builder(this,"reporting").setSmallIcon(android.R.drawable.stat_notify_sync)
+   .setContentTitle(status.notificationTitle()).setContentText(status.notificationText())
+   .setStyle(new Notification.BigTextStyle().bigText(status.notificationText()))
+   .setOnlyAlertOnce(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
+   .setProgress(0,0,"syncing".equals(status.state))
+   .setContentIntent(open).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_send,"Send clipboard",sendClipboard).build()).setOngoing(true).build();
+ }
+ private void showSyncNotification(){
+  SyncStatus status=currentSyncStatus(this);
+  String key=status.state+"\n"+status.notificationTitle()+"\n"+status.notificationText();
+  if(key.equals(notificationKey))return;
+  try{((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(1,syncNotification(status));notificationKey=key;}
+  catch(SecurityException ignored){} // Notification permission can be revoked while running.
+ }
+ private void pollSyncStatus(){
+  if(stopping)return;
+  SharedPreferences settings=prefs(this);
+  if(!settings.getBoolean("enabled",false))return;
+  String server=settings.getString("server",""),token=settings.getString("token",null);
+  if(token==null||token.isEmpty())return;
+  SyncStatus status=SyncStatus.fetch(server,token);
+  synchronized(syncFeed){if(!stopping)syncFeed.accept(server,token,status,SystemClock.elapsedRealtime());}
+  syncHandler.post(()->{if(!stopping)showSyncNotification();});
+ }
+ private ScheduledFuture<?> clipboardTask;
  private long previousCpu=-1, previousTime=-1;
  static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("reporter",MODE_PRIVATE);}
  @Override public void onCreate(){
   super.onCreate();
   NotificationManager manager=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-  manager.createNotificationChannel(new NotificationChannel("reporting","Resource reporting",NotificationManager.IMPORTANCE_LOW));
-  PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
-  Notification notification=new Notification.Builder(this,"reporting").setSmallIcon(android.R.drawable.stat_notify_sync)
-   .setContentTitle("Syncslop reporting is on").setContentText("Updates your private dashboard once a minute")
-   .setContentIntent(open).setOngoing(true).build();
+  manager.createNotificationChannel(new NotificationChannel("reporting","Sync status and reporting",NotificationManager.IMPORTANCE_LOW));
+  syncFeed.reset();
+  Notification notification=syncNotification(currentSyncStatus(this));
   if(Build.VERSION.SDK_INT>=34)startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
   else startForeground(1,notification);
+  clipboardTask=ClipboardSync.executor.scheduleWithFixedDelay(()->ClipboardSync.tick(this),0,2,TimeUnit.SECONDS);
   executor=Executors.newSingleThreadScheduledExecutor();
   executor.scheduleWithFixedDelay(()->sendReport(),0,60,TimeUnit.SECONDS);
+  // Reporting and Termux/update work must not delay status requests. Avoid catch-up bursts.
+  syncExecutor=Executors.newSingleThreadScheduledExecutor();
+  syncExecutor.scheduleWithFixedDelay(this::pollSyncStatus,0,30,TimeUnit.SECONDS);
+  syncHandler.post(refreshNotification);
  }
  private void sendReport(){
   String command=null;
@@ -82,5 +129,13 @@ public class ReportService extends Service {
  private String shortStatus(String value){if(value==null||value.isEmpty())return "No status available";return value.substring(0,Math.min(240,value.length()));}
  @Override public int onStartCommand(Intent i,int flags,int id){return START_STICKY;}
  @Override public IBinder onBind(Intent i){return null;}
- @Override public void onDestroy(){if(executor!=null)executor.shutdownNow();super.onDestroy();}
+ @Override public void onDestroy(){
+  synchronized(syncFeed){stopping=true;syncFeed.reset();}
+  syncHandler.removeCallbacksAndMessages(null);
+  if(syncExecutor!=null)syncExecutor.shutdownNow();
+  if(clipboardTask!=null)clipboardTask.cancel(false);
+  if(executor!=null)executor.shutdownNow();
+  stopForeground(STOP_FOREGROUND_REMOVE);
+  super.onDestroy();
+ }
 }

@@ -9,7 +9,7 @@ import sqlite3
 import time
 from pathlib import Path, PurePosixPath
 
-from automation import AutomationError, Coordinator, LocalTransport
+from automation import AutomationError, Coordinator, LocalTransport, MAX_BATCH_BYTES, PathsChanged, DirectoryRecovery
 from cloud import CloudError, valid_name, valid_path
 from queue_worker import Queue, QueueError
 
@@ -83,7 +83,7 @@ def validate_event(value, manifest, collections, now=None):
 
 
 class Scheduler:
-    def __init__(self, transport, work, collections, timeout=3600, controls=None):
+    def __init__(self, transport, work, collections, timeout=3600, controls=None, ignore_oversized=False, auto_approve_deletions=()):
         self.transport = transport
         self.work = Path(work)
         self.collections = tuple(dict.fromkeys(
@@ -91,6 +91,10 @@ class Scheduler:
         ))
         if not self.collections:
             raise SchedulerError("at least one collection is required")
+        self.auto_approve_deletions = set(auto_approve_deletions)
+        if not self.auto_approve_deletions.issubset(self.collections):
+            raise SchedulerError('Deletion policy names an unknown collection')
+        self.ignore_oversized = ignore_oversized
         self.timeout = timeout
         self.controls = Path(controls) if controls is not None else self.work / 'monitor-state'
         self.pause_identity, self.paused = None, []
@@ -102,7 +106,11 @@ class Scheduler:
         self.db.execute("PRAGMA synchronous=FULL")
         with self.db:
             self.db.executescript(
-                """CREATE TABLE IF NOT EXISTS pending_paths (
+                """CREATE TABLE IF NOT EXISTS ignored_large_files (
+                       collection TEXT NOT NULL, path TEXT NOT NULL, ignored_at INTEGER NOT NULL,
+                       PRIMARY KEY(collection,path)
+                   );
+                   CREATE TABLE IF NOT EXISTS pending_paths (
                        collection TEXT NOT NULL,
                        path TEXT NOT NULL,
                        action TEXT NOT NULL DEFAULT 'upsert'
@@ -116,6 +124,16 @@ class Scheduler:
                        collection TEXT PRIMARY KEY,
                        step INTEGER NOT NULL DEFAULT 0
                    );
+                   CREATE TABLE IF NOT EXISTS path_failures (
+                       collection TEXT NOT NULL, path TEXT NOT NULL,
+                       attempts INTEGER NOT NULL, kind TEXT NOT NULL,
+                       updated_at REAL NOT NULL, PRIMARY KEY(collection,path)
+                   );
+                   CREATE TABLE IF NOT EXISTS sync_progress (
+                       collection TEXT PRIMARY KEY, state TEXT NOT NULL,
+                       updated_at REAL NOT NULL, last_success_at REAL,
+                       last_error TEXT
+                   );
                    CREATE TABLE IF NOT EXISTS rejected_events (
                        id TEXT PRIMARY KEY,
                        reason TEXT NOT NULL,
@@ -123,14 +141,107 @@ class Scheduler:
                    );"""
             )
 
+    def progress(self, collection, state, error=None, success=False):
+        now = time.time()
+        with self.db:
+            self.db.execute(
+                """INSERT INTO sync_progress VALUES (?,?,?,?,?)
+                   ON CONFLICT(collection) DO UPDATE SET state=excluded.state,
+                   updated_at=excluded.updated_at,
+                   last_success_at=COALESCE(excluded.last_success_at,last_success_at),
+                   last_error=excluded.last_error""",
+                (collection, state, now, now if success else None, error))
+
+    def failed_paths(self, collection, paths, kind='retrying'):
+        # A failed batch is retried one path at a time, so a bad file cannot
+        # repeatedly hold otherwise healthy members of that batch hostage.
+        now = time.time()
+        with self.db:
+            for path in paths:
+                self.db.execute(
+                    """INSERT INTO path_failures VALUES (?,?,1,?,?)
+                       ON CONFLICT(collection,path) DO UPDATE SET
+                       attempts=attempts+1,kind=excluded.kind,updated_at=excluded.updated_at""",
+                    (collection, path, kind, now))
+                attempts = self.db.execute(
+                    'SELECT attempts FROM path_failures WHERE collection=? AND path=?',
+                    (collection, path)).fetchone()[0]
+                delay = min(900, 5 * 2 ** min(attempts - 1, 8))
+                self.db.execute('UPDATE pending_paths SET ready_at=? WHERE collection=? AND path=?',
+                                (now + delay, collection, path))
+        self.progress(collection, 'retrying', kind)
+
+    def connection_recovered(self, collection):
+        # Contact failure is not evidence of a damaged file. A verified batch
+        # from both devices makes old connection-only isolation unnecessary.
+        with self.db:
+            self.db.execute("""UPDATE pending_paths SET ready_at=MIN(ready_at,?)
+                WHERE collection=? AND path IN (SELECT path FROM path_failures
+                WHERE collection=? AND kind='connection')""",(time.time(),collection,collection))
+            self.db.execute("DELETE FROM path_failures WHERE collection=? AND kind='connection'",(collection,))
+
+    def recover_failure(self, collection, paths, error):
+        if isinstance(error, DirectoryRecovery):
+            # Only the named parent failed. Other batch paths can be rechecked
+            # normally, and newly discovered children get ordinary sync rules.
+            Coordinator(self.transport, self.work, collection, self.timeout).clear_pending_deletion()
+            self.failed_paths(collection, [error.path], 'directory')
+            self.schedule_paths(collection, error.children, time.time())
+        elif isinstance(error, PathsChanged):
+            self.failed_paths(collection, error.paths, 'changing')
+        else:
+            text = str(error).lower()
+            kind = ('space' if 'no space left' in text else
+                    'permission' if 'permission denied' in text else
+                    'connection' if 'timed out' in text or 'connection' in text else 'retrying')
+            if kind == 'connection':
+                self.delay_paths(collection, paths, 30)
+                self.progress(collection, 'retrying', 'connection')
+                return
+            # Legacy agents report these verified path failures as text. Match
+            # only an exact requested path; never infer paths from arbitrary errors.
+            markers=('destination changed since scan: ', 'destination changed during apply: ',
+                     'source changed since scan: ', 'source changed while hashing: ')
+            for marker in markers:
+                if marker in str(error):
+                    path=str(error).split(marker,1)[1]
+                    if path in paths:
+                        self.failed_paths(collection,[path],'changing')
+                        return
+            self.failed_paths(collection, paths, kind)
+
     def close(self):
         self.db.close()
+
+    def ignored(self, collection):
+        return {row[0] for row in self.db.execute(
+            'SELECT path FROM ignored_large_files WHERE collection=?', (collection,))}
+
+    @staticmethod
+    def excluded_by_large_file(path, action, ignored):
+        return any(path == old or path.startswith(old + '/') or
+                   (action == 'delete' and old.startswith(path + '/')) for old in ignored)
+
+    def ignore_large_paths(self, collection, paths):
+        paths = sorted({valid_path(path) for path in paths})
+        with self.db:
+            self.db.executemany('INSERT OR IGNORE INTO ignored_large_files VALUES (?,?,?)',
+                               ((collection, path, int(time.time())) for path in paths))
+            # Keep enclosing directories when they contain an ignored file.
+            remove = [path for path, action in self.db.execute(
+                'SELECT path,action FROM pending_paths WHERE collection=?', (collection,))
+                if self.excluded_by_large_file(path, action, paths)]
+            self.db.executemany('DELETE FROM pending_paths WHERE collection=? AND path=?',
+                               ((collection, path) for path in remove))
+        return {'status': 'partial', 'summary': {}, 'ignored_large_files': paths,
+                'verified': {'paths': 0}, 'reason': 'excluded above 600 MB; local files preserved'}
 
     def schedule_paths(self, collection, paths, ready_at):
         collection = valid_name(collection, "collection")
         if collection not in self.collections:
             raise SchedulerError("unknown collection")
         changes = {}
+        ignored = self.ignored(collection)
         for item in paths:
             if isinstance(item, str):
                 path, action = valid_path(item), "upsert"
@@ -140,7 +251,8 @@ class Scheduler:
                     raise SchedulerError("pending path action is invalid")
             else:
                 raise SchedulerError("pending path is invalid")
-            changes[path] = action
+            if not self.excluded_by_large_file(path, action, ignored):
+                changes[path] = action
         with self.db:
             self.db.executemany(
                 """INSERT INTO pending_paths (collection,path,action,ready_at)
@@ -199,21 +311,45 @@ class Scheduler:
         ).fetchone()[0]
         if delete_count > 100:
             limit = 200
-        return [
-            row[0] for row in self.db.execute(
-                """SELECT path FROM pending_paths
-                   WHERE collection=? AND ready_at<=?
-                   ORDER BY
-                     CASE action WHEN 'delete' THEN 0 ELSE 1 END,
-                     (length(path)-length(replace(path,'/',''))) DESC,
-                     ready_at,path
-                   LIMIT ?""",
-                (collection, now, limit),
-            )
-        ]
+        # A parent inspection can produce a deletion regardless of its event
+        # label. Finish every queued descendant first, including delayed ones.
+        parents = set()
+        for (path,) in self.db.execute(
+            "SELECT path FROM pending_paths WHERE collection=?", (collection,)
+        ):
+            while '/' in path:
+                path = path.rsplit('/', 1)[0]
+                parents.add(path)
+        failures = {r[0]:(r[1],r[2]) for r in self.db.execute(
+            'SELECT path,attempts,kind FROM path_failures WHERE collection=?', (collection,))}
+        selected, retries = [], []
+        for (path,) in self.db.execute(
+            """SELECT path FROM pending_paths
+               WHERE collection=? AND ready_at<=?
+               ORDER BY
+                 CASE action WHEN 'delete' THEN 0 ELSE 1 END,
+                 (length(path)-length(replace(path,'/',''))) DESC,
+                 ready_at,path""",
+            (collection, now),
+        ):
+            if path not in parents:
+                if path in failures:
+                    retries.append(path)
+                elif len(selected) < limit:
+                    selected.append(path)
+        if retries and (not selected or step % 5 == 0):
+            first=retries[0]
+            if failures[first][0]==1 and failures[first][1] in ('retrying','connection'):
+                # One failed batch does not implicate every member. Recheck it
+                # together once; recurring unknown failures isolate individually.
+                return [p for p in retries if failures[p]==failures[first]][:limit]
+            return retries[:1]
+        return selected
 
     def complete_paths(self, collection, paths):
         with self.db:
+            self.db.executemany('DELETE FROM path_failures WHERE collection=? AND path=?',
+                                ((collection, path) for path in paths))
             self.db.executemany(
                 "DELETE FROM pending_paths WHERE collection=? AND path=?",
                 ((collection, path) for path in paths),
@@ -225,13 +361,18 @@ class Scheduler:
             if remaining:
                 self.db.execute(
                     """INSERT INTO batch_state (collection,step) VALUES (?,1)
-                       ON CONFLICT(collection) DO UPDATE SET step=MIN(step+1,3)""",
+                       ON CONFLICT(collection) DO UPDATE SET step=step+1""",
                     (collection,),
                 )
             else:
                 self.db.execute(
                     "DELETE FROM batch_state WHERE collection=?", (collection,)
                 )
+
+    def delay_paths(self, collection, paths, seconds):
+        with self.db:
+            self.db.executemany('UPDATE pending_paths SET ready_at=? WHERE collection=? AND path=?',
+                                ((time.time() + seconds, collection, path) for path in paths))
 
     def delay(self, collection, seconds):
         ready_at = time.time() + seconds
@@ -282,12 +423,44 @@ class Scheduler:
         return changed
 
     def cycle(self, collection, paths=None):
+        self.progress(collection, 'syncing')
+        report = self._cycle(collection, paths)
+        if report['status'] == 'converged':
+            self.connection_recovered(collection)
+            self.progress(collection, 'syncing', success=True)
+        else:
+            state = 'attention' if report['status'] in ('blocked', 'approval-required', 'approval-expired') else 'syncing'
+            self.progress(collection, state, report['status'] if state == 'attention' else None)
+        return report
+
+    def _cycle(self, collection, paths=None):
         coordinator = Coordinator(
             self.transport, self.work, collection, self.timeout
         )
-        return coordinator.cycle(
-            execute=True, confirm=collection, paths=paths,
-        )
+        if self.ignore_oversized and paths:
+            baseline_path = self.work / 'collections' / collection / 'baseline.snapshot.json'
+            if baseline_path.exists():
+                baseline = json.loads(baseline_path.read_bytes())
+                large = [item['path'] for item in baseline['entries']
+                         if item['kind'] == 'file' and item['size'] > MAX_BATCH_BYTES
+                         and item['path'] in paths]
+                if large:
+                    return self.ignore_large_paths(collection, large)
+        report = coordinator.cycle(execute=True, confirm=collection, paths=paths)
+        if (collection in self.auto_approve_deletions and
+                report['status'] in ('approval-required', 'approval-expired')):
+            coordinator.approve_deletions(report['plan_id'], report['plan_id'],
+                                         expected_hash=report.get('plan_sha256'))
+            # Revalidate the exact inspected batch before returning to queue
+            # selection. Rescheduling could otherwise pick different paths and
+            # invalidate an unchanged, already-authorized deletion forever.
+            report = coordinator.cycle(execute=True, confirm=collection, paths=paths)
+            report = {**report, 'deletion_policy': 'user-authorized'}
+        blocked = report.get('blocked', {})
+        if (self.ignore_oversized and report['status'] == 'blocked' and
+                blocked.get('reason') == 'file exceeds the safe VPS batch size'):
+            return self.ignore_large_paths(collection, blocked['paths'])
+        return report
 
 
 def main():
@@ -297,6 +470,8 @@ def main():
     parser.add_argument("--queue", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument('--controls', type=Path)
+    parser.add_argument('--auto-approve-deletions', action='append', default=[], metavar='COLLECTION', help='Explicit user policy: approve deletion batches for this collection; still revalidate and retain trash')
+    parser.add_argument('--ignore-oversized', action='store_true', help='Persistently exclude paths exceeding 600 MB; keep local copies')
     parser.add_argument("--collection", action="append", dest="collections")
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--interval", type=float, default=0.5)
@@ -323,7 +498,7 @@ def main():
     try:
         scheduler = Scheduler(
             LocalTransport(Queue(args.queue)), args.work,
-            args.collections, args.timeout, args.controls,
+            args.collections, args.timeout, args.controls, args.ignore_oversized, args.auto_approve_deletions,
         )
         while True:
             scheduler.receive_events(0 if args.command == "once" else args.debounce)
@@ -343,23 +518,23 @@ def main():
                         "summary": report["summary"],
                         "deletion_guard": report.get("deletion_guard"),
                         "verified": report.get("verified"),
+                        "ignored_large_files": report.get("ignored_large_files", []),
                     }, sort_keys=True), flush=True)
                     delay = report_delay(report["status"])
                     if report["status"] == "converged":
                         scheduler.complete_paths(collection, paths)
                     elif delay is None:
-                        scheduler.delay(collection, 300)
+                        scheduler.failed_paths(collection, paths, 'blocked')
                     else:
-                        scheduler.delay(collection, delay)
+                        scheduler.delay_paths(collection, paths, delay)
                 except (
                     AutomationError, CloudError, QueueError, OSError,
                     sqlite3.Error,
                 ) as error:
-                    scheduler.delay(collection, retry_delay(error))
+                    scheduler.recover_failure(collection, paths, error)
                     print(json.dumps({
-                        "status": "retrying",
-                        "collection": collection,
-                        "error": str(error),
+                        "status": "retrying", "collection": collection,
+                        "error": str(error), "paths": len(paths),
                     }, sort_keys=True), flush=True)
             if args.command == "once":
                 print(json.dumps({

@@ -27,7 +27,7 @@ RUNTIME = (
     'cloud.py', 'bridge_client.py', 'device_agent.py', 'queue_worker.py',
     'scheduler.py', 'automation.py', 'local_trash.py', 'device_manager.py',
     'reporter.py', 'resource_report.py', 'device_reports.py', 'web_sessions.py',
-    'management.py', 'settings_changes.py', 'monitor.py', 'monitor.html', 'management_ui.js',
+    'management.py', 'settings_changes.py', 'clipboard_relay.py', 'sync_status.py', 'monitor.py', 'monitor.html', 'management_ui.js',
     'LICENSE', 'NOTICE',
 )
 COMPANION = ('device_agent.py', 'cloud.py', 'bridge_client.py', 'local_trash.py',

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import uuid
@@ -65,12 +66,19 @@ class Client:
         self.key = Path(key).expanduser()
         if not self.key.is_file():
             raise ClientError(f"private key not found: {self.key}")
+        self.temporary_root = Path.home().resolve() / '.local/state/syncslop-transfer'
+        self.temporary_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        item = self.temporary_root.lstat()
+        if (self.temporary_root.resolve() != self.temporary_root or not stat.S_ISDIR(item.st_mode)
+                or item.st_uid != os.getuid()):
+            raise ClientError('transfer work directory must be private and owned by this user')
+        self.temporary_root.chmod(0o700)
         identity = f"{os.getuid()}\0{self.host}\0{self.user}\0{self.key.resolve()}"
         token = hashlib.sha256(identity.encode()).hexdigest()[:16]
-        self.control_path = Path(tempfile.gettempdir()) / f"bridge-{token}.sock"
+        self.control_path = self.temporary_root / f"bridge-{token}.sock"
 
     def sftp(self, commands):
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as batch:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=self.temporary_root) as batch:
             batch.write("\n".join(commands) + "\n")
             batch_path = batch.name
         try:
@@ -99,7 +107,7 @@ class Client:
         self.upload_json_batch([(value, remote_part, remote_final)])
 
     def replace_json(self, value, remote_part, remote_final):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=self.temporary_root) as temporary:
             local = Path(temporary) / "value.json"
             local.write_text(
                 json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n",
@@ -113,7 +121,7 @@ class Client:
 
     def upload_json_batch(self, entries):
         commands = []
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=self.temporary_root) as temporary:
             temporary = Path(temporary)
             for number, (value, remote_part, remote_final) in enumerate(entries):
                 local = temporary / f"{number}.json"
@@ -149,7 +157,7 @@ class Client:
 
     def upload_batch(self, entries):
         commands = []
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=self.temporary_root) as temporary:
             temporary = Path(temporary)
             for manifest, file in entries:
                 transfer_id = manifest["id"]
@@ -260,7 +268,7 @@ class Client:
     def fetch_inventory(self, device):
         if not DEVICE_RE.fullmatch(device):
             raise ClientError("device name is invalid")
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=self.temporary_root) as temporary:
             local = Path(temporary) / "inventory.json"
             remote = f"/queue/incoming/{device}.inventory.json"
             self.sftp([f"get {quote(remote)} {quote(local)}"])
@@ -476,7 +484,7 @@ class Client:
     def fetch_index(self, device):
         if not DEVICE_RE.fullmatch(device):
             raise ClientError("device name is invalid")
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=self.temporary_root) as temporary:
             local = Path(temporary) / "index.json"
             self.sftp([f"get {quote(f'/queue/outgoing/{device}/index.json')} {quote(local)}"])
             if local.stat().st_size > 1024 * 1024:

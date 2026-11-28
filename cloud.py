@@ -2,6 +2,7 @@
 """Collection scanner, three-way planner, and guarded local plan applier."""
 
 import argparse
+import errno
 import fnmatch
 import hashlib
 import json
@@ -23,6 +24,12 @@ SNAPSHOT_FILE_LIMIT = 128 * 1024 * 1024
 
 class CloudError(Exception):
     pass
+
+
+class DirectoryNotEmpty(CloudError):
+    def __init__(self, path):
+        self.path = valid_path(path)
+        super().__init__("non-empty directory needs child reconciliation: " + self.path)
 
 
 @dataclass(frozen=True)
@@ -973,15 +980,20 @@ def execute_apply(plan, root, staging, quarantine, tasks, delete_mode="quarantin
                 ):
                     raise CloudError(f"destination changed during apply: {path}")
                 if trash is not None:
-                    trash.retain(target, plan['id'], path, item['destination_sha256'],
-                                 'sync-deletion', move=True, kind=current.kind)
+                    try:
+                        trash.retain(target, plan['id'], path, item['destination_sha256'],
+                                     'sync-deletion', move=True, kind=current.kind)
+                    except OSError as error:
+                        if current.kind == 'directory' and error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                            raise DirectoryNotEmpty(path) from error
+                        raise
                 elif current.kind == "directory":
                     try:
                         target.rmdir()
                     except OSError as error:
-                        raise CloudError(
-                            f"refusing to delete non-empty directory: {path}"
-                        ) from error
+                        if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                            raise DirectoryNotEmpty(path) from error
+                        raise
                 else:
                     target.unlink()
                 fsync_directory(target.parent)
