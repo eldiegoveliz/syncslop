@@ -22,7 +22,6 @@ import android.view.animation.PathInterpolator;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -73,14 +72,18 @@ final class PeerScreen {
             navigation.addView(back, new LinearLayout.LayoutParams(-2, -2));
         }
         navigation.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
-        navigation.addView(settingsIcon(), new LinearLayout.LayoutParams(dp(48), dp(48)));
-        add(content, navigation, 0);
+        if (navigation.getChildCount() > 1) add(content, navigation, 0);
         TextView title = text(screenTitle(screen), 37, colors.ink, true);
         title.setLetterSpacing(-.035f);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         add(content, title, 13);
 
-        if ("choice".equals(screen)) {
+        if ("settings".equals(screen)) {
+            if (activity.settingsLayout.getParent() instanceof LinearLayout) {
+                ((LinearLayout) activity.settingsLayout.getParent()).removeView(activity.settingsLayout);
+            }
+            add(content, activity.settingsLayout, 10);
+        } else if ("choice".equals(screen)) {
             modeChoice();
         } else if ("install".equals(screen)) {
             install();
@@ -102,10 +105,11 @@ final class PeerScreen {
     }
 
     static boolean isRoot(String screen) {
-        return "home".equals(screen) || "folders".equals(screen) || "devices".equals(screen);
+        return "home".equals(screen) || "folders".equals(screen) || "devices".equals(screen) || "settings".equals(screen);
     }
 
     static String screenTitle(String screen) {
+        if ("settings".equals(screen)) return "Settings";
         if ("folders".equals(screen)) return "Folders";
         if ("devices".equals(screen)) return "Devices";
         if ("install".equals(screen)) return "This phone";
@@ -116,14 +120,6 @@ final class PeerScreen {
     static LinearLayout column(MainActivity activity) {
         LinearLayout view = new LinearLayout(activity);
         view.setOrientation(LinearLayout.VERTICAL);
-        return view;
-    }
-
-    static ScrollView createScroll(MainActivity activity) {
-        ScrollView view = new ScrollView(activity);
-        view.setBackgroundColor(activity.appearance.paper);
-        view.setFillViewport(true);
-        applyInsets(view);
         return view;
     }
 
@@ -204,16 +200,6 @@ final class PeerScreen {
         return copy;
     }
 
-    private ImageButton settingsIcon() {
-        ImageButton settings = new ImageButton(activity);
-        settings.setImageDrawable(icon(activity, "settings_gear", colors.accent));
-        settings.setContentDescription("Settings");
-        settings.setTooltipText("Settings");
-        settings.setBackground(ripple(activity, null, 24));
-        settings.setOnClickListener(v -> activity.showSettings());
-        return settings;
-    }
-
     private static Drawable icon(MainActivity activity, String name, int color) {
         int resource = activity.getResources().getIdentifier(name, "drawable", activity.getPackageName());
         Drawable drawable = activity.getDrawable(resource).mutate();
@@ -241,7 +227,7 @@ final class PeerScreen {
         Dock next = previousDock == null ? new Dock(activity) : previousDock;
         if (next.getParent() instanceof FrameLayout) ((FrameLayout) next.getParent()).removeView(next);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
-                Math.min(dp(310), contentWidth() - dp(34)), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                Math.min(dp(352), contentWidth() - dp(28)), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         position.bottomMargin = dp(12);
         root.addView(next, position);
         next.select(screen);
@@ -249,7 +235,7 @@ final class PeerScreen {
     }
 
     static final class Dock extends FrameLayout {
-        private final String[] destinations = {"home", "folders", "devices"};
+        private final String[] destinations = {"home", "folders", "devices", "settings"};
         private final LinearLayout[] tabs = new LinearLayout[destinations.length];
         private final ImageView[] icons = new ImageView[destinations.length];
         private final TextView[] labels = new TextView[destinations.length];
@@ -278,6 +264,7 @@ final class PeerScreen {
             addTab(0, "tab_overview");
             addTab(1, "tab_folders");
             addTab(2, "tab_devices");
+            addTab(3, "settings_gear");
         }
 
         private void addTab(int index, String iconName) {
@@ -432,65 +419,105 @@ final class PeerScreen {
         enabled(primary, !busy);
     }
 
-    private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known) {
-        String signature = stored + "|" + installed + known + prefs.getBoolean("peer_guide_pending", false);
+    private void section(String title) {
+        add(rows, text(title, 13, colors.muted, true), 18);
+    }
+
+    private void info(String title, String body) {
+        new android.app.AlertDialog.Builder(activity).setTitle(title).setMessage(body)
+                .setPositiveButton("Done", null).show();
+    }
+
+    private void folderRows(JSONArray folders, boolean existing, boolean ready) {
+        for (int i = 0; folders != null && i < folders.length(); i++) {
+            JSONObject folder = folders.optJSONObject(i);
+            if (folder == null) continue;
+            String name = folder.optString("name", "Folder");
+            String status = ready ? folder.optString("state", "") : "Last known";
+            String body = existing ? (ready ? folder.optString("detail", status) : "Waiting for a fresh status.")
+                    : ("vault".equals(folder.optString("mode")) ? "Vault backup" : "Full sync")
+                            + (status.isEmpty() ? "" : "\n" + status)
+                            + (ready && folder.optInt("scanned", 0) > 0 ? "\n"
+                               + folder.optInt("scanned") + " entries checked on this phone" : "");
+            rows.addView(actionRow(activity, name, status, () -> info(name, body)));
+        }
+    }
+
+    private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known, JSONObject existing) {
+        String signature = stored + "|" + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing;
         if (signature.equals(renderedData)) return;
         renderedData = signature;
         rows.removeAllViews();
         primary = refresh = null;
-        if (!installed) {
-            rows.addView(actionRow(activity, "Set up this phone", "", () -> activity.showPeerScreen("install")));
-            return;
-        }
-        if (known && data.optBoolean("storage_blocked")) {
-            primary = actionRow(activity, "Storage controls", "", () -> activity.openDevicePage(""));
-            primary.setTextColor(colors.accent);
-            rows.addView(primary);
-            return;
-        }
+        JSONArray existingFolders = existing == null ? null : existing.optJSONArray("folders");
+        boolean existingReady = existing != null && existing.optBoolean("ready");
+        JSONArray folders = data.optJSONArray("folders"), devices = data.optJSONArray("devices");
+        boolean storage = data.optBoolean("storage_blocked"), stopped = data.optBoolean("stopped");
+        NativePeerControls controls = activity.nativeControls();
 
-        JSONArray folders = known ? data.optJSONArray("folders") : null;
-        JSONArray devices = known ? data.optJSONArray("devices") : null;
         if ("home".equals(screen)) {
-            rows.addView(actionRow(activity, "Folders", folders == null ? "" : String.valueOf(data.optInt("folder_count")),
+            int count = existingFolders == null ? data.optInt("folder_count", -1) : existingFolders.length();
+            rows.addView(actionRow(activity, "Folders", count < 0 ? "" : String.valueOf(count),
                     () -> activity.showPeerScreen("folders")));
-            rows.addView(actionRow(activity, "Devices", devices == null ? "" : data.optInt("device_count") + " paired",
-                    () -> activity.showPeerScreen("devices")));
-            boolean guide = prefs.getBoolean("peer_guide_pending", false);
-            boolean connect = devices != null && devices.length() == 0;
-            primary = actionRow(activity, guide ? "Continue setup" : connect ? "Connect a computer" : "Open device controls", "",
-                    guide || !connect ? activity::openFromHome : () -> activity.openDevicePage("devices"));
-            rows.addView(primary);
+            rows.addView(actionRow(activity, "Devices", "", () -> activity.showPeerScreen("devices")));
+            if (installed && (storage || stopped) && existing != null) section("Direct device sync");
         } else if ("folders".equals(screen)) {
-            for (int i = 0; folders != null && i < folders.length(); i++) {
-                JSONObject folder = folders.optJSONObject(i);
-                if (folder == null) continue;
-                String name = folder.optString("name", "Folder");
-                rows.addView(actionRow(activity, name, folder.optString("state"), () -> activity.openFolder(name)));
+            if (existing != null) {
+                if (existingFolders != null) folderRows(existingFolders, true, existingReady);
+                else add(rows, text("Checking your existing folders…", 15, colors.muted, false), 0);
+                if (installed) section("Direct device sync");
             }
-            primary = actionRow(activity, "Manage folders", "", () -> activity.openDevicePage("folders"));
-            rows.addView(primary);
-        } else {
+            folderRows(folders, false, known);
+        } else if ("devices".equals(screen)) {
+            if (existing != null) {
+                String connection = existingReady ? (existing.optBoolean("laptop") ? "Online" : "Offline") : "Status unavailable";
+                rows.addView(actionRow(activity, "Laptop", connection, () -> info("Laptop", connection)));
+                if (installed) section("Direct device sync");
+            }
             for (int i = 0; devices != null && i < devices.length(); i++) {
                 JSONObject device = devices.optJSONObject(i);
                 if (device == null) continue;
-                rows.addView(actionRow(activity, device.optString("name", "Device"), device.optString("state"),
-                        () -> activity.openDevicePage("devices")));
+                String name = device.optString("name", "Device");
+                String state = known ? device.optString("state") : "Status unavailable";
+                int applied = device.optInt("applied");
+                rows.addView(actionRow(activity, name, state, () -> info(name, applied > 0 && known
+                        ? state + "\n" + applied + " changes received and applied on this phone" : state)));
             }
-            primary = actionRow(activity, devices != null && devices.length() == 0 ? "Connect a computer" : "Manage devices",
-                    "", () -> activity.openDevicePage("devices"));
+        }
+
+        if (!installed) {
+            if (existing == null || "devices".equals(screen)) {
+                rows.addView(actionRow(activity, existing == null ? "Set up this phone" : "Set up direct device sync",
+                        "", () -> activity.showPeerScreen("choice")));
+            }
+            return;
+        }
+        if (storage || stopped) {
+            primary = actionRow(activity, storage ? "Retry storage" : "Start sync", "",
+                    () -> controls.run("retry", new JSONObject()));
+        } else if ("folders".equals(screen)) {
+            if (known && data.optBoolean("can_add_folder")) {
+                primary = actionRow(activity, "Choose a folder", "", controls::addFolder);
+            } else if (known && existing == null) {
+                primary = actionRow(activity, "Update sync engine to add folders", "", activity::showUpdates);
+            }
+        } else if ("devices".equals(screen)) {
+            primary = actionRow(activity, "Connect a computer", "", () -> controls.pairing(data.optBoolean("needs_network")));
+        } else if (existing == null || prefs.getBoolean("peer_guide_pending", false)) {
+            boolean needsComputer = devices == null || devices.length() == 0;
+            primary = actionRow(activity, needsComputer ? "Connect a computer" : "See your folders", "",
+                    () -> activity.showPeerScreen(needsComputer ? "devices" : "folders"));
+        }
+        if (primary != null) {
+            primary.setTextColor(colors.accent);
             rows.addView(primary);
         }
         refresh = actionRow(activity, "Refresh status", "", () -> activity.checkPeerStatus(true));
-        refresh.setTextColor(colors.accent);
-        rows.addView(refresh);
-        if ("home".equals(screen) && !prefs.getBoolean("peer_guide_pending", false)) {
-            rows.addView(actionRow(activity, "Setup guide", "", () -> activity.showPeerScreen("choice")));
-        }
+        if (existing == null || !"home".equals(screen)) rows.addView(refresh);
     }
 
     void refresh() {
-        if ("choice".equals(screen)) return;
+        if ("choice".equals(screen) || "settings".equals(screen)) return;
         boolean installed = prefs.getBoolean("peer_enabled", false);
         boolean busy = activity.peerBusy();
         String action = activity.activePeerAction();
@@ -506,6 +533,7 @@ final class PeerScreen {
         long checked = prefs.getLong("peer_overview_at", 0);
         boolean failed = prefs.getBoolean("peer_overview_failed", false);
         boolean stale = checked > 0 && System.currentTimeMillis() - checked > 90000;
+        JSONObject existing = activity.existingSync();
         if (headline != null) {
             String status = data.optString("title", "Checking this phone…");
             String explanation = data.optString("detail");
@@ -525,19 +553,23 @@ final class PeerScreen {
             } else if (stale) {
                 explanation = "Last known status. Refresh for an update.";
             }
+            if (existing != null) {
+                status = existing.optString("title", "Checking sync…");
+                explanation = existing.optString("detail");
+                attention = existing.optBoolean("attention");
+            }
             label(headline, status);
             label(detail, explanation);
             headline.setTextColor(attention ? colors.attention : colors.ink);
         }
         String checkedAt = checked == 0 ? "" : "Checked " + DateFormat.getTimeFormat(activity).format(new Date(checked));
         String feedback = "";
-        if ("open".equals(action) || activity.openQueued()) feedback = "Opening device controls…";
-        else if ("status".equals(action)) feedback = "Checking status…";
-        else if (prefs.getBoolean("peer_open_failed", false)) feedback = "Couldn’t open device controls. Try again.";
-        else if (failed && headline == null) feedback = "Status unavailable. Refresh to check again.";
-        label(note, feedback.isEmpty() ? checkedAt : feedback);
-        snapshotRows(stored, data, installed, !failed && checked > 0);
-        if (primary != null) enabled(primary, !activity.openQueued() && (!busy || "status".equals(action)));
-        if (refresh != null) enabled(refresh, !busy && !activity.openQueued());
+        if (activity.nativeControls().pending()) feedback = "Working…";
+        else if ("status".equals(action) && existing == null) feedback = "Checking status…";
+        else if (failed && existing == null) feedback = "Can’t reach the sync engine.";
+        label(note, feedback.isEmpty() && existing == null ? checkedAt : feedback);
+        snapshotRows(stored, data, installed, !failed && !stale && checked > 0, existing);
+        if (primary != null) enabled(primary, !activity.nativeControls().pending());
+        if (refresh != null) enabled(refresh, !busy);
     }
 }

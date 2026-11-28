@@ -34,7 +34,7 @@ ACTIONS = {'sync.pause', 'sync.resume', 'trash.restore', 'trash.purge',
            'network.invite', 'network.join', 'network.approve',
            'pairing.create', 'pairing.import', 'pairing.confirm', 'settings.save'}
 ACTIONS.update({'updates.check', 'updates.install', 'updates.stage'})
-ACTIONS.add('sync.retry')
+ACTIONS.update({'sync.retry', 'folders.add'})
 ACTIONS.update({'archive.restore', 'archive.purge', 'archive.verify'})
 
 
@@ -481,6 +481,7 @@ class PeerApplication:
             'progress': {}, 'trash': [], 'conflicts': [], 'held_deletions': [], 'paused': {}}
         value.update(self.health())
         value.update({'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None,
+            'native_folder_add': True,
             'device_name': self.config.get('device_name') or __import__('socket').gethostname(),
             'syncslop_root': self.config['syncslop_root'],
             'collections': [{**{k: v for k, v in collection.items() if k in ('id', 'root', 'excludes', 'archive_targets')},

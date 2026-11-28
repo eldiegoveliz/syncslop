@@ -1169,45 +1169,55 @@ def android_overview(value):
     paused = value.get('paused', {})
     paused_ids = {name for name, enabled in paused.items() if enabled} if isinstance(paused, dict) else set(paused)
     folder_rows, device_rows = [], []
-    if value.get('running') and value.get('engine_ready') is not False:
+    if value.get('running'):
+        unavailable = value.get('engine_ready') is False
         for folder in folders[:64]:
             name = folder['id']
             phase = progress.get(name, {}).get('phase')
-            state = ('Paused' if name in paused_ids else 'Needs attention' if phase == 'blocked'
+            state = ('Waiting for storage' if unavailable else 'Paused' if name in paused_ids else 'Needs attention' if phase == 'blocked'
                      else 'Preparing' if phase in ('scanning', 'not-scanned')
                      else 'Choose a vault' if folder.get('mode') == 'vault' and not folder.get('archive_targets')
                      else '')
-            folder_rows.append({'name': name, 'state': state})
+            reads = progress.get(name, {})
+            folder_rows.append({'name': name, 'state': state, 'mode': folder.get('mode', 'sync'),
+                                'scanned': reads.get('scanned', 0),
+                                'targets': len(folder.get('archive_targets', []))})
         for peer_id, peer in list(peers.items())[:64]:
             name = ''.join(c for c in (peer.get('name') or '')[:80] if c.isprintable()).strip()
             pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
-            state = ('Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
-            device_rows.append({'name': name or 'Paired device', 'state': state})
+            state = ('Status unavailable' if unavailable else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
+            device_rows.append({'id': peer_id, 'name': name or 'Paired device', 'state': state,
+                                'applied': peer.get('applied', 0)})
 
     def status(title, detail, tone='neutral'):
         result = {'title': title, 'detail': detail, 'tone': tone}
-        if value.get('running') and value.get('engine_ready') is not False:
+        if value.get('running'):
             result.update(folders=folder_rows, devices=device_rows, folder_count=len(folders), device_count=len(peers))
+        if value.get('native_folder_add') is True:
+            result['can_add_folder'] = True
+        endpoint = urllib.parse.urlsplit(value.get('peer_url') or '')
+        if endpoint.hostname in ('127.0.0.1', '::1', 'localhost'):
+            result['needs_network'] = True
         return result
 
     if not value.get('running'):
-        return status('Sync is stopped', 'Open device controls to start Syncslop.', 'attention')
+        return {**status('Sync is stopped', 'Start sync to check your folders.', 'attention'), 'stopped': True}
     if value.get('engine_ready') is False:
-        return {**status('Waiting for phone storage', 'Sync is paused. Open Storage controls to check the saved folder.', 'attention'),
+        return {**status('Waiting for phone storage', 'Reconnect the saved folder, then retry.', 'attention'),
                 'storage_blocked': True}
     if value.get('held_deletion_count') or value.get('conflict_count'):
-        return status('Review changes', 'Open Trash & conflicts to review deletions or file versions.', 'attention')
+        return status('Review changes', 'Sync has changes that need review.', 'attention')
     if (value.get('runtime_error') or value.get('local_errors') or value.get('archive_discovery_unavailable_count')
             or any(item.get('phase') == 'blocked' for item in progress.values())):
         return status('Some files need attention',
-                      'Open device controls for details. Keep originals until their backups are confirmed.', 'attention')
+                      'Check your folders before removing originals.', 'attention')
 
     if not peers:
         return status('Connect another device', 'Pair with the device that will sync files or keep backups.')
     if any(folder.get('mode') == 'vault' and not folder.get('archive_targets') for folder in folders):
         return status('Choose a backup destination', 'Open Folders to choose the device that will keep copies.')
     if folders and all(folder.get('id') in paused_ids for folder in folders):
-        return status('Sync is paused', 'Open device controls to resume sending files.')
+        return status('Sync is paused', 'Check your folders for paused sync.')
     if any(item.get('phase') in ('scanning', 'not-scanned') for item in progress.values()):
         return status('Preparing your folders', 'Syncslop is checking files before it can send them.')
 
@@ -1218,30 +1228,71 @@ def android_overview(value):
                       'Check that the other device is awake, connected, and running Syncslop.', 'attention')
     if archive_wait or sync_wait:
         return status('Files still waiting',
-                      f'{sync_wait} sync changes and {archive_wait} backups pending. Open device controls for details.')
+                      f'{sync_wait} sync changes and {archive_wait} backups pending.')
     archived = value.get('archive_archived_count', 0)
     if archived and archived == value.get('archive_captured_count'):
         return status('Backups confirmed',
-                      f'{archived} backed-up versions have receipts from every selected vault. See Archives for individual files.',
+                      f'{archived} backed-up versions confirmed by every selected vault.',
                       'ready')
     if any(folder.get('mode') == 'vault' for folder in folders):
-        return status('Ready to back up', 'Check Archives for the first confirmed copy.')
+        return status('Ready to back up', 'Waiting for a confirmed copy.')
     if any(peer.get('unshared_collections') for peer in peers.values()):
         return status('Match your folders', 'Open Folders to see what needs to be added on the other device.')
     if not folders:
-        return status('Connected', 'Choose which files to share or use Archives to receive backups.')
-    return status('No sync changes waiting', 'Open device controls to check folders or backup receipts.', 'ready')
+        return status('Connected', 'Choose the folders you want to share.')
+    return status('No sync changes waiting', '', 'ready')
+
+
+def _android_control(state, manifest, request):
+    operations = {'retry': 'sync.retry', 'network': 'network.apply', 'invite': 'pairing.create', 'join': 'pairing.import',
+                  'confirm': 'pairing.confirm', 'folder': 'folders.add'}
+    operation = request.get('operation')
+    identifier = request.get('request_id')
+    if not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{32}', identifier):
+        raise InstallError('Invalid local control request ID')
+    if operation != 'poll':
+        args = request.get('args', {})
+        fields = {'retry': set(), 'network': set(), 'invite': set(), 'join': {'code'}, 'confirm': {'code'},
+                  'folder': {'id', 'root', 'mode', 'archive_targets'}}
+        if operation not in operations or not isinstance(args, dict) or set(args) != fields[operation]:
+            raise InstallError('Unsupported Android control')
+        if operation == 'retry' and not _app(state, manifest, 'status').get('running'):
+            control(state, 'start')
+        if operation == 'folder' and not _local(state, manifest, '/api/status').get('native_folder_add'):
+            return {'state': 'failed', 'message': 'Update the sync engine to add folders here.'}
+        if operation == 'network':
+            args = {'choice': 'existing', 'local_network': True}
+        _local(state, manifest, '/api/actions', {'id': identifier, 'action': operations[operation], 'args': args})
+    deadline = time.monotonic() + 4
+    while True:
+        job = _local(state, manifest, '/api/jobs/' + identifier)
+        status = job['state']
+        if status in ('done', 'failed'):
+            result = job.get('result', {})
+            if status == 'failed':
+                # Do not forward exceptions, local paths or pairing material.
+                return {'state': status, 'message': {
+                    'network': 'Join Wi-Fi, then try again.',
+                    'invite': 'Check your connection and try again.',
+                    'join': 'Check the invitation code and try again.',
+                    'confirm': 'Check the reply code and try again.',
+                    'folder': 'Check that the folder is accessible and separate from your other sync folders.',
+                }.get(operation, 'The operation couldn’t finish. Try again.')}
+            return {'state': status, **{key: result[key] for key in ('code', 'reply', 'expires', 'engine_ready') if key in result}}
+        if time.monotonic() >= deadline:
+            return {'state': 'pending'}
+        time.sleep(.15)
 
 
 def android_action(request, *, trusted_public_key, home=None, bundle_path=None, metadata_path=None):
     """Typed APK/Termux boundary. The returned browser URL is transient local IPC."""
-    if not isinstance(request, dict) or set(request) - {'action', 'bundle_url', 'metadata_url', 'data_root', 'startup', 'request_id'}:
+    if not isinstance(request, dict) or set(request) - {'action', 'bundle_url', 'metadata_url', 'data_root', 'startup', 'request_id', 'operation', 'args'}:
         raise InstallError('Unsupported Android peer request fields')
     action = request.get('action')
     if 'startup' in request and type(request['startup']) is not bool:
         raise InstallError('Android startup choice must be boolean')
     if action not in ('bootstrap', 'start', 'stop', 'status', 'open', 'check_update', 'update', 'rollback',
-                      'bundle_status', 'bundle_update', 'resume_update'):
+                      'bundle_status', 'bundle_update', 'resume_update', 'native'):
         raise InstallError('Unsupported Android peer action')
     home = _plain(home or Path.home())
     config = InstallConfig(home=home, platform='termux', startup=request.get('startup', True), open_browser=False)
@@ -1270,6 +1321,8 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
     manifest = _manifest(state)
     if manifest['trusted_key'] != key:
         raise InstallError('APK release trust does not match the installed peer')
+    if action == 'native':
+        return _android_control(state, manifest, request)
     if action == 'resume_update':
         identifier = request.get('request_id')
         if not (_request_dir(state, identifier) / 'request.json').exists():

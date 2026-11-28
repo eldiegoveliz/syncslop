@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -306,6 +307,14 @@ class SetupController:
         return {'saved': True, '_reload': True}
 
     def execute(self, action, args):
+        if action == 'folders.add':
+            folder = dict(args)
+            root = Path(folder['root'])
+            if not root.is_absolute() or not root.is_dir() or not os.access(root, os.R_OK | os.W_OK | os.X_OK):
+                raise ValueError('Allow storage access for the sync engine or choose a different folder.')
+            if folder.get('mode') == 'vault' and not folder.get('archive_targets'):
+                raise ValueError('Choose the computer that will keep the backup.')
+            return self.settings({'collections': [*self.config['collections'], folder]})
         if action == 'pairing.create':
             return self.create_pairing()
         if action == 'pairing.import':

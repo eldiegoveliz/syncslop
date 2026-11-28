@@ -91,12 +91,12 @@ public final class VerifyPeerTermux {
    callback(c,"bootstrap","{\"action\":\"bootstrap\",\"peer_result\":{\"running\":true}}");
    require(Boolean.TRUE.equals(c.values.get("peer_enabled")),"enabled standalone");legacy(c);
    require(c.values.get("peer_status").toString().contains("Return"),"background return instruction");
-   String ticket="http://127.0.0.1:12345/#ticket="+new String(new char[64]).replace('\0','a');
-   String report=new JSONObject().put("peer_result",new JSONObject().put("action","open_local_page").put("url",ticket)).toString();
-   callback(c,"open",report);require(!new JSONObject(c.values).toString().contains(ticket),"ticket persistence");
-   MainActivity activity=new MainActivity();PeerTermuxResult.foreground=new WeakReference<>(activity);callback(c,"open",report);
-   require(ticket.equals(activity.opened),"foreground local page");PeerTermuxResult.foreground=new WeakReference<>(null);
-   callback(c,"open",report.replace("http://127.0.0.1:12345/","https://external.invalid/"));require(!new JSONObject(c.values).toString().contains("external.invalid"),"external URL");
+   String jobID=new String(new char[32]).replace('\0','a');
+   PeerTermuxAccess.send(c,"native","retry",jobID,new JSONObject());handoff(c,"native");
+   JSONObject nativePayload=new JSONObject((String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN"));
+   require(nativePayload.getJSONObject("request").getString("request_id").equals(jobID),"native durable request");
+   callback(c,"native",new JSONObject().put("action","native").put("peer_result",new JSONObject().put("state","pending")).toString());
+   require(new JSONObject(c.values.get("peer_native_receipt").toString()).getString("state").equals("pending"),"native receipt survives background");legacy(c);
    callback(c,"bootstrap","{\"peer_error\":\"PermissionError\",\"peer_reason\":\"storage_permission\"}");
    require(c.values.get("peer_status").toString().contains("storage permission"),"permission guidance");legacy(c);
    callback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_reason","setup")
@@ -321,11 +321,26 @@ def verify(args, root):
         invoke('handoff', 'status', program, stdin)
         overview = execute()['peer_result']
         assert overview['title'] == 'Connect another device', overview
-        assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices'}
+        assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices',
+                                 'can_add_folder', 'needs_network'}
         assert overview['folder_count'] == 1 and overview['device_count'] == 0
         assert overview['folders'][0]['name'] == config['collections'][0]['id']
-        assert set(overview['folders'][0]) == {'name', 'state'}
+        assert set(overview['folders'][0]) == {'name', 'state', 'mode', 'scanned', 'targets'}
         assert str(home) not in json.dumps(overview)
+        selected = home / 'Phone photos'
+        selected.mkdir()
+        cmd = {'action': 'native', 'operation': 'folder', 'request_id': 'a' * 32,
+               'args': {'id': 'photos', 'root': str(selected), 'mode': 'sync', 'archive_targets': []}}
+        outcome = installer.android_action(cmd, home=home, trusted_public_key=public)
+        assert outcome == {'state': 'done'}, outcome
+        folders = installer._read(state / 'device.json')['collections']
+        assert [folder['id'] for folder in folders] == ['files', 'photos']
+        assert folders[0]['root'] == config['collections'][0]['root']
+        result = installer.android_action({'action': 'native', 'operation': 'retry', 'request_id': 'b' * 32},
+                                          home=home, trusted_public_key=public)
+        assert result == {'state': 'done', 'engine_ready': True}
+        assert installer.android_action({**cmd, 'operation': 'poll'}, home=home, trusted_public_key=public) == outcome
+        summary['native_add_and_retry_without_browser'] = True
         invoke('handoff', 'open', program, stdin)
         opened = execute()['peer_result']
         assert opened['action'] == 'open_local_page'

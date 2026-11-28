@@ -22,12 +22,16 @@ final class PeerTermuxAccess {
  // Termux puts the OpenSSL executable in openssl-tool; openssl is the library.
  static final String PREPARE = "if [ ! -x /data/data/com.termux/files/usr/bin/python ] || [ ! -x /data/data/com.termux/files/usr/bin/openssl ]; then /data/data/com.termux/files/usr/bin/pkg install -y python openssl-tool || exit $?; fi; test -x /data/data/com.termux/files/usr/bin/python && test -x /data/data/com.termux/files/usr/bin/openssl";
  static synchronized void send(Context context,String action) throws Exception {
-  if(!action.matches("prepare|bootstrap|start|stop|status|open|check_update|update|rollback|bundle_status|bundle_update|resume_update|prerequisites"))throw new IOException("Unsupported peer action");
+  send(context,action,null,null,null);
+ }
+ static synchronized void send(Context context,String action,String operation,String requestId,JSONObject args) throws Exception {
+  if(!action.matches("prepare|bootstrap|start|stop|status|open|check_update|update|rollback|bundle_status|bundle_update|resume_update|prerequisites|native"))throw new IOException("Unsupported peer action");
   if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)throw new IOException("Enable Termux access first");
   if(!supported(context.getPackageManager().getPackageInfo("com.termux",0).versionName))throw new IOException("Install Termux 0.109 or newer");
   SharedPreferences prefs=ReportService.prefs(context);
   if(System.currentTimeMillis()<prefs.getLong("peer_running_until",0))return;
   JSONObject request=new JSONObject();request.put("action",action);
+  if(action.equals("native"))request.put("operation",operation).put("request_id",requestId).put("args",args);
   String metadata=prefs.getString("peer_metadata_url","").trim(),data=prefs.getString("peer_data_root","").trim();
   if(!metadata.isEmpty()&&(action.equals("bootstrap")||action.equals("check_update")||action.equals("update")))request.put("metadata_url",metadata);
   if(action.equals("bootstrap")&&!data.isEmpty())request.put("data_root",data);
@@ -59,13 +63,13 @@ final class PeerTermuxAccess {
    command.putExtra("com.termux.RUN_COMMAND_STDIN",stdin);
   }
   Intent resultIntent=new Intent(context,PeerTermuxResult.class);resultIntent.putExtra("peer_action",action);
-  PendingIntent result=PendingIntent.getBroadcast(context,73+java.util.Arrays.asList("prepare","bootstrap","start","stop","status","open","check_update","update","rollback","bundle_status","bundle_update","resume_update","prerequisites").indexOf(action),resultIntent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
+  PendingIntent result=PendingIntent.getBroadcast(context,73+java.util.Arrays.asList("prepare","bootstrap","start","stop","status","open","check_update","update","rollback","bundle_status","bundle_update","resume_update","prerequisites","native").indexOf(action),resultIntent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
   command.putExtra("com.termux.RUN_COMMAND_BACKGROUND",true);
   command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT",result);
   SharedPreferences.Editor pending=prefs.edit()
       .putLong("peer_running_until",System.currentTimeMillis()+120000)
       .putString("peer_active_action",action);
-  if(!action.equals("status"))pending.putString("peer_status",action.equals("prepare")?"Preparing standalone sync…":"Sync "+action+" requested");
+  if(!action.equals("status")&&!action.equals("native"))pending.putString("peer_status",action.equals("prepare")?"Preparing standalone sync…":"Sync "+action+" requested");
   pending.apply();
   try{context.startService(command);}catch(Exception error){prefs.edit().putLong("peer_running_until",0).apply();throw error;}
  }

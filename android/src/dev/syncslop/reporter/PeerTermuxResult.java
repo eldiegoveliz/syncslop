@@ -12,8 +12,19 @@ public class PeerTermuxResult extends BroadcastReceiver {
   String requested=intent.getStringExtra("peer_action");
   boolean overview="status".equals(requested);
   SharedPreferences.Editor completed=prefs.edit().putLong("peer_running_until",0).remove("peer_active_action");
-  if("open".equals(requested))completed.putBoolean("peer_open_failed",true);
   completed.apply();
+  if("native".equals(requested)){
+   JSONObject result=null;
+   try{
+    String output=value.getString("stdout","");
+    if(value.getInt("exitCode",-1)==0&&value.getInt("err",-1)==-1&&output.length()<32768){
+     JSONObject report=new JSONObject(output);
+     if("native".equals(report.optString("action")))result=report.optJSONObject("peer_result");
+    }
+   }catch(Exception ignored){}
+   prefs.edit().putString("peer_native_receipt",result==null?"{}":result.toString()).apply();
+   return;
+  }
   try{
    if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){
     if(overview){prefs.edit().putBoolean("peer_overview_failed",true).apply();return;}
@@ -51,6 +62,9 @@ public class PeerTermuxResult extends BroadcastReceiver {
     JSONObject safe=new JSONObject().put("title",result.getString("title"))
         .put("detail",result.getString("detail")).put("tone",result.getString("tone"));
     if(result.optBoolean("storage_blocked"))safe.put("storage_blocked",true);
+    if(result.optBoolean("stopped"))safe.put("stopped",true);
+    if(result.optBoolean("can_add_folder"))safe.put("can_add_folder",true);
+    if(result.optBoolean("needs_network"))safe.put("needs_network",true);
     if(result.has("folders"))safe.put("folders",result.getJSONArray("folders")).put("folder_count",result.getInt("folder_count"));
     if(result.has("devices"))safe.put("devices",result.getJSONArray("devices")).put("device_count",result.getInt("device_count"));
     prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false)
@@ -80,15 +94,6 @@ public class PeerTermuxResult extends BroadcastReceiver {
     prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).apply();
     // Existing reporter settings/services and worker state are independent.
     prefs.edit().putString("peer_status","Phone ready. Return to Syncslop to continue setup.").apply();return;
-   }
-   if("open_local_page".equals(result.optString("action"))){
-    String url=result.getString("url");
-    if(!url.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/?#ticket=[a-f0-9]{64}"))throw new IllegalArgumentException();
-    MainActivity activity=foreground.get();
-    prefs.edit().putBoolean("peer_open_failed",false).apply();
-    if(activity!=null)activity.runOnUiThread(()->activity.openPeerPage(url));
-    else prefs.edit().putString("peer_status","Return to Syncslop and tap Open device controls.").apply();
-    return; // Browser tickets are never saved in preferences or logs.
    }
    String status="Peer operation finished";
    if(result.has("running"))status=result.optBoolean("running")?"Standalone peer running":"Standalone peer stopped";
