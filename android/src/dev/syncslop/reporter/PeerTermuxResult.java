@@ -50,6 +50,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
     // The installer projects the snapshot to display labels and counts.
     JSONObject safe=new JSONObject().put("title",result.getString("title"))
         .put("detail",result.getString("detail")).put("tone",result.getString("tone"));
+    if(result.optBoolean("storage_blocked"))safe.put("storage_blocked",true);
     if(result.has("folders"))safe.put("folders",result.getJSONArray("folders")).put("folder_count",result.getInt("folder_count"));
     if(result.has("devices"))safe.put("devices",result.getJSONArray("devices")).put("device_count",result.getInt("device_count"));
     prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false)

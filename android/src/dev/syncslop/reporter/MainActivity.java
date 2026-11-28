@@ -201,15 +201,17 @@ public class MainActivity extends Activity {
   peerScreen=null;
   screen="settings";
   setContentView(settingsScreen);
+  PeerScreen.reveal(settingsScreen.getChildAt(0),6);
  }
 
- void showPeerScreen(String destination){showPeerScreen(destination,false);}
-
- void showPeerScreen(String destination,boolean animateTab){
+ void showPeerScreen(String destination){
+  boolean animate=!destination.equals(screen);
+  PeerScreen.Dock dock=peerScreen==null?null:peerScreen.dock;
   if("settings".equals(screen))savePeerOptions();
   screen=destination;
-  peerScreen=new PeerScreen(this,destination,animateTab);
+  peerScreen=new PeerScreen(this,destination,dock);
   setContentView(peerScreen.root);
+  if(animate)peerScreen.revealContent();
  }
 
  void chooseMode(String mode){

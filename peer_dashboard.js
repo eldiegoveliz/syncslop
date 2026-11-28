@@ -22,7 +22,7 @@ function button(text,handler,className='secondary'){const value=node('button',te
 function unconfiguredVaults(status){return (status.collections||[]).filter(folder=>folder.mode==='vault'&&!folder.archive_targets?.length);}
 function peerError(id,peer,status){return peer.error||status.errors?.[id];}
 function renderPeers(status){
-  const root=$('#peers'),entries=Object.entries(status.peers||{});if(!entries.length)return empty(root,'No other devices paired yet.');root.replaceChildren();
+  const root=$('#peers'),entries=Object.entries(status.peers||{});if(!entries.length)return empty(root,status.engine_ready===false?'Device list is unavailable until storage comes back.':'No other devices paired yet.');root.replaceChildren();
   for(const [id,peer]of entries){
     const backups=status.archive_targets_pending?.[id]||0,error=peerError(id,peer,status),unshared=peer.unshared_collections||[];
     const waiting=peer.waiting||peer.pending||backups||error||unshared.length;

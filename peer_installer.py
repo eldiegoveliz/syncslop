@@ -1193,7 +1193,8 @@ def android_overview(value):
     if not value.get('running'):
         return status('Sync is stopped', 'Open device controls to start Syncslop.', 'attention')
     if value.get('engine_ready') is False:
-        return status('Waiting for phone storage', 'Reconnect storage or check folder access.', 'attention')
+        return {**status('Waiting for phone storage', 'Sync is paused. Open Storage controls to check the saved folder.', 'attention'),
+                'storage_blocked': True}
     if value.get('held_deletion_count') or value.get('conflict_count'):
         return status('Review changes', 'Open Trash & conflicts to review deletions or file versions.', 'attention')
     if (value.get('runtime_error') or value.get('local_errors') or value.get('archive_discovery_unavailable_count')

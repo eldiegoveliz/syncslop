@@ -1,6 +1,5 @@
 package dev.syncslop.reporter;
 
-import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -20,8 +19,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.animation.PathInterpolator;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -35,18 +37,20 @@ import java.util.Date;
 
 final class PeerScreen {
     private static final int CONTENT_WIDTH = 544;
+    private static final PathInterpolator EASE_OUT = new PathInterpolator(.23f, 1f, .32f, 1f);
     private final MainActivity activity;
     private final AppAppearance colors;
     private final SharedPreferences prefs;
     private final String screen;
     private final LinearLayout content;
     final FrameLayout root;
+    final Dock dock;
     private TextView headline, detail, note;
     private LinearLayout rows;
     private Button primary, refresh;
     private String renderedData;
 
-    PeerScreen(MainActivity activity, String screen, boolean animateTab) {
+    PeerScreen(MainActivity activity, String screen, Dock previousDock) {
         this.activity = activity;
         this.screen = screen;
         colors = activity.appearance;
@@ -69,9 +73,7 @@ final class PeerScreen {
             navigation.addView(back, new LinearLayout.LayoutParams(-2, -2));
         }
         navigation.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
-        Button settings = actionRow(activity, "Settings", "", activity::showSettings);
-        settings.setTextColor(colors.accent);
-        navigation.addView(settings, new LinearLayout.LayoutParams(-2, -2));
+        navigation.addView(settingsIcon(), new LinearLayout.LayoutParams(dp(48), dp(48)));
         add(content, navigation, 0);
         TextView title = text(screenTitle(screen), 37, colors.ink, true);
         title.setLetterSpacing(-.035f);
@@ -94,8 +96,8 @@ final class PeerScreen {
             add(content, note, 9);
             rows = column(activity);
             add(content, rows, 10);
-            addDock(animateTab);
         }
+        dock = isRoot(screen) ? addDock(previousDock) : null;
         refresh();
     }
 
@@ -202,49 +204,162 @@ final class PeerScreen {
         return copy;
     }
 
-    private void addDock(boolean animate) {
-        LinearLayout dock = new LinearLayout(activity);
-        dock.setPadding(dp(5), dp(5), dp(5), dp(5));
-        GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xf0000000 | (colors.glassTop & 0x00ffffff),
-                          0xe0000000 | (colors.glassBottom & 0x00ffffff)});
-        glass.setCornerRadius(dp(40));
-        glass.setStroke(dp(1), colors.glassEdge);
-        dock.setBackground(glass);
-        dock.setElevation(dp(6));
+    private ImageButton settingsIcon() {
+        ImageButton settings = new ImageButton(activity);
+        settings.setImageDrawable(icon(activity, "settings_gear", colors.accent));
+        settings.setContentDescription("Settings");
+        settings.setTooltipText("Settings");
+        settings.setBackground(ripple(activity, null, 24));
+        settings.setOnClickListener(v -> activity.showSettings());
+        return settings;
+    }
+
+    private static Drawable icon(MainActivity activity, String name, int color) {
+        int resource = activity.getResources().getIdentifier(name, "drawable", activity.getPackageName());
+        Drawable drawable = activity.getDrawable(resource).mutate();
+        drawable.setTint(color);
+        return drawable;
+    }
+
+    static void reveal(View view, int offsetDp) {
+        view.animate().cancel();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+            return;
+        }
+        view.setAlpha(.72f);
+        view.setTranslationY(offsetDp * view.getResources().getDisplayMetrics().density);
+        view.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(EASE_OUT).start();
+    }
+
+    void revealContent() {
+        reveal(content, 6);
+    }
+
+    private Dock addDock(Dock previousDock) {
+        Dock next = previousDock == null ? new Dock(activity) : previousDock;
+        if (next.getParent() instanceof FrameLayout) ((FrameLayout) next.getParent()).removeView(next);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
                 Math.min(dp(310), contentWidth() - dp(34)), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         position.bottomMargin = dp(12);
-        root.addView(dock, position);
-        dockTab(dock, "home", "tab_overview", animate);
-        dockTab(dock, "folders", "tab_folders", animate);
-        dockTab(dock, "devices", "tab_devices", animate);
+        root.addView(next, position);
+        next.select(screen);
+        return next;
     }
 
-    private void dockTab(LinearLayout dock, String destination, String iconName, boolean animate) {
-        boolean selected = screen.equals(destination);
-        Button tab = actionRow(activity, screenTitle(destination), "",
-                () -> { if (!selected) activity.showPeerScreen(destination, true); });
-        tab.setSelected(selected);
-        tab.setTextSize(12);
-        tab.setTextColor(selected ? colors.accent : colors.muted);
-        tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(2), dp(5), dp(2), dp(2));
-        Drawable icon = activity.getDrawable(activity.getResources().getIdentifier(iconName, "drawable", activity.getPackageName()));
-        if (icon != null) {
-            icon = icon.mutate();
-            icon.setTint(selected ? colors.accent : colors.muted);
-            tab.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null);
+    static final class Dock extends FrameLayout {
+        private final String[] destinations = {"home", "folders", "devices"};
+        private final LinearLayout[] tabs = new LinearLayout[destinations.length];
+        private final ImageView[] icons = new ImageView[destinations.length];
+        private final TextView[] labels = new TextView[destinations.length];
+        private final MainActivity activity;
+        private final LinearLayout strip;
+        private final GradientDrawable selection;
+        private ValueAnimator transition;
+        private float left, right;
+        private int selected = -1;
+
+        Dock(MainActivity activity) {
+            super(activity);
+            this.activity = activity;
+            AppAppearance colors = activity.appearance;
+            GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xf0000000 | (colors.glassTop & 0x00ffffff),
+                              0xe0000000 | (colors.glassBottom & 0x00ffffff)});
+            glass.setCornerRadius(dp(activity, 40));
+            glass.setStroke(dp(activity, 1), colors.glassEdge);
+            setBackground(glass);
+            setPadding(dp(activity, 5), dp(activity, 5), dp(activity, 5), dp(activity, 5));
+            setElevation(dp(activity, 6));
+            selection = shape(0x28000000 | (colors.accent & 0x00ffffff), dp(activity, 29));
+            strip = new LinearLayout(activity);
+            addView(strip, new FrameLayout.LayoutParams(-1, -2));
+            addTab(0, "tab_overview");
+            addTab(1, "tab_folders");
+            addTab(2, "tab_devices");
         }
-        GradientDrawable selection = selected
-                ? shape(0x28000000 | (colors.accent & 0x00ffffff), dp(29)) : null;
-        tab.setBackground(ripple(activity, selection, 29));
-        dock.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
-        if (selection != null && animate && ValueAnimator.areAnimatorsEnabled()) {
-            ObjectAnimator transition = ObjectAnimator.ofInt(selection, "alpha", 90, 255);
-            transition.setDuration(150);
-            transition.setInterpolator(new PathInterpolator(.23f, 1f, .32f, 1f));
+
+        private void addTab(int index, String iconName) {
+            String destination = destinations[index];
+            String title = screenTitle(destination);
+            LinearLayout tab = column(activity);
+            tab.setMinimumHeight(dp(activity, 52));
+            tab.setPadding(dp(activity, 3), dp(activity, 4), dp(activity, 3), dp(activity, 4));
+            tab.setGravity(Gravity.CENTER);
+            tab.setBackground(ripple(activity, null, 29));
+            tab.setFocusable(true);
+            tab.setContentDescription(title);
+            tab.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Button.class.getName());
+                }
+            });
+            tab.setOnClickListener(v -> { if (selected != index) activity.showPeerScreen(destination); });
+            strip.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
+            tabs[index] = tab;
+
+            ImageView image = new ImageView(activity);
+            image.setImageDrawable(icon(activity, iconName, activity.appearance.muted));
+            image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tab.addView(image, new LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24)));
+            icons[index] = image;
+
+            TextView label = new TextView(activity);
+            label.setText(title);
+            label.setTextSize(11);
+            label.setTextColor(activity.appearance.accent);
+            label.setGravity(Gravity.CENTER);
+            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tab.addView(label, new LinearLayout.LayoutParams(-2, -2));
+            labels[index] = label;
+        }
+
+        void select(String destination) {
+            int previous = selected;
+            for (int i = 0; i < destinations.length; i++) {
+                boolean active = destinations[i].equals(destination);
+                if (active) selected = i;
+                tabs[i].setSelected(active);
+                icons[i].getDrawable().setTint(active ? activity.appearance.accent : activity.appearance.muted);
+                labels[i].setVisibility(active ? View.VISIBLE : View.GONE);
+            }
+            if (previous == selected) return;
+            if (transition != null) transition.cancel();
+            float destinationLeft = selected / (float) destinations.length;
+            float destinationRight = (selected + 1) / (float) destinations.length;
+            boolean animate = previous >= 0 && ValueAnimator.areAnimatorsEnabled();
+            if (!animate) {
+                left = destinationLeft;
+                right = destinationRight;
+                invalidate();
+                return;
+            }
+            reveal(labels[selected], 3);
+            float startLeft = left, startRight = right;
+            float direction = Math.signum(destinationLeft - startLeft);
+            transition = ValueAnimator.ofFloat(0f, 1f);
+            transition.setInterpolator(EASE_OUT);
+            transition.setDuration(230);
+            transition.addUpdateListener(frame -> {
+                float t = (float) frame.getAnimatedValue();
+                float stretch = t * (1f - t) * .6f * direction;
+                left = startLeft + (destinationLeft - startLeft) * (t - stretch);
+                right = startRight + (destinationRight - startRight) * (t + stretch);
+                invalidate();
+            });
             transition.start();
+        }
+
+        @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+            float width = strip.getWidth();
+            boolean rtl = strip.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            selection.setBounds(strip.getLeft() + Math.round((rtl ? 1f - right : left) * width), strip.getTop(),
+                    strip.getLeft() + Math.round((rtl ? 1f - left : right) * width), strip.getBottom());
+            selection.draw(canvas);
+            super.dispatchDraw(canvas);
         }
     }
 
@@ -327,14 +442,20 @@ final class PeerScreen {
             rows.addView(actionRow(activity, "Set up this phone", "", () -> activity.showPeerScreen("install")));
             return;
         }
+        if (known && data.optBoolean("storage_blocked")) {
+            primary = actionRow(activity, "Storage controls", "", () -> activity.openDevicePage(""));
+            primary.setTextColor(colors.accent);
+            rows.addView(primary);
+            return;
+        }
 
         JSONArray folders = known ? data.optJSONArray("folders") : null;
         JSONArray devices = known ? data.optJSONArray("devices") : null;
         if ("home".equals(screen)) {
             rows.addView(actionRow(activity, "Folders", folders == null ? "" : String.valueOf(data.optInt("folder_count")),
-                    () -> activity.showPeerScreen("folders", true)));
+                    () -> activity.showPeerScreen("folders")));
             rows.addView(actionRow(activity, "Devices", devices == null ? "" : data.optInt("device_count") + " paired",
-                    () -> activity.showPeerScreen("devices", true)));
+                    () -> activity.showPeerScreen("devices")));
             boolean guide = prefs.getBoolean("peer_guide_pending", false);
             boolean connect = devices != null && devices.length() == 0;
             primary = actionRow(activity, guide ? "Continue setup" : connect ? "Connect a computer" : "Open device controls", "",
