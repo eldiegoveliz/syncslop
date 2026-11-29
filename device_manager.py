@@ -22,9 +22,9 @@ import uuid
 import zipfile
 
 FILES = {'device_agent.py', 'cloud.py', 'bridge_client.py', 'local_trash.py',
-         'device_manager.py', 'reporter.py', 'resource_report.py', 'release_key.json', '__main__.py', 'LICENSE', 'NOTICE'}
-LAPTOP_UNITS = ('syncslop-agent.service', 'bridge-agent.service', 'bridge-agent-laptop.service')
-MANAGED_VERSION = 22
+         'device_manager.py', 'reporter.py', 'resource_report.py', 'release_key.json', '__main__.py'}
+LAPTOP_UNITS = ('bridge-agent.service', 'bridge-agent-laptop.service')
+MANAGED_VERSION = 21
 
 
 def atomic(path, value):
@@ -42,13 +42,7 @@ def atomic(path, value):
 def public_key():
     if 'SYNCSLOP_RELEASE_KEY' in globals():
         return SYNCSLOP_RELEASE_KEY
-    path = os.environ.get('SYNCSLOP_RELEASE_PUBLIC_KEY')
-    if path:
-        return json.loads(Path(path).read_bytes())
-    try:
-        return json.loads(pkgutil.get_data('device_manager', 'release_key.json'))
-    except (FileNotFoundError, TypeError) as error:
-        raise ValueError('Configure an external release public key before using signed updates') from error
+    return json.loads(pkgutil.get_data('device_manager', 'release_key.json'))
 
 
 def verify_release(value, key=None):
@@ -296,13 +290,11 @@ class DeviceManager:
             return
         directory = self.home / '.termux/boot'
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        boot = directory / '20-syncslop-agent'
+        boot = directory / '20-bridge-agent'
         backup = self.root / 'boot-before-manager'
-        if boot.is_symlink() or (boot.exists() and '# Managed by Syncslop' not in boot.read_text()):
-            raise ValueError('The Syncslop startup path is already used by another file; preserve it and choose a separate setup')
         if boot.exists() and not backup.exists():
             shutil.copy2(boot, backup)
-        code = '#!' + sys.executable + '\n# Managed by Syncslop\nimport json,os,sys\nfrom pathlib import Path\n'
+        code = '#!' + sys.executable + '\nimport json,os,sys\nfrom pathlib import Path\n'
         code += 'path=Path(' + repr(str(self.path)) + ')\n'
         code += 'if path.exists():\n state=json.loads(path.read_bytes())\n'
         code += ' if state.get("desired"):\n'
@@ -539,7 +531,7 @@ class DeviceManager:
         unit = self.home / '.config/systemd/user' / self.laptop_unit() if self.device == 'laptop' else None
         old_state = dict(self.state)
         old_unit = unit.read_bytes() if unit is not None and unit.exists() else None
-        boot = self.home / '.termux/boot/20-syncslop-agent'
+        boot = self.home / '.termux/boot/20-bridge-agent'
         old_boot = boot.read_bytes() if self.device == 'phone' and boot.exists() else None
         self.stop()
         try:
@@ -621,8 +613,6 @@ class DeviceManager:
                    self.home / '.local/share/syncslop-manager', self.home / '.local/share/syncslop-reporter',
                    self.home / '.termux/boot', self.home / '.config/systemd/user',
                    self.home / '.config/syncslop-agent', self.home / '.config/syncslop-reporter',
-                   self.home / '.config/syncslop', self.home / '.local/state/syncslop-setup',
-                   self.home / '.local/state/syncslop-agent', self.home / '.local/state/syncslop-server',
                    Path(self.state['bundle']), path, work]
         if '--key' in self.state['argv']:
             private.append(Path(self.state['argv'][self.state['argv'].index('--key') + 1]).expanduser())

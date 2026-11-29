@@ -36,6 +36,10 @@ public class MainActivity extends Activity {
  };
  private TextView peerFolder;
  private TextView status, reportingStatus, updateStatus, engineStatus;
+ private TextView syncTitle,syncDetail,syncFacts,issueDetails,clipboardStatus;
+ private Button issueToggle;
+ private Switch shareClipboard;
+ private boolean showIssues;
  private Switch automaticUpdates;
  private boolean refreshingUpdates;
  private String installedVersion="unknown";
@@ -53,6 +57,9 @@ public class MainActivity extends Activity {
   if(!reporting.contentEquals(reportingStatus.getText()))reportingStatus.setText(reporting);
   String update=preferences.getString("update_status","");
   if(!update.contentEquals(updateStatus.getText()))updateStatus.setText(update);
+  String clipboard=preferences.getString("clipboard_status","Clipboard sharing is off");
+  if(!clipboard.contentEquals(clipboardStatus.getText()))clipboardStatus.setText(clipboard);
+  if(syncTitle.isShown())renderSyncStatus();
   if(peerScreen!=null)peerScreen.refresh();
   nativeControls.poll();
   long now=SystemClock.elapsedRealtime();
@@ -65,6 +72,8 @@ public class MainActivity extends Activity {
  }};
  @Override public void onCreate(Bundle state){
   preferences=ReportService.prefs(this);
+  if(!preferences.contains("update_mode")&&preferences.getBoolean("auto_updates",false))
+   preferences.edit().putString("update_mode",UpdateChoice.BUILTIN).apply();
   appearance=new AppAppearance(this,preferences);
   super.onCreate(state);
   if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
@@ -86,6 +95,10 @@ public class MainActivity extends Activity {
    showPeerScreen("settings.connection");server.requestFocus();
   }
   if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
+  if(state==null&&Intent.ACTION_SEND.equals(getIntent().getAction())&&"text/plain".equals(getIntent().getType())){
+   CharSequence shared=getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
+   if(shared!=null)ClipboardSync.send(this,shared.toString());
+  }
  }
 
  private void buildSettings(){
@@ -140,6 +153,8 @@ public class MainActivity extends Activity {
    }catch(Exception e){message("Termux is not installed or not visible to the reporter.");}
   });
   reportingStatus=new TextView(this);legacy.addView(reportingStatus);
+  LinearLayout live=settingsLink(advanced,"activity","Sync diagnostics");
+  addLiveSyncDetails(live);
   settingsHeading(updates,"Application");
   updates.addView(PeerScreen.actionRow(this,"App version",installedVersion,()->showPeerScreen("settings.about")));
   settingsHeading(updates,"Update provider");
@@ -213,6 +228,86 @@ public class MainActivity extends Activity {
    }).setNegativeButton("Cancel",null).show();
  }
 
+ private void addLiveSyncDetails(LinearLayout layout){
+  syncTitle=new TextView(this);syncTitle.setTextSize(22);layout.addView(syncTitle);
+  syncDetail=new TextView(this);syncDetail.setTextColor(appearance.ink);layout.addView(syncDetail);
+  syncFacts=new TextView(this);syncFacts.setTextColor(appearance.muted);layout.addView(syncFacts);
+  issueToggle=PeerScreen.actionRow(this,"Show file operations","",()->{
+   showIssues=!showIssues;renderSyncIssues(ReportService.currentSyncStatus(this));
+  });
+  layout.addView(issueToggle);
+  issueDetails=new TextView(this);issueDetails.setTextIsSelectable(true);layout.addView(issueDetails);
+ }
+ private void renderSyncStatus(){
+  SyncStatus value=ReportService.currentSyncStatus(this);
+  syncTitle.setTextColor("attention".equals(value.state)||"retrying".equals(value.state)?appearance.attention:appearance.ink);
+  syncTitle.setText(displayText(value.title.isEmpty()?SyncStatus.label(value.state):value.title,160));
+  syncDetail.setText(displayText(value.detail,1200));
+  StringBuilder facts=new StringBuilder();
+  if(value.hasSample){
+   if(value.relay!=null){
+    SyncStatus.Relay relay=value.relay;
+    facts.append("Sync mode · ").append("active".equals(relay.mode)?"Active":"Lazy");
+    facts.append("\nPhone queue · ").append(relay.waiting).append(" files · ")
+     .append(android.text.format.Formatter.formatFileSize(this,relay.queuedBytes));
+    facts.append("\nVerified on VPS · ").append(relay.saved).append(" files · ")
+     .append(android.text.format.Formatter.formatFileSize(this,relay.savedBytes)).append(" of ")
+     .append(android.text.format.Formatter.formatFileSize(this,relay.capacity));
+    if("ready".equals(relay.state))facts.append("\nVPS space reserved. Sending when the worker checks in.");
+    if("waiting_space".equals(relay.state))facts.append("\nWaiting for VPS space. Queued files are on this phone.");
+    if("paused".equals(relay.state))facts.append("\nQueued files are in a paused folder.");
+    if(relay.oversized>0)facts.append("\n").append(relay.oversized).append(" files exceed the VPS limit.");
+    if(relay.saved>0&&!value.laptopOnline)facts.append("\nThe VPS will hold these files while the laptop is offline.");
+    facts.append("\n\n");
+   }
+   facts.append(value.checks());
+   facts.append("\nPhone: ").append(value.phoneOnline?"online":"offline").append(" · Laptop: ").append(value.laptopOnline?"online":"offline");
+   if(value.lastSuccessAt!=null)facts.append("\nLast successful sync: ").append(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new java.util.Date(value.lastSuccessAt*1000)));
+   for(SyncStatus.Collection collection:value.collections){
+    facts.append("\n\n").append(displayText(collection.name,120)).append(" · ").append(SyncStatus.label(collection.state));
+    facts.append("\nPending checks: ").append(collection.pendingChecks).append(" · Retrying paths: ").append(collection.retryingPaths);
+    if(collection.lastError!=null&&!collection.lastError.equals(value.detail))
+     facts.append("\n").append(displayText(collection.lastError,300));
+   }
+  }
+  syncFacts.setText(facts.toString());syncFacts.setVisibility(value.hasSample?android.view.View.VISIBLE:android.view.View.GONE);
+  renderSyncIssues(value);
+ }
+ private void renderSyncIssues(SyncStatus status){
+  boolean available=status.hasSample&&(!status.issues.isEmpty()||status.moreIssues);
+  issueToggle.setVisibility(available?android.view.View.VISIBLE:android.view.View.GONE);
+  issueDetails.setVisibility(available&&showIssues?android.view.View.VISIBLE:android.view.View.GONE);
+  if(!available||!showIssues){
+   issueDetails.setText("");
+   issueToggle.setText("Show file operations");
+   return;
+  }
+  issueToggle.setText("Hide file operations");
+  StringBuilder detail=new StringBuilder();
+  for(SyncIssue issue:status.issues){
+   if(detail.length()>0)detail.append("\n\n");
+   detail.append(issue.direction()).append("\n").append(issue.collection).append(" / ").append(issue.path)
+    .append("\n").append(issue.reason());
+   if(!issue.related.isEmpty())detail.append("\nRemaining file · ").append(issue.related);
+   if(issue.bytes>0)detail.append("\n").append(android.text.format.Formatter.formatFileSize(this,issue.bytes));
+   if(issue.attempts>1)detail.append(" · ").append(issue.attempts).append(" attempts");
+   detail.append("\n").append(issue.nextStep());
+  }
+  if(status.moreIssues){
+   if(detail.length()>0)detail.append("\n\n");
+   detail.append("Some additional paths are omitted or unavailable.");
+  }
+  String text=detail.toString();
+  if(!text.contentEquals(issueDetails.getText()))issueDetails.setText(text);
+ }
+ private static String displayText(String text,int limit){
+  String safe=text.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]"," ");
+  return safe.length()>limit?safe.substring(0,limit)+"…":safe;
+ }
+ void enableClipboardSharing(){
+  shareClipboard.setChecked(true);
+  if(ClipboardSync.enabled(this))message("Clipboard sharing is on. Open the clipboard preview to send.");
+ }
  private void showPeerFolder(){String path=ReportService.prefs(this).getString("peer_data_root","");peerFolder.setText(path.isEmpty()?"Data folder: new Syncslop-peer folder in Termux":"Data folder: "+new java.io.File(path).getName());}
  LinearLayout settingsCategory(String route,String title){
   LinearLayout page=PeerScreen.column(this);
@@ -231,9 +326,20 @@ public class MainActivity extends Activity {
   heading.setPadding(0,Math.round(16*getResources().getDisplayMetrics().density),0,4);
   parent.addView(heading);
  }
- private void addFeatureSettings(LinearLayout layout){}
+ private void addFeatureSettings(LinearLayout layout){
+  LinearLayout clipboard=settingsLink(layout,"clipboard","Shared clipboard");
+  shareClipboard=new Switch(this);
+  shareClipboard.setText("Share clipboard with laptop");
+  shareClipboard.setChecked(ClipboardSync.enabled(this));clipboard.addView(shareClipboard);
+  shareClipboard.setOnCheckedChangeListener((button,checked)->{
+   if(checked&&!preferences.contains("token")){shareClipboard.setChecked(false);message("Connect to your private server first.");return;}
+   preferences.edit().putBoolean("clipboard_enabled",checked).apply();
+   ClipboardSync.executor.execute(()->ClipboardSync.tick(getApplicationContext()));
+  });
+  clipboardStatus=new TextView(this);clipboard.addView(clipboardStatus);
+ }
  LinearLayout settingsPage(String route){return settingsPages.getOrDefault(route,settingsPages.get("settings"));}
- View overviewAction(){return null;}
+ View overviewAction(){return QuickClipboard.action(this);}
  String pageTitle(String route){
   if("folder.detail".equals(route)||"device.detail".equals(route))return detailTitle;
   return settingsTitles.getOrDefault(route,PeerScreen.screenTitle(route));
@@ -244,6 +350,7 @@ public class MainActivity extends Activity {
  }
  private String parentPage(){
   if("folder.detail".equals(screen)||"device.detail".equals(screen))return detailParent;
+  if("settings.activity".equals(screen))return "settings.diagnostics";
   if("settings.connection".equals(screen))return "settings.connectivity";
   if(screen.startsWith("settings."))return "settings";
   if("settings".equals(screen))return beforeSettings;
@@ -252,7 +359,11 @@ public class MainActivity extends Activity {
  String backLabel(){return pageTitle(parentPage());}
  void goBack(){showPeerScreen(parentPage());}
  void showUpdates(){showPeerScreen("settings.updates");}
- void refreshExistingStatus(){}
+ void refreshExistingStatus(){
+  if(preferences.getBoolean("enabled",false)){
+   startService(new Intent(this,ReportService.class).setAction("dev.syncslop.reporter.REFRESH_STATUS"));
+  }
+ }
  void refreshStatusPage(){
   long now=SystemClock.elapsedRealtime();
   if(now-lastManualRefresh<1500)return;
@@ -336,7 +447,11 @@ public class MainActivity extends Activity {
 
  NativePeerControls nativeControls(){return nativeControls;}
 
- JSONObject existingSync(){return null;}
+ private final ExistingSyncView existingSyncView=new ExistingSyncView();
+ JSONObject existingSync(){
+  return existingSyncView.project(preferences.getString("server",""),preferences.getString("token",""),
+    ReportService.currentSyncStatus(this));
+ }
 
  void sendNative(String operation,String id,JSONObject args){
   if(peerBusy())return;

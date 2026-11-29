@@ -113,7 +113,7 @@ final class Updater {
 
     static boolean allowed(Context context, boolean manual) {
         android.content.SharedPreferences prefs = ReportService.prefs(context);
-        return UpdateChoice.allow(prefs.getString("update_mode", UpdateChoice.MANUAL),
+        return UpdateChoice.allow(prefs.getString("update_mode", prefs.getBoolean("auto_updates", false) ? UpdateChoice.BUILTIN : UpdateChoice.MANUAL),
                                   manual, prefs.getBoolean("auto_updates", false));
     }
 

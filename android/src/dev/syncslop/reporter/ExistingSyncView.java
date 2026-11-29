@@ -1,0 +1,89 @@
+package dev.syncslop.reporter;
+
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class ExistingSyncView {
+    private String server = "", token = "";
+    private JSONArray previousFolders;
+
+    JSONObject project(String server, String token, SyncStatus status) {
+        if (!this.server.equals(server) || !this.token.equals(token)) {
+            this.server = server;
+            this.token = token;
+            previousFolders = null;
+        }
+        if (token.isEmpty()) return null;
+        boolean ready = status.hasSample && !"unknown".equals(status.state);
+        if (ready) {
+            JSONArray folders = new JSONArray();
+            for (SyncStatus.Collection folder : status.collections) {
+                JSONArray issues = new JSONArray();
+                for (SyncIssue issue : status.issues) {
+                    if (issues.length() == 4) break;
+                    if (folder.name.equals(issue.collection)) issues.put(clean(issue.path, 160) + " · " + clean(issue.kind, 48));
+                }
+                folders.put(NativePeerControls.fields("id", folder.name, "name", folderName(folder.name),
+                        "state", SyncStatus.label(folder.state), "tone", tone(folder.state),
+                        "last_sync", relative(folder.lastSuccessAt), "synced_at", timestamp(folder.lastSuccessAt),
+                        "pending", folder.pendingChecks, "retries", folder.retryingPaths,
+                        "issue", clean(folder.lastError, 160), "issues", issues));
+            }
+            previousFolders = folders;
+        }
+        String title = ready ? clean(status.title, 96)
+                : (previousFolders == null ? "Checking your sync…" : "Sync status unavailable");
+        JSONArray shared = new JSONArray();
+        for (int i = 0; previousFolders != null && i < previousFolders.length(); i++) {
+            shared.put(previousFolders.optJSONObject(i).optString("name"));
+        }
+        JSONObject laptop = NativePeerControls.fields("id", "laptop", "name", "Laptop",
+                "state", status.laptopOnline ? "Online" : "Offline", "tone", status.laptopOnline ? "ready" : "",
+                "connection", "Sync via private server", "shared", shared);
+        String last = relative(status.lastSuccessAt);
+        String detail = !ready ? "" : "up_to_date".equals(status.state) && !last.isEmpty()
+                ? "Last successful sync " + last : clean(status.detail, 160);
+        return NativePeerControls.fields("title", title, "folders", previousFolders,
+                "devices", new JSONArray().put(laptop), "laptop", status.laptopOnline, "phone_online", status.phoneOnline,
+                "detail", detail, "pending", status.pendingChecks, "tone", ready ? tone(status.state) : "",
+                "ready", ready);
+    }
+
+    private static String tone(String state) {
+        switch (state) {
+            case "up_to_date": return "ready";
+            case "syncing": return "active";
+            case "retrying": case "attention": return "attention";
+            default: return "";
+        }
+    }
+
+    private static String clean(String value, int limit) {
+        if (value == null) return "";
+        String text = value.replaceAll("\\p{Cntrl}", " ").trim();
+        return text.length() > limit ? text.substring(0, limit - 1) + "…" : text;
+    }
+
+    private static String timestamp(Long seconds) {
+        return seconds == null || seconds <= 0 ? "" : DateFormat.getDateTimeInstance(
+                DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(seconds * 1000));
+    }
+
+    private static String relative(Long seconds) {
+        if (seconds == null || seconds <= 0) return "";
+        long minutes = TimeUnit.MILLISECONDS.toMinutes(Math.max(0, System.currentTimeMillis() - seconds * 1000));
+        if (minutes == 0) return "just now";
+        if (minutes < 60) return minutes + (minutes == 1 ? " minute ago" : " minutes ago");
+        return timestamp(seconds);
+    }
+
+    private String folderName(String name) {
+        String display = name.replaceAll("\\p{Cntrl}", " ").trim();
+        if (display.isEmpty()) return "Folder";
+        return display.substring(0, 1).toUpperCase(Locale.ROOT) + display.substring(1);
+    }
+}
