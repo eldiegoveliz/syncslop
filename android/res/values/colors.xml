@@ -1,5 +1,6 @@
 <resources>
-    <color name="icon_blue">#086678</color>
+    <color name="icon_blue">#2862B5</color>
+    <color name="ui_accent">#086678</color>
     <color name="icon_blue_dark_surface">#A0DAD9</color>
     <color name="plum_accent">#6F489C</color>
     <color name="plum_accent_dark_surface">#D0B2F5</color>
