@@ -1,10 +1,10 @@
 <resources>
-    <color name="icon_blue">#2862B5</color>
-    <color name="icon_blue_dark_surface">#9BBEFF</color>
+    <color name="icon_blue">#086678</color>
+    <color name="icon_blue_dark_surface">#A0DAD9</color>
     <color name="plum_accent">#6F489C</color>
     <color name="plum_accent_dark_surface">#D0B2F5</color>
     <color name="copper_accent">#9A4C31</color>
     <color name="copper_accent_dark_surface">#FFB59A</color>
-    <color name="paper_light">#FAFBFE</color>
-    <color name="paper_dark">#141824</color>
+    <color name="paper_light">#EFF6F7</color>
+    <color name="paper_dark">#0E242C</color>
 </resources>

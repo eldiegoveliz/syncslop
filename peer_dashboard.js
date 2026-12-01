@@ -6,16 +6,60 @@ let archiveOffset=0, archiveOutboxOffset=0, archiveBrowserTotal=0, archiveOutbox
 let archiveRequest=0, archiveOutboxRequest=0, archivesLoaded=false, archiveOutboxLoaded=false;
 let archiveDiscoveryOffset=0, archiveDiscoveryRequest=0, archiveDiscoveryLoaded=false;
 function node(tag,text,className){const value=document.createElement(tag);if(text!==undefined)value.textContent=text;if(className)value.className=className;return value;}
+// Inline icons keep the installed dashboard self-contained, including offline web views.
+function icon(name){
+  const paths={folder:'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',chevron:'m9 5 7 7-7 7'};
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS('http://www.w3.org/2000/svg','path');
+  for(const [key,value]of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(key,value);
+  path.setAttribute('d',paths[name]||paths.folder);svg.append(path);return svg;
+}
+function openAddFolder(){page('folders');const card=$('#add-folder-card');card.open=true;card.scrollIntoView({block:'start'});$('[name=id]',card).focus({preventScroll:true});}
+$('#open-add-folder').addEventListener('click',openAddFolder);
+function openFolder(id){
+  page('folders');
+  const item=[...$('#folders').children].find(value=>value.dataset.folder===id);
+  if(!item)return;
+  $('.folder-settings',item).open=true;
+  const title=$('h2',item);title.tabIndex=-1;title.focus({preventScroll:true});item.scrollIntoView({block:'start'});
+}
+function folderState(folder,status){
+  const phase=status.progress?.[folder.id];
+  if(status.engine_ready===false)return 'Storage unavailable';
+  if(phase?.phase==='blocked'||Object.keys(status.local_errors||{}).some(key=>key.endsWith(':'+folder.id)))return 'Needs attention';
+  if(pausedCollections(status).includes(folder.id))return 'Paused';
+  if(folder.mode==='vault'&&!folder.archive_targets?.length)return 'Choose a vault';
+  if(phase?.phase==='scanning'||phase?.phase==='not-scanned')return 'Preparing files';
+  return folder.mode==='vault'?'Vault backup':'Two-way sync';
+}
+function renderFolderOverview(status){
+  const root=$('#folder-overview'),folders=status.collections||[];
+  setText($('#folder-count'),String(folders.length));
+  const signature=JSON.stringify([status.engine_ready,folders.map(folder=>[folder.id,folder.root,folderState(folder,status)])]);
+  if(root.dataset.signature===signature)return;
+  const focused=[...root.children].indexOf(document.activeElement);
+  root.dataset.signature=signature;root.replaceChildren();
+  if(!folders.length){root.append(node('p',status.engine_ready===false?'Reconnect storage to see your folders.':'Add a folder to start syncing or backing up your files.'));if(status.engine_ready!==false)root.append(button('Add your first folder',openAddFolder));return;}
+  for(const folder of folders){
+    const item=button('',()=>openFolder(folder.id),'folder-preview'),symbol=node('span',undefined,'folder-symbol'),copy=node('span',undefined,'folder-preview-copy');
+    symbol.append(icon('folder'));copy.append(node('strong',folder.id),node('small',folder.root));
+    item.append(symbol,copy,node('span',folderState(folder,status),'folder-preview-state'),icon('chevron'));
+    item.setAttribute('aria-label','Manage '+folder.id+' · '+folderState(folder,status));root.append(item);
+    if(root.children.length-1===focused)item.focus({preventScroll:true});
+  }
+}
 function notice(text,error=false){const area=$('#notice');area.hidden=false;area.textContent=text;area.classList.toggle('error',error);}
 function bytes(value){if(value===undefined)return '—';const units=['B','KB','MB','GB','TB'];let unit=0;while(value>=1024&&unit<4){value/=1024;unit++;}return (unit?value.toFixed(value<10?1:0):value)+' '+units[unit];}
 function date(value){return new Date(value*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'});}
 function pausedCollections(status){return Array.isArray(status.paused)?status.paused:Object.keys(status.paused||{}).filter(id=>status.paused[id]);}
 async function api(path,value){const response=await fetch(path,{method:value===undefined?'GET':'POST',headers:value===undefined?{}:{'Content-Type':'application/json'},body:value===undefined?undefined:JSON.stringify(value),credentials:'same-origin'});const result=await response.json();if(!response.ok){const error=Error(result.message||result.error||'Local request failed');error.status=response.status;throw error;}return result;}
 async function action(name,args={},button){if(button)button.disabled=true;try{const {id}=await api('/api/actions',{action:name,args});let job;for(let attempts=0;attempts<600;attempts++){try{job=await api('/api/jobs/'+id);}catch(error){if(error.status&&error.status<500)throw error;if(name==='updates.install')notice('Syncslop is restarting to finish the accepted update.');await new Promise(resolve=>setTimeout(resolve,500));continue;}if(job.state==='done')return job.result;if(job.state==='failed')throw Error(job.result.message||job.result.error);await new Promise(resolve=>setTimeout(resolve,500));}throw Error('This operation is still running. Your request is saved; check its progress before retrying.');}catch(error){notice(error.message,true);throw error;}finally{if(button)button.disabled=false;}}
-function page(name){
+function page(name,focus=false){
+  const labels={overview:'Overview',folders:'Folders',recovery:'Recovery',archives:'Archives',setup:'Devices'};
+  document.title='Syncslop · '+(labels[name]||'Overview');
   if(guideMode && name!==guidePage()) closeGuide(false);
-document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==name);document.querySelectorAll('[data-page]').forEach(button=>{button.classList.toggle('active',button.dataset.page===name);if(button.dataset.page===name)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});if(name==='archives'&&authenticated){if(!archivesLoaded)loadArchives();if(!archiveOutboxLoaded)loadArchiveOutbox();if(!archiveDiscoveryLoaded)loadArchiveDiscovery();}}
-document.querySelectorAll('[data-page],[data-go]').forEach(button=>button.addEventListener('click',()=>page(button.dataset.page||button.dataset.go)));
+document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==name);document.querySelectorAll('[data-page]').forEach(button=>{button.classList.toggle('active',button.dataset.page===name);if(button.dataset.page===name)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});if(focus){const panel=$('[data-panel="'+name+'"]'),title=$('h1',panel);if(title){title.tabIndex=-1;title.focus({preventScroll:true});}window.scrollTo(0,0);}
+if(name==='archives'&&authenticated){if(!archivesLoaded)loadArchives();if(!archiveOutboxLoaded)loadArchiveOutbox();if(!archiveDiscoveryLoaded)loadArchiveDiscovery();}}
+document.querySelectorAll('[data-page],[data-go]').forEach(button=>button.addEventListener('click',()=>page(button.dataset.page||button.dataset.go,true)));
 function row(title,detail){const element=node('div',undefined,'row'),info=node('div');info.append(node('div',title,'path'),node('p',detail));element.append(info);return element;}
 function empty(root,text){root.replaceChildren(node('p',text));}
 function button(text,handler,className='secondary'){const value=node('button',text,className);value.addEventListener('click',()=>Promise.resolve(handler(value)).catch(()=>{}));return value;}
@@ -26,7 +70,11 @@ function renderPeers(status){
   for(const [id,peer]of entries){
     const backups=status.archive_targets_pending?.[id]||0,error=peerError(id,peer,status),unshared=peer.unshared_collections||[];
     const waiting=peer.waiting||peer.pending||backups||error||unshared.length;
-    const item=row(peerName(id,status),`${peer.pending||0} sync changes waiting · ${backups} backup items waiting · ${peer.received||0} sync changes received`);
+    const details=[];
+    if(peer.pending)details.push(peer.pending+' sync changes waiting');
+    if(backups)details.push(backups+' awaiting backup');
+    if(peer.received)details.push(peer.received+' received');
+    const item=row(peerName(id,status),details.join(' · '));
     const label=error?(backups?'Vault needs connection or attention':'Connection needs attention'):unshared.length?'Folder setup needed':backups?'Waiting for vault receipt':waiting?'Waiting for device':'Paired';
     item.append(node('span',label,'pill'+(waiting?' waiting':'')));
     if(error)item.firstChild.append(node('p',`Last connection failed: ${error}. Check that this device is running and reachable. Syncslop retries automatically.`,'archive-error'));
@@ -45,16 +93,18 @@ function archivePeerChoice(id,checked,status){
 function renderFolders(status){
   const root=$('#folders'),signature=JSON.stringify([status.collections,Object.entries(status.peers||{}).map(([id,p])=>[id,p.name]),pausedCollections(status),status.progress,status.local_errors]);
   if(root.contains(document.activeElement)||root.dataset.dirty==='true'||root.dataset.signature===signature)return;
+  const opened=new Set([...root.querySelectorAll('.folder-settings[open]')].map(detail=>detail.closest('[data-folder]').dataset.folder));
   root.dataset.signature=signature;root.replaceChildren();
+  if(!(status.collections||[]).length)root.append(node('p','No folders added yet. Add an existing folder to begin.','muted'));
   for(const folder of status.collections||[]){
-    const item=node('div',undefined,'card'),header=node('div',undefined,'section-row');header.append(node('h2',folder.id));
+    const item=node('div',undefined,'card'),header=node('div',undefined,'section-row'),heading=node('div',undefined,'folder-heading'),symbol=node('span',undefined,'folder-symbol');symbol.append(icon('folder'));heading.append(symbol,node('h2',folder.id));header.append(heading);
     item.dataset.folder=folder.id;
     const paused=pausedCollections(status).includes(folder.id);
     header.append(button(paused?'Resume':'Pause',async b=>{await action(paused?'sync.resume':'sync.pause',{collection:folder.id},b);root.dataset.signature='';await refresh();}));
-    item.append(header,node('p',folder.root,'path'));
+    item.append(header,node('p',folder.root,'path folder-path'));
     const phase=status.progress?.[folder.id];
     const errors=Object.entries(status.local_errors||{}).filter(([key])=>key.endsWith(':'+folder.id)).map(([,value])=>String(value));
-    item.append(node('p',phase?.phase==='blocked'?`Preparation needs attention · ${phase.blocked_path||folder.id}: ${phase.error||'Check available storage and folder access.'}`:errors.length?'Preparation needs attention · '+errors.join(' · '):paused?'Paused · transfers wait here':folder.mode==='vault'&&!folder.archive_targets?.length?'No vault selected. Choose a destination below; these files have no confirmed vault backup.':phase?.phase==='scanning'?`Preparing files · ${phase.scanned} found`:'Files transfer after they have been prepared','muted'));
+    item.append(node('p',phase?.phase==='blocked'?`Preparation needs attention · ${phase.blocked_path||folder.id}: ${phase.error||'Check available storage and folder access.'}`:errors.length?'Preparation needs attention · '+errors.join(' · '):paused?'Paused · transfers wait here':folder.mode==='vault'&&!folder.archive_targets?.length?'No vault selected. Choose a destination below; these files have no confirmed vault backup.':phase?.phase==='scanning'?`Preparing files · ${phase.scanned} found`:folder.mode==='vault'?'Vault backup · keep originals until receipts are confirmed.':'Two-way sync · changes are shared between matching folders.','muted folder-state'));
     const form=node('form',undefined,'folder-rules'),label=node('label','Skip these names or patterns, one per line'),area=node('textarea');
     area.rows=3;area.value=(folder.excludes||[]).join('\n');label.append(area);form.append(label);
     const modeLabel=node('label','Folder use'),mode=node('select');
@@ -81,7 +131,7 @@ function renderFolders(status){
       const collections=latest.collections.map(value=>value.id===folder.id?{...value,excludes:area.value.split('\n').map(value=>value.trim()).filter(Boolean),archive_targets,mode:mode.value,sender_bridge:bridge.checked}:value);
       await action('settings.save',{collections},$('button',form));form.dataset.dirty=String(savedInput!==JSON.stringify([area.value,[...targets.querySelectorAll('input:checked')].map(input=>input.value),mode.value,bridge.checked]));root.dataset.dirty=String([...root.querySelectorAll('form')].some(value=>value.dataset.dirty==='true'));root.dataset.signature='';notice('Folder settings saved. Archive transfers still need a receipt from each destination.');await refresh();
     }catch{}});
-    item.append(form);root.append(item);
+    const settings=node('details',undefined,'folder-settings');settings.open=opened.has(folder.id);settings.append(node('summary','Folder settings'),form);item.append(settings);root.append(item);
   }
   $('#storage-root').textContent=status.syncslop_root;
 }
@@ -316,7 +366,7 @@ function render(status){
   const needsAttention=Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.entries(status.errors||{}).some(([key])=>!status.peers?.[key])||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
   const paused=pausedCollections(status),allPaused=collections.length>0&&paused.length===collections.length;
   const waiting=pending>0||peers.some(peer=>peer.waiting),missing=unconfiguredVaults(status),unshared=peers.some(peer=>peer.unshared_collections?.length),connectionError=Object.entries(status.peers||{}).some(([id,peer])=>peerError(id,peer,status));
-  $('#pending-count').textContent=pending+archivePending;$('#pending-detail').textContent=`${pending} sync changes · ${archivePending} items awaiting backup`;
+  $('#pending-count').textContent=pending+archivePending;$('#pending-detail').hidden=!(pending||archivePending);$('#pending-detail').textContent=`${pending} sync changes · ${archivePending} items awaiting backup`;
   $('#bridge-size').textContent=bytes(status.bridge_bytes);$('#trash-count').textContent=status.trash_count??status.trash?.length??0;
   $('#pause-all').textContent=!collections.length?'No synced folders':allPaused?'Resume sync':'Pause sync';
   const next=$('#sync-next');next.hidden=false;
@@ -339,8 +389,8 @@ function render(status){
   else if(collections.every(folder=>folder.mode==='vault')){
     const captured=status.archive_captured_count||0,archived=status.archive_archived_count||0;
     summary(captured&&archived===captured?'Backups confirmed':captured?'Review backup receipts':'Ready to back up',`${archived} prepared versions have receipts from every selected vault. Only confirmed receipts establish a vault backup. Keep originals for any unconfirmed version.`,'archives','Review backup receipts');
-  }else summary(peers.length?'No sync changes waiting':'Ready to connect a device',peers.length?'No sync transfers are currently pending. Open Archives for separate vault receipts.':'Choose your network and pair a phone or laptop.',peers.length?null:'setup','Connect a device');
-  renderPeers(status);renderFolders(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);
+  }else summary(peers.length?'Sync queue clear':'Connect a device',peers.length?'':'Choose your network and pair a phone or laptop.',peers.length?null:'setup','Connect a device');
+  renderPeers(status);renderFolders(status);renderFolderOverview(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);
 }
 let statusRequest=0;
 const staleStatusMessage='Syncslop is temporarily unavailable. Reopen it from the phone if this continues.';
@@ -367,7 +417,7 @@ async function refresh(){
     }
   }
 }
-function renderAvailability(status){const missing=status.engine_ready===false;$('#retry-storage').hidden=!missing;$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){setText($('#sync-state'),'Waiting for this device storage');$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#scan-progress').hidden=true;$('#pending-count').textContent='—';$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='—';$('#trash-count').textContent='—';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
+function renderAvailability(status){const missing=status.engine_ready===false;$('#retry-storage').hidden=!missing;$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){setText($('#sync-state'),'Waiting for this device storage');$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#scan-progress').hidden=true;$('#pending-count').textContent='—';$('#pending-detail').hidden=false;$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='—';$('#trash-count').textContent='—';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
 $('#retry-storage').addEventListener('click',async event=>{try{const result=await action('sync.retry',{},event.target);if(!result.engine_ready)notice(result.message||'Storage is still unavailable.',true);await refresh();}catch{}});
 $('#pause-all').addEventListener('click',async event=>{try{await action(event.target.textContent.startsWith('Resume')?'sync.resume':'sync.pause',{},event.target);await refresh();}catch{}});
 $('#purge-expired').addEventListener('click',async event=>{try{await action('trash.purge',{expired_only:true},event.target);await refresh();}catch{}});

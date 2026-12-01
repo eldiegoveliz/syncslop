@@ -22,20 +22,20 @@ class ReleaseIdentityTests(unittest.TestCase):
             shutil.copy2(SOURCE / name, target)
 
     def test_beta_and_stable_identity_are_consistent(self):
-        release = read_release(self.root)
-        self.assertTrue(release['prerelease'])
-        self.assertEqual(read_release(self.root, release['tag']), release)
-        with self.assertRaises(ValueError):
-            read_release(self.root, 'v0.4.0')
-        path = self.root / 'release.json'
-        value = json.loads(path.read_text())
-        value['version'] = '0.4.0'
-        path.write_text(json.dumps(value))
-        for name, old in [('pyproject.toml', release['version'].replace('-beta.', 'b')),
-                          ('android/AndroidManifest.xml', release['version'])]:
-            file = self.root / name
-            file.write_text(file.read_text().replace(old, '0.4.0'))
-        self.assertFalse(read_release(self.root, 'v0.4.0')['prerelease'])
+        original = read_release(self.root)
+        source = {name: (self.root / name).read_text() for name in
+                  ('pyproject.toml', 'android/AndroidManifest.xml', 'release.json')}
+        for version in ('0.4.0-beta.2', '0.4.0', '0.4.6.1'):
+            with self.subTest(version=version):
+                for name, contents in source.items():
+                    previous, current = original['version'], version
+                    if name == 'pyproject.toml':
+                        previous, current = (v.replace('-beta.', 'b') for v in (previous, current))
+                    (self.root / name).write_text(contents.replace(previous, current))
+                release = read_release(self.root, 'v' + version)
+                self.assertEqual(release['prerelease'], '-beta.' in version)
+                with self.assertRaises(ValueError):
+                    read_release(self.root, 'v0.0.0')
 
     def test_version_package_license_and_notices_cannot_drift(self):
         for name in ('LICENSE', 'NOTICE', 'android/AndroidManifest.xml', 'pyproject.toml'):

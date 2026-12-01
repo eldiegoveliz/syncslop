@@ -1,0 +1,198 @@
+"""Per-user desktop entry point for the existing peer and shared dashboard."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import webbrowser
+
+# CPython's Windows embedded distribution deliberately ignores PYTHONPATH.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def default_install_dir():
+    if os.name == 'nt':
+        return Path(os.environ['LOCALAPPDATA']) / 'SyncslopDesktop'
+    return Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'syncslop-desktop'
+
+
+def browser_executable():
+    if os.name == 'nt':
+        for variable in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
+            base = os.environ.get(variable)
+            if base:
+                for relative in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'):
+                    candidate = Path(base) / relative
+                    if candidate.is_file():
+                        return str(candidate)
+    for name in ('chromium', 'chromium-browser', 'google-chrome-stable', 'google-chrome', 'microsoft-edge'):
+        candidate = shutil.which(name)
+        if candidate:
+            return candidate
+    return None
+
+
+def open_window(root, manifest):
+    from peer_platform import make_private_directory
+    # Import the activated release, including its optional native TLS vendor kit.
+    sys.path[:0] = [manifest['app'], str(Path(manifest['app']) / 'vendor')]
+    from peer_app import load_config, local_request
+    config = load_config(manifest['config'])
+    runtime = json.loads((Path(config['private_dir']) / 'runtime.json').read_text())
+    url = local_request(config, runtime, '/api/ticket', {})['url']
+    executable = browser_executable()
+    if executable:
+        profile = make_private_directory(root / 'web-profile')
+        command = [executable, '--app=' + url, '--user-data-dir=' + str(profile),
+                   '--class=Syncslop', '--no-first-run', '--no-default-browser-check']
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=flags,
+                             start_new_session=os.name != 'nt')
+            return 'app-window'
+        except OSError:
+            pass
+    if webbrowser.open(url):
+        return 'browser'
+    raise RuntimeError('No desktop browser opened. Install Chromium or set a default browser and reopen Syncslop.')
+
+
+def desktop_quote(value):
+    # Desktop Exec is parsed by GLib, not a shell. Escape reserved characters,
+    # including expansion of % field codes and the second escaping of backslash.
+    value = str(value)
+    if any(ord(c) < 32 for c in value):
+        raise ValueError('Desktop paths cannot contain control characters')
+    return '"' + value.replace('\\', '\\\\\\\\').replace('"', '\\\\"').replace('`', '\\\\`').replace('$', '\\\\$').replace('%', '%%') + '"'
+
+
+def linux_integration(root, *, autostart=False, menu_dir=None, autostart_dir=None):
+    from peer_platform import durable_write_json
+    menu_dir = menu_dir or Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'applications'
+    autostart_dir = autostart_dir or Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'autostart'
+    command = ' '.join(desktop_quote(value) for value in
+                       (sys.executable, str(root / 'peer_desktop.py'), '--install-dir', str(root)))
+    entry = ('[Desktop Entry]\nType=Application\nName=Syncslop\nComment=Sync files between your devices\n'
+             'Exec=' + command + ' open\nIcon=' + str(root / 'syncslop.svg') + '\n'
+             'Terminal=false\nCategories=Utility;FileTools;\nStartupWMClass=Syncslop\n'
+             'Actions=Stop;\n\n[Desktop Action Stop]\nName=Stop syncing\nExec=' + command + ' stop\n')
+    files = {str(menu_dir / 'syncslop-desktop.desktop'): entry}
+    if autostart:
+        files[str(autostart_dir / 'syncslop-desktop.desktop')] = (
+            '[Desktop Entry]\nType=Application\nName=Syncslop\nExec=' + command +
+            ' start\nTerminal=false\nX-GNOME-Autostart-enabled=true\n')
+    ledger = root / 'desktop-integration.json'
+    owned = json.loads(ledger.read_text()) if ledger.exists() else {}
+    for filename, content in files.items():
+        path = Path(filename)
+        if path.exists() and path.read_text() not in (content, owned.get(filename)):
+            raise RuntimeError('An existing desktop entry belongs to another installation')
+    # Preserve the explicit login preference when rerunning an installation.
+    for filename, content in files.items():
+        path = Path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        path.chmod(0o644)
+        owned[filename] = content
+    durable_write_json(ledger, owned)
+
+
+def install(root, source, *, data_dir=None, autostart=False, menu_dir=None, autostart_dir=None):
+    import peer_windows_launcher as native
+    from peer_platform import atomic_copy, durable_write_json, exclusive_lock, make_private_directory, validate_root
+    root, source = Path(root).absolute(), validate_root(source)
+    if root == source or root in source.parents or source in root.parents:
+        raise ValueError('Installation state must be outside the extracted application')
+    make_private_directory(root)
+    with exclusive_lock(root / 'desktop-install.lock'):
+        state = make_private_directory(root / 'state')
+        secrets = make_private_directory(root / 'secrets')
+        config = state / 'config.json'
+        if not config.exists():
+            data = Path(data_dir or Path.home() / 'Syncslop Desktop').absolute()
+            if root == data or root in data.parents or data in root.parents:
+                raise ValueError('File storage and private installation must be separate')
+            for ancestor in reversed((data, *data.parents)):
+                if ancestor.exists() or ancestor.is_symlink():
+                    validate_root(ancestor)
+            data.mkdir(parents=True, exist_ok=True)
+            validate_root(data)
+            files = data / 'files'
+            if files.exists() or files.is_symlink():
+                validate_root(files)
+            files.mkdir(exist_ok=True)
+            durable_write_json(config, {'version': 1, 'private_dir': str(state),
+                'secrets_dir': str(secrets), 'syncslop_root': str(data), 'mode': 'device',
+                'collections': [{'id': 'files', 'root': str(data / 'files'), 'excludes': []}],
+                'peers': [], 'open_browser': False, 'dashboard_port': 0, 'peer_port': 0})
+        for name in ('peer_desktop.py', 'peer_platform.py', 'peer_windows_launcher.py', 'peer_windows_vendor.py'):
+            atomic_copy(source / name, root / name)
+        icon = source / 'syncslop.svg'
+        if icon.is_file():
+            atomic_copy(icon, root / icon.name)
+        manifest = native.install_source(root, source, Path(sys.executable), config)
+        manifest = native.activate(root, manifest)
+        if os.name != 'nt':
+            linux_integration(root, autostart=autostart, menu_dir=menu_dir, autostart_dir=autostart_dir)
+    return manifest
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--install-dir', type=Path, default=default_install_dir())
+    parser.add_argument('action', nargs='?', default='open', choices=('install', 'open', 'start', 'stop', 'status'))
+    parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument('--data-dir', type=Path)
+    parser.add_argument('--autostart', action='store_true', help='Start syncing at login without opening a window')
+    parser.add_argument('--no-window', action='store_true', help='Install/start without opening a window')
+    # Explicit locations let packaging checks use disposable desktop directories.
+    parser.add_argument('--menu-dir', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--autostart-dir', type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    import peer_windows_launcher as native
+    root = args.install_dir.absolute()
+    if args.action == 'status' and not (root / 'activation.json').exists():
+        print(json.dumps({'installed': False, 'running': False}))
+        return 0
+    if args.action == 'install':
+        manifest = install(root, args.source, data_dir=args.data_dir, autostart=args.autostart,
+                           menu_dir=args.menu_dir, autostart_dir=args.autostart_dir)
+    else:
+        manifest = native._read_manifest(root)
+    if args.action in ('install', 'open', 'start'):
+        result = native._run(manifest, 'start', capture=True)
+        if result.returncode:
+            raise RuntimeError('The peer did not start; see state/runtime.log inside the installation folder')
+        status = native._health(manifest, require_engine=True)
+        window = None
+        if args.action != 'start' and not args.no_window:
+            window = open_window(root, manifest)
+        # The one-use URL and control key are never printed or logged.
+        print(json.dumps({'running': True, 'engine_ready': status['engine_ready'], 'window': window}))
+        return 0
+    result = native._run(manifest, args.action, capture=True)
+    if result.returncode:
+        raise RuntimeError('The local peer command failed')
+    value = json.loads(result.stdout)
+    # Status can be shared without leaking local session credentials.
+    print(json.dumps({'running': value.get('running', False), 'engine_ready': value.get('engine_ready', False)}))
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        message = 'Syncslop desktop could not open: ' + type(error).__name__
+        if isinstance(error, RuntimeError):
+            message += ': ' + str(error)
+        if os.name == 'nt':
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, 'Syncslop', 0x10)
+        print(message, file=sys.stderr)
+        raise SystemExit(1)

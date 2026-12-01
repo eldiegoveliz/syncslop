@@ -77,8 +77,10 @@ public class MainActivity extends Activity {
   appearance=new AppAppearance(this,preferences);
   super.onCreate(state);
   if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
-  getWindow().getDecorView().setSystemUiVisibility(appearance.dark?0:
-      android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+  int bars=View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+  if(!appearance.dark)bars|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+  getWindow().getDecorView().setSystemUiVisibility(bars);
+  if(Build.VERSION.SDK_INT>=29)getWindow().setNavigationBarContrastEnforced(false);
   String defaultScreen="home";
   screen=state==null?defaultScreen:state.getString("screen",defaultScreen);
   beforeSettings=state==null?defaultScreen:state.getString("before_settings",defaultScreen);
@@ -133,7 +135,7 @@ public class MainActivity extends Activity {
   button(advanced,"Install signed update",()->new AlertDialog.Builder(this).setMessage("Install a verified sync update and restart? Device state and held approvals stay in place.").setPositiveButton("Update",(d,w)->peerAction("update")).setNegativeButton("Cancel",null).show());
   button(advanced,"Restore previous release",()->new AlertDialog.Builder(this).setMessage("Restore the previous source release while keeping current device state?").setPositiveButton("Restore",(d,w)->peerAction("rollback")).setNegativeButton("Cancel",null).show());
   legacy=connection;
-  TextView intro=new TextView(this);intro.setText("Connect once. See your phone in your private dashboard. Reports are sent once a minute.");intro.setTextSize(16);intro.setPadding(0,12,0,20);legacy.addView(intro);
+  TextView intro=new TextView(this);intro.setText("Connect this phone to your private dashboard.");intro.setTextSize(16);intro.setPadding(0,12,0,20);legacy.addView(intro);
   server=new EditText(this);server.setSingleLine(true);server.setHint("Dashboard address");server.setText(ReportService.prefs(this).getString("server",""));legacy.addView(server);
   code=new EditText(this);code.setSingleLine(true);code.setHint("Setup code from the dashboard");legacy.addView(code);
   if(getIntent().getData()!=null&&"syncslop".equals(getIntent().getData().getScheme())){
@@ -202,6 +204,13 @@ public class MainActivity extends Activity {
   status=new TextView(this);status.setTextSize(14);status.setPadding(0,24,0,0);advanced.addView(status);
   TextView version=new TextView(this);version.setText("Version "+installedVersion);version.setTextSize(13);version.setTextColor(appearance.muted);
   version.setPadding(0,padding,0,0);about.addView(version);
+  server.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+  server.setContentDescription("Dashboard address");
+  code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+  code.setContentDescription("Setup code from the dashboard");
+  peerMetadata.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+  peerMetadata.setContentDescription("Signed update channel, optional HTTPS address");
+  for(LinearLayout page:settingsPages.values())NativeUi.settings(this,page);
  }
  private void chooseAppearance(boolean theme){
   CharSequence[] labels;
@@ -323,7 +332,10 @@ public class MainActivity extends Activity {
  void settingsHeading(LinearLayout parent,String label){
   TextView heading=new TextView(this);
   heading.setText(label);heading.setTextColor(appearance.muted);
-  heading.setPadding(0,Math.round(16*getResources().getDisplayMetrics().density),0,4);
+  heading.setTextSize(14);
+  heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+  if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
+  heading.setPadding(4,Math.round(24*getResources().getDisplayMetrics().density),0,Math.round(4*getResources().getDisplayMetrics().density));
   parent.addView(heading);
  }
  private void addFeatureSettings(LinearLayout layout){

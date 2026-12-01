@@ -18,7 +18,10 @@ def read_release(root=SOURCE, tag=None):
     value = json.loads((root / 'release.json').read_bytes())
     if set(value) != {'version', 'version_code', 'android_package', 'license'}:
         raise ValueError('Unsupported release identity')
-    match = re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?', value['version'])
+    component = r'(?:0|[1-9][0-9]*)'
+    match = re.fullmatch(
+        rf'(?P<base>{component}\.{component}\.{component}(?:\.[1-9][0-9]*)?)(?:-beta\.(?P<beta>[1-9][0-9]*))?',
+        value['version'])
     if not match or type(value['version_code']) is not int or not 14 <= value['version_code'] <= 2100000000:
         raise ValueError('Expected a stable or beta version and an Android code above 13')
     if value['android_package'] != 'dev.syncslop.reporter' or value['license'] != 'GPL-3.0-only':
@@ -26,7 +29,7 @@ def read_release(root=SOURCE, tag=None):
     if tag is not None and tag != 'v' + value['version']:
         raise ValueError('Tag does not match release.json')
     project = tomllib.loads((root / 'pyproject.toml').read_text())['project']
-    python_version = '.'.join(match.groups()[:3]) + ('b' + match[4] if match[4] else '')
+    python_version = match['base'] + ('b' + match['beta'] if match['beta'] else '')
     if project['version'] != python_version or project['license'] != value['license'] or project['license-files'] != ['LICENSE', 'NOTICE']:
         raise ValueError('Python project version or licensing differs from release.json')
     manifest = ET.parse(root / 'android/AndroidManifest.xml').getroot()
@@ -39,7 +42,7 @@ def read_release(root=SOURCE, tag=None):
     notice = (root / 'NOTICE').read_text()
     if not all(text in notice for text in ('GPL-3.0-only', 'Copyright (c) 2026 Syncslop contributors', 'MIT License', 'External software')):
         raise ValueError('Copyright, prior grant, or third-party notices are missing')
-    return {**value, 'tag': 'v' + value['version'], 'prerelease': bool(match[4])}
+    return {**value, 'tag': 'v' + value['version'], 'prerelease': bool(match['beta'])}
 
 
 def main():
