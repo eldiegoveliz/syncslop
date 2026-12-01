@@ -11,7 +11,7 @@ permissions, storage, reboot, and screen-off behavior still need device checks.
 Read [device setup](docs/device-peer-setup.md) to install on a laptop or server, or
 follow [Android setup](docs/android-setup.md) for full sync and vault backup.
 
-For the 0.4.6.1 desktop preview, see [Windows 10 and Arch Linux installation](docs/desktop.md).
+For the 0.4.6.2 desktop preview, see [Windows 10 and Arch Linux installation](docs/desktop.md).
 The desktop app runs a standalone peer. Pair it with the phone's standalone sync
 engine. Existing private-server reporting and shared clipboard remain available
 in the Android app.

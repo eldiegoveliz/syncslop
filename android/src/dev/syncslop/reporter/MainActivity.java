@@ -111,6 +111,8 @@ public class MainActivity extends Activity {
   LinearLayout style=settingsLink(layout,"appearance","Appearance");
   style.addView(PeerScreen.actionRow(this,"Theme",appearance.theme.label,()->chooseAppearance(true)));
   style.addView(PeerScreen.actionRow(this,"Accent color",appearance.color.label,()->chooseAppearance(false)));
+  readingOption(style,"Higher text contrast",AppAppearance.CONTRAST_KEY,appearance.highContrast);
+  readingOption(style,"Larger small text",AppAppearance.LARGE_TEXT_KEY,appearance.largeText);
   LinearLayout sync=settingsLink(layout,"sync","Synchronization");
   button(sync,"Start sync",()->peerAction("start"));
   button(sync,"Stop sync",()->peerAction("stop"));
@@ -145,7 +147,7 @@ public class MainActivity extends Activity {
   button(legacy,"Start reporting",()->startReporting());
   button(legacy,"Stop reporting",()->{ReportService.prefs(this).edit().putBoolean("enabled",false).putString("status","Reporting stopped").apply();stopService(new Intent(this,ReportService.class));});
   button(legacy,"Open dashboard",this::openDashboard);
-  TextView termux=new TextView(this);termux.setText("Include your existing sync worker");termux.setTextSize(19);termux.setPadding(0,24,0,8);legacy.addView(termux);
+  TextView termux=new TextView(this);termux.setText("Include your existing sync worker");termux.setTextSize(16);termux.setPadding(0,24,0,8);legacy.addView(termux);
   TextView explanation=new TextView(this);explanation.setText("Select the Termux home folder itself and tap Use this folder. There is no need to find .ssh or any file inside it. Setup opens Termux briefly; return here with Back, even if it shows an old sftp> prompt. The collector runs separately.");legacy.addView(explanation);
   button(legacy,"Enable Termux process reporting",()->{
    ReportService.prefs(this).edit().putBoolean("peer_access_pending",false).apply();
@@ -201,8 +203,8 @@ public class MainActivity extends Activity {
   Switch engineUpdates=new Switch(this);engineUpdates.setText("Keep engine matched");engineUpdates.setChecked(ReportService.prefs(this).getBoolean("peer_auto_update",false));updates.addView(engineUpdates);
   engineUpdates.setOnCheckedChangeListener((button,checked)->{ReportService.prefs(this).edit().putBoolean("peer_auto_update",checked).apply();if(checked)peerAction("bundle_status");});
   button(about,"License and notices",()->{try{message(new String(PeerTermuxAccess.asset(this,"NOTICE"),"UTF-8")+"\n\n"+new String(PeerTermuxAccess.asset(this,"LICENSE"),"UTF-8"));}catch(Exception error){message("GNU GPL version 3 only. See the source repository for LICENSE and NOTICE.");}});
-  status=new TextView(this);status.setTextSize(14);status.setPadding(0,24,0,0);advanced.addView(status);
-  TextView version=new TextView(this);version.setText("Version "+installedVersion);version.setTextSize(13);version.setTextColor(appearance.muted);
+  status=new TextView(this);status.setTextSize(appearance.smallSize());status.setPadding(0,24,0,0);advanced.addView(status);
+  TextView version=new TextView(this);version.setText("Version "+installedVersion);version.setTextSize(appearance.smallSize());version.setTextColor(appearance.muted);
   version.setPadding(0,padding,0,0);about.addView(version);
   server.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
   server.setContentDescription("Dashboard address");
@@ -212,6 +214,21 @@ public class MainActivity extends Activity {
   peerMetadata.setContentDescription("Signed update channel, optional HTTPS address");
   for(LinearLayout page:settingsPages.values())NativeUi.settings(this,page);
  }
+ private void readingOption(LinearLayout page,String label,String key,boolean checked){
+  android.widget.CheckBox box=new android.widget.CheckBox(this);
+  box.setText(label);
+  box.setChecked(checked);
+  box.setTextSize(16);
+  box.setTextColor(appearance.ink);
+  box.setMinimumHeight(NativeUi.dp(box,48));
+  box.setOnCheckedChangeListener((button,value)->{
+   savePeerOptions();
+   preferences.edit().putBoolean(key,value).apply();
+   recreate();
+  });
+  page.addView(box);
+ }
+
  private void chooseAppearance(boolean theme){
   CharSequence[] labels;
   String[] values;
@@ -332,7 +349,7 @@ public class MainActivity extends Activity {
  void settingsHeading(LinearLayout parent,String label){
   TextView heading=new TextView(this);
   heading.setText(label);heading.setTextColor(appearance.muted);
-  heading.setTextSize(14);
+  heading.setTextSize(appearance.smallSize());
   heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
   if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
   heading.setPadding(4,Math.round(24*getResources().getDisplayMetrics().density),0,Math.round(4*getResources().getDisplayMetrics().density));
@@ -391,14 +408,13 @@ public class MainActivity extends Activity {
  }
 
  void showPeerScreen(String destination){
-  boolean animate=!destination.equals(screen);
+  boolean pageChanged=!destination.equals(screen);
   PeerScreen.Dock dock=peerScreen==null?null:peerScreen.dock;
-  if(PeerScreen.isSettings(screen)&&animate)savePeerOptions();
+  if(PeerScreen.isSettings(screen)&&pageChanged)savePeerOptions();
   if(PeerScreen.isSettings(destination)&&!PeerScreen.isSettings(screen)&&PeerScreen.isRoot(screen))beforeSettings=screen;
   screen=destination;
   peerScreen=new PeerScreen(this,destination,dock);
   setContentView(peerScreen.root);
-  if(animate)peerScreen.revealContent();
  }
 
  void chooseMode(String mode){

@@ -38,7 +38,7 @@ def verify(fixture, browser, mode, width, captures):
         open_page(phone, source, guide=mode, appearance=theme, accent=accent)
         expect(phone.locator('html')).to_have_attribute('data-theme', theme)
         expect(phone.locator('html')).to_have_attribute('data-accent', accent)
-        expected_accent = '#d0b2f5' if mode == 'vault' else '#086678'
+        expected_accent = '#d0b2f5' if mode == 'vault' else '#2862b5'
         assert phone.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == expected_accent
         open_page(computer, other)
         title = phone.locator('#guide-title')

@@ -98,7 +98,7 @@ final class ClipboardSync {
      }finally{applied.countDown();}
     });
     if(!applied.await(2,TimeUnit.SECONDS)||!success.get())throw new Exception("Clipboard unavailable");
-    after=item.getString("id");status(c,"Copied from laptop — ready to paste");
+    after=item.getString("id");status(c,"Copied from laptop. Ready to paste");
    }else if(sent)status(c,"Clipboard sent to laptop");
    else if(!result.optBoolean("peer_enabled"))status(c,"Waiting for laptop clipboard connection");
    else if(!ReportService.prefs(c).getString("clipboard_status","").startsWith("Copied from")&&!ReportService.prefs(c).getString("clipboard_status","").equals("Clipboard sent to laptop"))status(c,"Clipboard connected");

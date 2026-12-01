@@ -4,7 +4,7 @@
         <item name="android:alertDialogTheme">@style/SyncslopDialogLight</item>
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorControlHighlight">#24086678</item>
+        <item name="android:colorControlHighlight">#242862B5</item>
         <item name="android:colorAccent">@color/ui_accent</item>
         <item name="android:windowBackground">@color/paper_light</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -16,7 +16,7 @@
         <item name="android:alertDialogTheme">@style/SyncslopDialogDark</item>
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorControlHighlight">#24086678</item>
+        <item name="android:colorControlHighlight">#242862B5</item>
         <item name="android:colorAccent">@color/icon_blue_dark_surface</item>
         <item name="android:windowBackground">@color/paper_dark</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

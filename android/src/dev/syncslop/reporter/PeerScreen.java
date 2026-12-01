@@ -1,13 +1,10 @@
 package dev.syncslop.reporter;
 
-import android.animation.ValueAnimator;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -19,7 +16,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.animation.PathInterpolator;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -37,7 +33,6 @@ import java.util.Date;
 
 final class PeerScreen {
     private static final int CONTENT_WIDTH = 544;
-    private static final PathInterpolator EASE_OUT = new PathInterpolator(.23f, 1f, .32f, 1f);
     private final MainActivity activity;
     private final AppAppearance colors;
     private final SharedPreferences prefs;
@@ -68,7 +63,7 @@ final class PeerScreen {
         scroll.setVerticalScrollBarEnabled(false);
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         content = column(activity);
-        content.setPadding(dp(24), dp(16), dp(24), dp(isRoot(screen) ? 116 : 32));
+        content.setPadding(dp(20), dp(12), dp(20), dp(isRoot(screen) ? 116 : 32));
         scroll.addView(content, new FrameLayout.LayoutParams(contentWidth(), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         LinearLayout navigation = new LinearLayout(activity);
@@ -83,8 +78,8 @@ final class PeerScreen {
         if (navigation.getChildCount() != 0) add(content, navigation, 0);
         LinearLayout toolbar = new LinearLayout(activity);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text(activity.pageTitle(screen), 34, colors.ink, true);
-        title.setLetterSpacing(-.04f);
+        TextView title = text(activity.pageTitle(screen), 26, colors.ink, true);
+        title.setLetterSpacing(-.025f);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         View toolbarAction = "home".equals(screen) ? activity.overviewAction() : null;
@@ -102,26 +97,20 @@ final class PeerScreen {
         } else {
             if ("home".equals(screen)) {
                 hero = column(activity);
-                hero.setPadding(dp(24), dp(22), dp(24), dp(24));
-                GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                        new int[]{colors.petrol, colors.dark ? 0xff1d515e : 0xff205260});
-                fill.setCornerRadius(dp(30));
-                fill.setStroke(1, colors.dark ? 0xff47747b : 0xff41636c);
-                hero.setBackground(fill);
-                LinearLayout heroTop = new LinearLayout(activity);
-                heroTop.setGravity(Gravity.CENTER_VERTICAL);
-                TextView phone = text("This phone", 14, colors.glacier, false);
-                heroTop.addView(phone, new LinearLayout.LayoutParams(0, -2, 1));
+                LinearLayout statusLine = new LinearLayout(activity);
+                statusLine.setGravity(Gravity.CENTER_VERTICAL);
                 statusIcon = new ImageView(activity);
                 statusIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                heroTop.addView(statusIcon, new LinearLayout.LayoutParams(dp(26), dp(26)));
-                hero.addView(heroTop);
-                headline = text("", 28, 0xffeff6f7, true);
-                headline.setLetterSpacing(-.025f);
+                statusLine.addView(statusIcon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+                headline = text("", 22, colors.ink, true);
+                headline.setLetterSpacing(-.02f);
                 headline.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-                add(hero, headline, 24);
-                detail = text("", 15, 0xffcee5e8, false);
-                detail.setLineSpacing(dp(3), 1);
+                LinearLayout.LayoutParams statusText = new LinearLayout.LayoutParams(0, -2, 1);
+                statusText.setMarginStart(dp(10));
+                statusLine.addView(headline, statusText);
+                hero.addView(statusLine);
+                detail = text("", 14, colors.muted, false);
+                detail.setLineSpacing(dp(2), 1);
                 add(hero, detail, 8);
                 add(content, hero, 22);
             }
@@ -190,7 +179,7 @@ final class PeerScreen {
     private TextView text(String copy, int size, int color, boolean bold) {
         TextView view = new TextView(activity);
         view.setText(copy);
-        view.setTextSize(size);
+        view.setTextSize(size <= 15 ? colors.smallSize() : size < 20 ? 16 : size < 26 ? 22 : 26);
         view.setTextColor(color);
         view.setIncludeFontPadding(false);
         view.setLineSpacing(dp(3), 1);
@@ -204,19 +193,6 @@ final class PeerScreen {
         target.addView(view, params);
     }
 
-    private static GradientDrawable shape(int color, float radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(radius);
-        return drawable;
-    }
-
-    private static RippleDrawable ripple(MainActivity activity, Drawable fill, int radius) {
-        int tint = activity.appearance.accent & 0x00ffffff;
-        return new RippleDrawable(ColorStateList.valueOf(0x24000000 | tint), fill,
-                shape(Color.WHITE, dp(activity, radius)));
-    }
-
     static Button actionRow(MainActivity activity, String label, String detail, Runnable action) {
         Button row = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         row.setAllCaps(false);
@@ -225,17 +201,17 @@ final class PeerScreen {
         row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         row.setMinWidth(0);
         row.setMinimumWidth(0);
-        row.setMinHeight(dp(activity, 64));
-        row.setMinimumHeight(dp(activity, 64));
-        row.setPadding(dp(activity, 14), dp(activity, 14), dp(activity, 14), dp(activity, 14));
+        row.setMinHeight(dp(activity, 56));
+        row.setMinimumHeight(dp(activity, 56));
+        row.setPadding(dp(activity, 4), dp(activity, 10), dp(activity, 4), dp(activity, 10));
         row.setCompoundDrawablePadding(dp(activity, 12));
         row.setCompoundDrawablesRelative(NativeUi.icon(activity, NativeUi.actionIcon(label), activity.appearance.accent, 22),
                 null, NativeUi.icon(activity, "nav_forward", activity.appearance.muted, 16), null);
-        row.setBackground(ripple(activity, null, 18));
+        row.setBackground(NativeUi.feedback(activity, null, 18));
         row.setStateListAnimator(null);
         row.setOnClickListener(v -> action.run());
         if (detail.isEmpty()) row.setText(label);
-        else row.setText(twoLines(label, detail, activity.appearance.muted, 13));
+        else row.setText(twoLines(label, detail, activity.appearance.muted, activity.appearance.smallSize()));
         return row;
     }
 
@@ -254,28 +230,11 @@ final class PeerScreen {
         return drawable;
     }
 
-    static void reveal(View view, int offsetDp) {
-        view.animate().cancel();
-        if (!ValueAnimator.areAnimatorsEnabled() || !view.isInTouchMode()) {
-            view.setAlpha(1f);
-            view.setTranslationY(0f);
-            return;
-        }
-        view.setAlpha(.72f);
-        view.setTranslationY(offsetDp * view.getResources().getDisplayMetrics().density);
-        view.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(EASE_OUT).start();
-    }
-
-    void revealContent() {
-        reveal(content, 6);
-    }
-
     private Dock addDock(Dock previousDock) {
         Dock next = previousDock == null ? new Dock(activity) : previousDock;
         if (next.getParent() instanceof ViewGroup) ((ViewGroup) next.getParent()).removeView(next);
-        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(Math.min(dp(392), contentWidth() - dp(32)), -2,
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(contentWidth(), -2,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        position.bottomMargin = dp(12);
         root.addView(next, position);
         next.reserveSpace(content);
         next.select(screen);
@@ -289,9 +248,6 @@ final class PeerScreen {
         private final TextView[] labels = new TextView[destinations.length];
         private final MainActivity activity;
         private final LinearLayout strip;
-        private final GradientDrawable selection;
-        private ValueAnimator transition;
-        private float left, right;
         private int selected = -1;
         private LinearLayout scrollContent;
 
@@ -299,22 +255,28 @@ final class PeerScreen {
             super(activity);
             this.activity = activity;
             AppAppearance colors = activity.appearance;
-            setBackground(NativeUi.glass(activity, 38));
-            setPadding(dp(activity, 5), dp(activity, 5), dp(activity, 5), dp(activity, 5));
-            setElevation(dp(activity, 12));
-            if (Build.VERSION.SDK_INT >= 28) {
-                setOutlineAmbientShadowColor(colors.petrol);
-                setOutlineSpotShadowColor(colors.petrol);
-            }
-            selection = NativeUi.glass(activity, 31);
-            selection.setColors(new int[]{colors.dark ? 0xff466a71 : 0xffffffff,
-                    colors.dark ? 0xff30535c : 0xffbfe3e3});
+            setBackgroundColor(colors.surface);
             strip = new LinearLayout(activity);
-            addView(strip, new FrameLayout.LayoutParams(-1, -2));
+            LinearLayout lines = column(activity);
+            lines.addView(strip);
+            addView(lines, new FrameLayout.LayoutParams(-1, -2));
             addTab(0, "tab_overview");
             addTab(1, "tab_folders");
             addTab(2, "tab_devices");
             addTab(3, "settings_gear");
+            int width = dp(activity, Math.min(CONTENT_WIDTH, activity.getResources().getConfiguration().screenWidthDp));
+            android.graphics.Paint measure = new android.graphics.Paint(labels[0].getPaint());
+            measure.setTypeface(Typeface.DEFAULT_BOLD);
+            for (TextView label : labels) {
+                if (measure.measureText(label.getText().toString()) + dp(activity, 8) <= width / 4f) continue;
+                LinearLayout secondLine = new LinearLayout(activity);
+                lines.addView(secondLine);
+                for (int i = 2; i < tabs.length; i++) {
+                    strip.removeView(tabs[i]);
+                    secondLine.addView(tabs[i], new LinearLayout.LayoutParams(0, -2, 1));
+                }
+                break;
+            }
         }
 
         void reserveSpace(LinearLayout content) {
@@ -337,10 +299,10 @@ final class PeerScreen {
             String destination = destinations[index];
             String title = screenTitle(destination);
             LinearLayout tab = column(activity);
-            tab.setMinimumHeight(dp(activity, 62));
+            tab.setMinimumHeight(dp(activity, 56));
             tab.setPadding(dp(activity, 3), dp(activity, 4), dp(activity, 3), dp(activity, 4));
             tab.setGravity(Gravity.CENTER);
-            tab.setBackground(ripple(activity, null, 29));
+            tab.setBackground(NativeUi.feedback(activity, null, 29));
             tab.setFocusable(true);
             tab.setContentDescription(title);
             tab.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -351,7 +313,7 @@ final class PeerScreen {
                 }
             });
             tab.setOnClickListener(v -> { if (selected != index) activity.showPeerScreen(destination); });
-            strip.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
+            strip.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
             tabs[index] = tab;
 
             ImageView image = new ImageView(activity);
@@ -362,8 +324,8 @@ final class PeerScreen {
             icons[index] = image;
 
             TextView label = new TextView(activity);
-            label.setText(title);
-            label.setTextSize(12);
+            label.setText(index == 0 ? "Home" : title);
+            label.setTextSize(activity.appearance.smallSize());
             label.setTextColor(activity.appearance.accent);
             label.setPadding(0, dp(activity, 3), 0, 0);
             label.setIncludeFontPadding(false);
@@ -374,7 +336,6 @@ final class PeerScreen {
         }
 
         void select(String destination) {
-            int previous = selected;
             for (int i = 0; i < destinations.length; i++) {
                 boolean active = destinations[i].equals(destination);
                 if (active) selected = i;
@@ -383,39 +344,6 @@ final class PeerScreen {
                 labels[i].setTextColor(active ? activity.appearance.ink : activity.appearance.muted);
                 labels[i].setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
             }
-            if (previous == selected) return;
-            if (transition != null) transition.cancel();
-            float destinationLeft = selected / (float) destinations.length;
-            float destinationRight = (selected + 1) / (float) destinations.length;
-            boolean animate = previous >= 0 && ValueAnimator.areAnimatorsEnabled() && isInTouchMode();
-            if (!animate) {
-                left = destinationLeft;
-                right = destinationRight;
-                invalidate();
-                return;
-            }
-            float startLeft = left, startRight = right;
-            float direction = Math.signum(destinationLeft - startLeft);
-            transition = ValueAnimator.ofFloat(0f, 1f);
-            transition.setInterpolator(EASE_OUT);
-            transition.setDuration(230);
-            transition.addUpdateListener(frame -> {
-                float t = (float) frame.getAnimatedValue();
-                float stretch = t * (1f - t) * .6f * direction;
-                left = startLeft + (destinationLeft - startLeft) * (t - stretch);
-                right = startRight + (destinationRight - startRight) * (t + stretch);
-                invalidate();
-            });
-            transition.start();
-        }
-
-        @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
-            float width = strip.getWidth();
-            boolean rtl = strip.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            selection.setBounds(strip.getLeft() + Math.round((rtl ? 1f - right : left) * width), strip.getTop(),
-                    strip.getLeft() + Math.round((rtl ? 1f - left : right) * width), strip.getBottom());
-            selection.draw(canvas);
-            super.dispatchDraw(canvas);
         }
     }
 
@@ -440,17 +368,17 @@ final class PeerScreen {
     private RadioButton option(RadioGroup group, String label, String detail) {
         RadioButton option = new RadioButton(activity);
         option.setId(View.generateViewId());
-        option.setText(twoLines(label, detail, colors.muted, 14));
+        option.setText(twoLines(label, detail, colors.muted, colors.smallSize()));
         option.setTextColor(colors.ink);
         option.setTextSize(16);
         option.setButtonTintList(ColorStateList.valueOf(colors.accent));
-        option.setMinHeight(dp(96));
-        option.setPadding(dp(16), dp(18), dp(18), dp(18));
+        option.setMinHeight(dp(72));
+        option.setPadding(dp(12), dp(12), dp(12), dp(12));
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
         states.addState(new int[]{android.R.attr.state_checked},
-                NativeUi.surface(colors.dark ? 0xff254b54 : 0xffdeefef, colors.accent, dp(22)));
-        states.addState(new int[]{}, NativeUi.surface(colors.surface, colors.glassEdge, dp(22)));
-        option.setBackground(ripple(activity, states, 22));
+                NativeUi.surface((colors.accent & 0xffffff) | 0x18000000, colors.accent, dp(10)));
+        states.addState(new int[]{}, NativeUi.surface(colors.surface, 0, dp(8)));
+        option.setBackground(NativeUi.feedback(activity, states, 10));
         RadioGroup.LayoutParams lp = new RadioGroup.LayoutParams(-1, -2);
         lp.topMargin = dp(12);
         group.addView(option, lp);
@@ -460,10 +388,9 @@ final class PeerScreen {
     private void install() {
         ImageView phone = new ImageView(activity);
         phone.setImageDrawable(icon(activity, "phone_outline", colors.accent));
-        phone.setPadding(dp(28), dp(28), dp(28), dp(28));
-        phone.setBackground(NativeUi.glass(activity, 30));
+        phone.setPadding(0, 0, 0, 0);
         phone.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams phoneSize = new LinearLayout.LayoutParams(dp(104), dp(104));
+        LinearLayout.LayoutParams phoneSize = new LinearLayout.LayoutParams(dp(36), dp(36));
         phoneSize.topMargin = dp(28);
         phoneSize.bottomMargin = dp(24);
         content.addView(phone, phoneSize);
@@ -505,35 +432,33 @@ final class PeerScreen {
     }
 
     private void section(String title) {
-        TextView heading = text(title, 18, colors.ink, true);
+        TextView heading = text(title, 16, colors.ink, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        add(rows, heading, 24);
+        heading.setPadding(0, 0, 0, dp(6));
+        add(rows, heading, 20);
     }
 
     private void fact(String label, String value) {
         if (value.isEmpty()) return;
         LinearLayout item = column(activity);
-        item.setPadding(dp(16), dp(14), dp(16), dp(14));
-        item.setBackground(NativeUi.surface(colors.surface, colors.glassEdge, dp(18)));
+        item.setPadding(0, dp(10), 0, dp(10));
         item.addView(text(label, 13, colors.muted, false));
-        TextView fact = text(value, 17, colors.ink, false);
+        TextView fact = text(value, 16, colors.ink, false);
         fact.setTextIsSelectable(true);
-        add(item, fact, 5);
-        add(rows, item, 8);
+        add(item, fact, 2);
+        add(rows, item, 0);
     }
 
     private void entry(String title, String subtitle, String iconName, Runnable action) {
         Button row = actionRow(activity, title, subtitle, action);
-        row.setCompoundDrawablesRelative(NativeUi.icon(activity, iconName, colors.accent, 24), null,
+        row.setCompoundDrawablesRelative(NativeUi.icon(activity, iconName, colors.muted, 22), null,
                 NativeUi.icon(activity, "nav_forward", colors.muted, 16), null);
-        row.setBackground(ripple(activity, NativeUi.surface(colors.surface, colors.glassEdge, dp(22)), 22));
-        add(rows, row, 8);
+        add(rows, row, 0);
     }
 
     private void empty(String title, String explanation, String iconName) {
         LinearLayout empty = column(activity);
-        empty.setPadding(dp(22), dp(28), dp(22), dp(28));
-        empty.setBackground(NativeUi.glass(activity, 26));
+        empty.setPadding(0, dp(12), 0, dp(12));
         ImageView image = new ImageView(activity);
         image.setImageDrawable(icon(activity, iconName, colors.accent));
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -549,7 +474,7 @@ final class PeerScreen {
     }
 
     private void folderRows(JSONArray folders, boolean existing, boolean ready) {
-        for (int i = 0; folders != null && i < folders.length(); i++) {
+        for (int i = 0; folders != null && i < folders.length() && (!"home".equals(screen) || i < 3); i++) {
             JSONObject folder = folders.optJSONObject(i);
             if (folder == null) continue;
             String name = nameOf(folder, "Folder");
@@ -639,18 +564,22 @@ final class PeerScreen {
             return;
         }
         if ("home".equals(screen)) {
-            int count = existingFolders == null ? data.optInt("folder_count", -1) : existingFolders.length();
-            if (existing != null && existingReady) {
-                fact("Phone sync worker", existing.optBoolean("phone_online") ? "Running" : "Not responding");
-                if (existing.optInt("pending") != 0) fact("Pending checks", String.valueOf(existing.optInt("pending")));
-            } else if (installed && known) {
-                fact("Sync engine", storage ? "Waiting for storage" : stopped ? "Stopped" : "Running");
+            if (existingReady && !existing.optBoolean("phone_online")) fact("Phone sync worker", "Not responding");
+            if (existingReady && existing.optInt("pending") > 0) fact("Pending checks", String.valueOf(existing.optInt("pending")));
+            int directCount = folders == null ? 0 : folders.length();
+            int existingCount = existingFolders == null ? 0 : existingFolders.length();
+            if (directCount + existingCount > 0) {
+                section("Folders");
+                folderRows(existingFolders, true, existingReady);
+                folderRows(folders, false, known);
+                if (directCount > 3 || existingCount > 3)
+                    entry("All folders", "", "tab_folders", () -> activity.showPeerScreen("folders"));
+            } else if (existing != null || installed) {
+                entry("Folders", "", "tab_folders", () -> activity.showPeerScreen("folders"));
             }
-            entry(count < 0 ? "Folders" : count + (count == 1 ? " folder" : " folders"),
-                    "View shared files", "tab_folders", () -> activity.showPeerScreen("folders"));
             boolean hasDevices = (existingDevices != null && existingDevices.length() != 0)
                     || (devices != null && devices.length() != 0);
-            if (hasDevices) section("Your devices");
+            if (hasDevices) section("Devices");
             if (existingDevices != null && existingDevices.length() != 0) deviceRows(existingDevices, true, existingReady);
             if (devices != null && devices.length() != 0) deviceRows(devices, false, known);
             if (installed && (storage || stopped) && existing != null) section("Sync between devices");
@@ -663,7 +592,7 @@ final class PeerScreen {
             folderRows(folders, false, known);
             if ((known || !installed) && (folders == null || folders.length() == 0)
                     && (existingFolders == null || existingFolders.length() == 0) && existing == null)
-                empty("Your files, together", installed ? "Choose a folder to share with your devices."
+                empty("No folders yet", installed ? "Choose a folder to share with your devices."
                         : "Set up this phone to start sharing folders.", "tab_folders");
         } else if ("devices".equals(screen)) {
             if (existingDevices != null && existingDevices.length() != 0) deviceRows(existingDevices, true, existingReady);
@@ -671,7 +600,7 @@ final class PeerScreen {
             deviceRows(devices, false, known);
             if ((known || !installed) && (devices == null || devices.length() == 0)
                     && (existingDevices == null || existingDevices.length() == 0))
-                empty("Keep your devices close", installed ? "Connect a computer to share files securely."
+                empty("No devices yet", installed ? "Connect a computer to share files securely."
                         : "Set up this phone, then connect your computer.", "tab_devices");
         }
 
@@ -697,8 +626,8 @@ final class PeerScreen {
             primary = actionRow(activity, "Connect a computer", "", () -> controls.pairing(data.optBoolean("needs_network")));
         } else if (existing == null || prefs.getBoolean("peer_guide_pending", false)) {
             boolean needsComputer = devices == null || devices.length() == 0;
-            primary = actionRow(activity, needsComputer ? "Connect a computer" : "See your folders", "",
-                    () -> activity.showPeerScreen(needsComputer ? "devices" : "folders"));
+            if (needsComputer && known) primary = actionRow(activity, "Connect a computer", "",
+                    () -> controls.pairing(data.optBoolean("needs_network")));
         }
         if (primary != null) {
             NativeUi.primary(activity, primary);
@@ -741,6 +670,7 @@ final class PeerScreen {
                 explanation = "Pull down to check again.";
                 tone = "attention";
             } else if (stale) {
+                status = "Waiting for a fresh check";
                 explanation = "Last known status. Pull down to check again.";
                 tone = "";
             }
@@ -751,11 +681,9 @@ final class PeerScreen {
             }
             label(headline, status);
             label(detail, explanation);
-            headline.setTextColor(0xffeff6f7);
             String symbol = "ready".equals(tone) ? "status_check"
                     : "attention".equals(tone) || "error".equals(tone) ? "status_attention" : "sync_mark";
-            statusIcon.setImageDrawable(icon(activity, symbol, "attention".equals(tone) || "error".equals(tone)
-                    ? 0xffffcf9b : colors.glacier));
+            statusIcon.setImageDrawable(icon(activity, symbol, colors.status(tone)));
         }
         String checkedAt = checked == 0 ? "" : "Checked " + DateFormat.getTimeFormat(activity).format(new Date(checked));
         String feedback = "";

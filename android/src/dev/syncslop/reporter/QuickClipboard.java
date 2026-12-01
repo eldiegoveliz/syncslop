@@ -17,7 +17,7 @@ final class QuickClipboard {
         button.setImageResource(activity.getResources().getIdentifier("clipboard_toolbar", "drawable", activity.getPackageName()));
         button.setScaleType(ImageView.ScaleType.CENTER);
         button.setImageTintList(ColorStateList.valueOf(activity.appearance.accent));
-        button.setBackground(NativeUi.feedback(activity, NativeUi.glass(activity, 24), 24));
+        button.setBackground(NativeUi.feedback(activity, null, 10));
         button.setPadding(0, 0, 0, 0);
         button.setContentDescription("Send clipboard");
         button.setTooltipText("Send clipboard");

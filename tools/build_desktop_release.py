@@ -154,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=SOURCE)
     parser.add_argument('--output', type=Path, default=SOURCE / 'dist/desktop')
-    parser.add_argument('--label', default='0.4.6.1', help='Artifact filename only; does not change release metadata')
+    parser.add_argument('--label', default='0.4.6.2', help='Artifact filename only; does not change release metadata')
     parser.add_argument('--platform', choices=('all', 'arch-linux', 'windows-x64'), default='all')
     parser.add_argument('--dependency-cache', type=Path)
     parser.add_argument('--download-dependencies', action='store_true')

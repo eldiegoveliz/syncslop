@@ -5,7 +5,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -18,7 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Shared native surfaces. Glass stays translucent without blurring labels or icons. */
+/** Shared controls and surfaces for the native screens. */
 final class NativeUi {
     static int dp(View view, int value) {
         return Math.round(value * view.getResources().getDisplayMetrics().density);
@@ -32,19 +32,14 @@ final class NativeUi {
         return fill;
     }
 
-    static GradientDrawable glass(MainActivity activity, int radius) {
-        AppAppearance c = activity.appearance;
-        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{c.glassTop, c.glassBottom});
-        fill.setCornerRadius(Math.round(radius * activity.getResources().getDisplayMetrics().density));
-        fill.setStroke(1, c.glassEdge);
-        return fill;
-    }
-
-    static RippleDrawable feedback(MainActivity activity, Drawable background, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(0x20000000 | (activity.appearance.accent & 0xffffff)),
-                background, surface(Color.WHITE, Color.TRANSPARENT,
-                radius * activity.getResources().getDisplayMetrics().density));
+    static Drawable feedback(MainActivity activity, Drawable background, int radius) {
+        StateListDrawable states = new StateListDrawable();
+        GradientDrawable pressed = surface(activity.appearance.paper, activity.appearance.accent,
+                radius * activity.getResources().getDisplayMetrics().density);
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{android.R.attr.state_focused}, pressed);
+        states.addState(new int[]{}, background == null ? surface(Color.TRANSPARENT, 0, 0) : background);
+        return states;
     }
 
     static Drawable icon(MainActivity activity, String name, int tint, int size) {
@@ -58,8 +53,8 @@ final class NativeUi {
 
     static void primary(MainActivity activity, Button button) {
         AppAppearance c = activity.appearance;
-        button.setTextColor(c.dark ? c.paper : Color.WHITE);
-        button.setBackground(feedback(activity, surface(c.accent, Color.TRANSPARENT, dp(button, 19)), 19));
+        button.setTextColor(c.paper);
+        button.setBackground(surface(c.ink, Color.TRANSPARENT, dp(button, 8)));
         button.setPadding(dp(button, 18), dp(button, 14), dp(button, 18), dp(button, 14));
         button.setGravity(Gravity.CENTER);
         button.setCompoundDrawablesRelative(null, null, null, null);
@@ -76,7 +71,7 @@ final class NativeUi {
         field.setPadding(dp(field, 16), dp(field, 14), dp(field, 16), dp(field, 14));
         ColorStateList stroke = new ColorStateList(new int[][]{
                 new int[]{android.R.attr.state_focused}, new int[]{}}, new int[]{c.accent, c.glassEdge});
-        GradientDrawable fill = surface(c.surface, Color.TRANSPARENT, dp(field, 16));
+        GradientDrawable fill = surface(c.surface, Color.TRANSPARENT, dp(field, 10));
         fill.setStroke(dp(field, 1), stroke);
         field.setBackground(fill);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
@@ -122,26 +117,16 @@ final class NativeUi {
                 TextView text = (TextView) child;
                 text.setTextColor(activity.appearance.muted);
                 text.setLineSpacing(dp(text, 3), 1);
-                if (text.getTextSize() < 14 * text.getResources().getDisplayMetrics().scaledDensity) text.setTextSize(14);
+                if (text.getTextSize() <= 14 * text.getResources().getDisplayMetrics().scaledDensity) text.setTextSize(activity.appearance.smallSize());
                 group = null;
             }
             if (control) {
                 if (group == null) {
                     group = PeerScreen.column(activity);
-                    group.setPadding(dp(group, 4), dp(group, 4), dp(group, 4), dp(group, 4));
-                    group.setBackground(surface(activity.appearance.surface, activity.appearance.glassEdge, dp(group, 22)));
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
                     lp.topMargin = dp(group, 8);
                     lp.bottomMargin = dp(group, 8);
                     page.addView(group, lp);
-                }
-                if (group.getChildCount() > 0) {
-                    View divider = new View(activity);
-                    divider.setBackgroundColor(activity.appearance.glassEdge);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
-                    lp.setMarginStart(dp(divider, 48));
-                    lp.setMarginEnd(dp(divider, 14));
-                    group.addView(divider, lp);
                 }
                 group.addView(child, new LinearLayout.LayoutParams(-1, -2));
             } else {

@@ -23,7 +23,7 @@ final class AppAppearance {
     }
 
     enum Accent {
-        ICON("icon", "Glacier", ""), PLUM("plum", "Plum", "SyncslopPlum"),
+        ICON("icon", "Blue", ""), PLUM("plum", "Plum", "SyncslopPlum"),
         COPPER("copper", "Copper", "SyncslopCopper");
 
         final String id, label, overlay;
@@ -40,12 +40,16 @@ final class AppAppearance {
         }
     }
 
-    final boolean dark;
-    final int paper, ink, muted, accent, attention, glassTop, glassBottom, glassEdge, surface, petrol, glacier;
+    static final String CONTRAST_KEY = "text_contrast";
+    static final String LARGE_TEXT_KEY = "larger_small_text";
+    final boolean dark, highContrast, largeText;
+    final int paper, ink, muted, accent, attention, glassEdge, surface;
     final Theme theme;
     final Accent color;
 
     AppAppearance(Activity activity, SharedPreferences prefs) {
+        highContrast = prefs.getBoolean(CONTRAST_KEY, false);
+        largeText = prefs.getBoolean(LARGE_TEXT_KEY, false);
         theme = Theme.read(prefs);
         color = Accent.read(prefs);
         int system = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -60,15 +64,11 @@ final class AppAppearance {
         int surfaceResource = activity.getResources().getIdentifier(dark ? "paper_dark" : "paper_light",
                 "color", activity.getPackageName());
         paper = activity.getColor(surfaceResource);
-        ink = dark ? 0xffeff6f7 : 0xff14343f;
-        muted = dark ? 0xffa9c3c9 : 0xff526e77;
-        attention = dark ? 0xffffcf9b : 0xff89431d;
-        surface = dark ? 0xff18313a : 0xfffbfefe;
-        petrol = dark ? 0xff123b48 : 0xff14343f;
-        glacier = 0xffa0dad9;
-        glassTop = dark ? 0xf035515a : 0xfaffffff;
-        glassBottom = dark ? 0xe01b343f : 0xe0d8efef;
-        glassEdge = dark ? 0xff526c74 : 0xffcee2e4;
+        ink = dark ? 0xffedf0f3 : 0xff18202a;
+        muted = highContrast ? ink : dark ? 0xffabb4bd : 0xff52606d;
+        attention = ink;
+        surface = paper;
+        glassEdge = muted;
     }
 
     private static int style(Activity activity, String name) {
@@ -76,16 +76,12 @@ final class AppAppearance {
     }
 
     int status(String tone) {
-        switch (tone) {
-            case "ready": return dark ? 0xffa0dad9 : 0xff086678;
-            case "active": return dark ? 0xffa0dad9 : 0xff086678;
-            case "attention": return attention;
-            case "error": return dark ? 0xffffb3b2 : 0xffa2282c;
-            default: return ink;
-        }
+        return "active".equals(tone) ? accent : ink;
     }
 
+    int smallSize() { return largeText ? 16 : 14; }
+
     String browserFragment() {
-        return "&appearance=" + theme.id + "&accent=" + color.id;
+        return "&appearance=" + theme.id + "&accent=" + color.id + "&contrast=" + highContrast + "&largeText=" + largeText;
     }
 }

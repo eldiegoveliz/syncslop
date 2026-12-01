@@ -7,12 +7,12 @@ Closing the window keeps syncing; use **Stop Syncslop** to stop the peer.
 No server deployment is needed.
 
 These are unsigned, locally built preview kits. They establish no release update
-trust. The `0.4.6.1` filename identifies this UI preview; the shared engine's
+trust. The `0.4.6.2` filename identifies this UI preview; the shared engine's
 release identity comes from the integrated source, not this package label.
 
 ## Windows 10 x64
 
-1. Extract the whole `syncslop-0.4.6.1-windows-x64.zip` archive.
+1. Extract the whole `syncslop-0.4.6.2-windows-x64.zip` archive.
 2. Double-click **Install Syncslop.cmd**. No administrator access is needed.
 3. Reopen **Syncslop** from the desktop or Start menu. Pair a device and choose
    folders in the dashboard.
@@ -44,7 +44,7 @@ Install dependencies with your normal package manager:
 sudo pacman -S --needed python openssl chromium
 ```
 
-Extract `syncslop-0.4.6.1-arch-linux.tar.gz`, open its **Syncslop Desktop**
+Extract `syncslop-0.4.6.2-arch-linux.tar.gz`, open its **Syncslop Desktop**
 directory, then run:
 
 ```sh
@@ -104,11 +104,11 @@ From a reviewed source export with the final dashboard integrated:
 
 ```sh
 python3 tools/build_desktop_release.py \
-  --output /root/syncthing/artifacts/sync-0.4.6.1 \
+  --output /root/syncthing/artifacts/sync-0.4.6.2 \
   --dependency-cache /root/.cache/syncslop-desktop-build \
   --download-dependencies
 python3 tools/verify_desktop_release.py \
-  --directory /root/syncthing/artifacts/sync-0.4.6.1
+  --directory /root/syncthing/artifacts/sync-0.4.6.2
 ```
 
 Only the first build needs dependency downloads. Omit `--download-dependencies`

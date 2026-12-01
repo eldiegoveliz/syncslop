@@ -166,7 +166,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--source', type=Path, default=SOURCE)
-    parser.add_argument('--label', default='0.4.6.1')
+    parser.add_argument('--label', default='0.4.6.2')
     args = parser.parse_args()
     report = {'archives': []}
     for suffix in ('arch-linux.tar.gz', 'windows-x64.zip'):
