@@ -66,6 +66,7 @@ def verify(playwright, executable=None, output=None):
         test_peer_app.eventually(lambda: source.status()['vault_sources'] == [vault_id],
                                  description='source receiving consent saved by browser')
         first.locator('[data-page="folders"]').click()
+        first.locator('#folders .folder-settings > summary').click()
         destination = first.locator('.archive-targets input[value="' + vault_id + '"]')
         destination.focus()
         destination.press('Space')
