@@ -322,7 +322,7 @@ def verify(args, root):
         overview = execute()['peer_result']
         assert overview['title'] == 'Connect another device', overview
         assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices',
-                                 'can_add_folder', 'needs_network', 'engine_version'}
+                                 'can_add_folder', 'needs_network', 'engine_version', 'activity'}
         assert overview['folder_count'] == 1 and overview['device_count'] == 0
         assert overview['folders'][0]['name'] == config['collections'][0]['id']
         assert set(overview['folders'][0]) == {'name', 'state', 'tone', 'mode', 'scanned', 'targets'}

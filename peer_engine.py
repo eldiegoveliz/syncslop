@@ -59,6 +59,8 @@ class PeerEngine(VaultEngineMixin):
         self.platform = platform if platform is not None else _platform_default()
         self.store = PeerStore(config,platform=self.platform,fault_hook=fault_hook)
         self.device_id = self.store.device_id
+        self.payload_stats = {direction: {'bytes': 0, 'seconds': 0.0, 'last': 0}
+                              for direction in ('sent', 'received')}
         self.lock = self.store.mutex
         # Local observations and filesystem publication must stay ordered even
         # when slow I/O releases the metadata mutex for HTTP and controls.
@@ -1278,6 +1280,21 @@ class PeerEngine(VaultEngineMixin):
         if type(limit) is not int or not 1<=limit<=1000 or type(offset) is not int or offset<0:
             raise PeerError('Invalid pagination')
 
+    def record_payload(self, direction, size, started):
+        elapsed = time.monotonic() - started
+        with self.lock:
+            totals = self.payload_stats[direction]
+            totals['bytes'] += size
+            totals['seconds'] += elapsed
+            totals['last'] = int(time.time())
+
+    def _activity(self):
+        files = []
+        for raw, in self.store.db.execute('SELECT value FROM versions ORDER BY seq DESC LIMIT 12'):
+            version = json.loads(raw)
+            files.append({key: version[key] for key in ('collection', 'path', 'kind', 'size')})
+        return {**{name: dict(values) for name, values in self.payload_stats.items()}, 'files': files}
+
     def status(self, include_records=True, *, limit=100, offset=0):
         self._pagination(limit,offset)
         with self.lock:
@@ -1302,7 +1319,7 @@ class PeerEngine(VaultEngineMixin):
             usage = self.store.storage_usage()
             vault_status=self.archive_status(limit=limit,offset=offset,include_records=include_records)
             archive_count=self.store.vault.list(1,0)['total']
-            return {'device_id':self.device_id,'mode':self.mode,'peers':peers,'pending_apply':pending_apply,
+            return {'device_id':self.device_id,'mode':self.mode,'peers':peers,'activity':self._activity(),'pending_apply':pending_apply,
                 'collections':[{'id':name,'mode':value['mode'],'sender_bridge':value['sender_bridge']}
                     for name,value in self.collections.items()],
                 'archives':self.list_archives(limit=limit,offset=offset) if include_records else [],

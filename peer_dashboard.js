@@ -387,7 +387,27 @@ function renderIssues(status){
   if(status.runtime_error)root.prepend(row('This device',String(status.runtime_error)));
   root.hidden=!root.children.length;
 }
+function renderFileActivity(activity){
+  const transfers=$('#activity-transfers'), files=$('#activity-files');
+  const signature=JSON.stringify(activity||null);
+  if(transfers.dataset.signature===signature)return;
+  transfers.dataset.signature=signature;
+  transfers.replaceChildren(); files.replaceChildren();
+  if(!activity){empty(transfers,'Transfer measurements unavailable.');return;}
+  for(const [key,label] of [['sent','Sent'],['received','Received']]){
+    const sample=activity[key];
+    if(!sample?.last)continue;
+    const rate=sample.seconds>0?bytes(sample.bytes/sample.seconds)+'/s average':'Rate unavailable';
+    transfers.append(row(label,bytes(sample.bytes)+' since engine start · '+rate+' · '+sample.seconds.toFixed(2)+' s of payload requests · '+new Date(sample.last*1000).toLocaleString()));
+  }
+  if(!transfers.childElementCount)empty(transfers,'No payload transfers since engine start.');
+  for(const file of activity.files||[]){
+    files.append(row(file.path,file.collection+' · '+file.kind+(file.kind==='file'?' · '+bytes(file.size):'')));
+  }
+  if(!files.childElementCount)empty(files,'No recorded file changes.');
+}
 function render(status){
+  renderFileActivity(status.activity);
   latest=status;$('#device-name').textContent=status.device_name||'This device';
   const peers=Object.values(status.peers||{}),collections=status.collections||[],archivePending=status.archive_pending_count||0;
   const pending=peers.reduce((sum,peer)=>sum+(peer.pending||0),0)+(status.pending_apply||0);

@@ -57,6 +57,10 @@ def _json(body):
     return value
 
 
+def payload_request(path):
+    return path.startswith(('/v1/object/', '/v1/archive/object/', '/v1/archive/content/'))
+
+
 class PeerClient:
     def __init__(self, engine, peer_id):
         self.engine, self.peer_id = engine,peer_id
@@ -91,6 +95,7 @@ class PeerClient:
             connection = http.client.HTTPSConnection(self.url.hostname,self.url.port or 443,timeout=self.timeout,context=context)
         else:
             connection = http.client.HTTPConnection(self.url.hostname,self.url.port or 80,timeout=self.timeout)
+        started = time.monotonic()
         try:
             connection.connect()
             if self.pin:
@@ -110,7 +115,11 @@ class PeerClient:
                 if response.status == 400 and error == 'PeerError':
                     raise PeerRejectedError('Peer rejected request metadata')
                 raise PeerError('Peer rejected request')
-            return _json(value) if json_result else value
+            result = _json(value) if json_result else value
+            if payload_request(path):
+                sending = method == 'PUT'
+                self.engine.record_payload('sent' if sending else 'received', len(body if sending else value), started)
+            return result
         except (http.client.HTTPException,ssl.SSLError) as error:
             raise PeerError('Peer transfer interrupted') from error
         finally:
@@ -507,6 +516,7 @@ class PeerServer:
                 pass
 
             def _handle(self):
+                started = time.monotonic()
                 key,nonce = None,''
                 try:
                     self.connection.settimeout(15)
@@ -531,7 +541,10 @@ class PeerServer:
                             raise PeerError('Authentication failed')
                         engine.store.nonce(peer,nonce,timestamp)
                     payload,content_type = owner.dispatch(peer,self.command,self.path,body)
-                    self._reply(200,payload,content_type,key,nonce)
+                    replied = self._reply(200,payload,content_type,key,nonce)
+                    if replied and payload_request(self.path):
+                        sending = self.command == 'GET'
+                        engine.record_payload('sent' if sending else 'received', len(payload if sending else body), started)
                 except (PeerError,OSError,ValueError,KeyError,TypeError) as error:
                     # Bounded error identity excludes paths, keys and exception
                     # text while preserving a concrete rejected status.
@@ -548,8 +561,9 @@ class PeerServer:
                     self.end_headers()
                     self.wfile.write(payload)
                     self.close_connection = True
+                    return True
                 except (BrokenPipeError,ConnectionResetError):
-                    pass
+                    return False
 
             do_GET = _handle
             do_POST = _handle

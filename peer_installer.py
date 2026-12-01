@@ -1195,6 +1195,8 @@ def android_overview(value):
         result = {'title': title, 'detail': detail, 'tone': tone}
         if value.get('running'):
             result.update(folders=folder_rows, devices=device_rows, folder_count=len(folders), device_count=len(peers))
+        if value.get('engine_ready') and isinstance(value.get('activity'), dict):
+            result['activity'] = value['activity']
         if value.get('native_folder_add') is True:
             result['can_add_folder'] = True
         if type(value.get('release_version')) is int:

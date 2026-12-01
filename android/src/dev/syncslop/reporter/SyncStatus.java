@@ -17,6 +17,7 @@ final class SyncStatus {
  final List<Collection> collections;
  final boolean phoneOnline,laptopOnline,hasSample;
  final Relay relay;
+ JSONArray deliveries;
  final List<SyncIssue> issues;
  final boolean moreIssues;
 
@@ -87,8 +88,10 @@ final class SyncStatus {
     catch(JSONException ignored){more=true;}
    }
   }
-  return new SyncStatus(state,title,detail,sampled,success,pending,retrying,collections,
+  SyncStatus result = new SyncStatus(state,title,detail,sampled,success,pending,retrying,collections,
    online(devices,"phone"),online(devices,"laptop"),true,relay==null?null:new Relay(relay),issues,more);
+  result.deliveries=value.optJSONArray("deliveries");
+  return result;
  }
  private static boolean online(JSONObject devices,String name) throws JSONException {
   Object value=devices.getJSONObject(name).get("online");

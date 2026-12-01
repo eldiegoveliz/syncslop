@@ -134,13 +134,14 @@ final class PeerScreen {
 
     static boolean isStatusPage(String screen) {
         return "home".equals(screen) || "folders".equals(screen) || "devices".equals(screen)
-                || "folder.detail".equals(screen) || "device.detail".equals(screen);
+                || "folder.detail".equals(screen) || "device.detail".equals(screen) || "analytics".equals(screen);
     }
 
     static String screenTitle(String screen) {
         if ("settings".equals(screen)) return "Settings";
         if ("folders".equals(screen)) return "Folders";
         if ("devices".equals(screen)) return "Devices";
+        if ("analytics".equals(screen)) return "File activity";
         if ("install".equals(screen)) return "This phone";
         if ("choice".equals(screen)) return "How to share";
         return "Overview";
@@ -245,7 +246,6 @@ final class PeerScreen {
         private final String[] destinations = {"home", "folders", "devices", "settings"};
         private final LinearLayout[] tabs = new LinearLayout[destinations.length];
         private final ImageView[] icons = new ImageView[destinations.length];
-        private final TextView[] labels = new TextView[destinations.length];
         private final MainActivity activity;
         private final LinearLayout strip;
         private int selected = -1;
@@ -257,26 +257,11 @@ final class PeerScreen {
             AppAppearance colors = activity.appearance;
             setBackgroundColor(colors.surface);
             strip = new LinearLayout(activity);
-            LinearLayout lines = column(activity);
-            lines.addView(strip);
-            addView(lines, new FrameLayout.LayoutParams(-1, -2));
+            addView(strip, new FrameLayout.LayoutParams(-1, -2));
             addTab(0, "tab_overview");
             addTab(1, "tab_folders");
             addTab(2, "tab_devices");
             addTab(3, "settings_gear");
-            int width = dp(activity, Math.min(CONTENT_WIDTH, activity.getResources().getConfiguration().screenWidthDp));
-            android.graphics.Paint measure = new android.graphics.Paint(labels[0].getPaint());
-            measure.setTypeface(Typeface.DEFAULT_BOLD);
-            for (TextView label : labels) {
-                if (measure.measureText(label.getText().toString()) + dp(activity, 8) <= width / 4f) continue;
-                LinearLayout secondLine = new LinearLayout(activity);
-                lines.addView(secondLine);
-                for (int i = 2; i < tabs.length; i++) {
-                    strip.removeView(tabs[i]);
-                    secondLine.addView(tabs[i], new LinearLayout.LayoutParams(0, -2, 1));
-                }
-                break;
-            }
         }
 
         void reserveSpace(LinearLayout content) {
@@ -304,7 +289,8 @@ final class PeerScreen {
             tab.setGravity(Gravity.CENTER);
             tab.setBackground(NativeUi.feedback(activity, null, 29));
             tab.setFocusable(true);
-            tab.setContentDescription(title);
+            tab.setContentDescription(index == 0 ? "Home" : title);
+            tab.setTooltipText(tab.getContentDescription());
             tab.setAccessibilityDelegate(new View.AccessibilityDelegate() {
                 @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
@@ -323,16 +309,7 @@ final class PeerScreen {
             tab.addView(image, new LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24)));
             icons[index] = image;
 
-            TextView label = new TextView(activity);
-            label.setText(index == 0 ? "Home" : title);
-            label.setTextSize(activity.appearance.smallSize());
-            label.setTextColor(activity.appearance.accent);
-            label.setPadding(0, dp(activity, 3), 0, 0);
-            label.setIncludeFontPadding(false);
-            label.setGravity(Gravity.CENTER);
-            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            tab.addView(label, new LinearLayout.LayoutParams(-2, -2));
-            labels[index] = label;
+
         }
 
         void select(String destination) {
@@ -341,8 +318,6 @@ final class PeerScreen {
                 if (active) selected = i;
                 tabs[i].setSelected(active);
                 icons[i].getDrawable().setTint(active ? activity.appearance.accent : activity.appearance.muted);
-                labels[i].setTextColor(active ? activity.appearance.ink : activity.appearance.muted);
-                labels[i].setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
             }
         }
     }
@@ -544,6 +519,57 @@ final class PeerScreen {
         }
     }
 
+    private String amount(long bytes) {
+        return android.text.format.Formatter.formatShortFileSize(activity, bytes);
+    }
+
+    private String timeOf(long epoch) {
+        return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                .format(new Date(epoch * 1000));
+    }
+
+    private void showActivity(JSONObject data, JSONObject existing, boolean installed) {
+        if (existing != null) {
+            section("Private server deliveries");
+            JSONArray deliveries = existing.optJSONArray("deliveries");
+            if (deliveries == null || deliveries.length() == 0)
+                fact("Activity", deliveries == null ? "Delivery history unavailable" : "No recent file deliveries");
+            for (int i = 0; deliveries != null && i < deliveries.length(); i++) {
+                JSONObject file = deliveries.optJSONObject(i);
+                if (file == null) continue;
+                long size = file.optLong("size"), start = file.optLong("started"), end = file.optLong("ended");
+                long seconds = end - start;
+                String info = file.optString("source") + " → " + file.optString("destination") + " · " + amount(size);
+                info += end > 0 ? "\nReceived " + timeOf(end) : "\nQueued " + timeOf(start);
+                if (end > 0 && seconds > 0) info += "\n" + seconds + " s from queue to receipt · " + amount(size / seconds) + "/s average";
+                if (end > 0 && seconds == 0) info += " · under 1 s";
+                fact(file.optString("path"), info);
+            }
+        }
+        JSONObject stats = data.optJSONObject("activity");
+        if (installed || existing == null) {
+            section("Direct sync");
+            if (stats == null) { fact("Activity", "Waiting for a direct sync report"); return; }
+            for (String direction : new String[]{"sent", "received"}) {
+                JSONObject total = stats.optJSONObject(direction);
+                if (total == null || total.optLong("last") == 0) continue;
+                long size = total.optLong("bytes");
+                double seconds = total.optDouble("seconds");
+                String line = amount(size) + " since engine start";
+                if (seconds > 0) line += " · " + amount((long)(size / seconds)) + "/s average over "
+                        + String.format(java.util.Locale.getDefault(), "%.2f s", seconds);
+                fact("sent".equals(direction) ? "Sent" : "Received", line + "\nLast payload " + timeOf(total.optLong("last")));
+            }
+            JSONArray files = stats.optJSONArray("files");
+            if (files == null || files.length() == 0) fact("Files", "No recorded file changes");
+            for (int i = 0; files != null && i < files.length(); i++) {
+                JSONObject f = files.optJSONObject(i);
+                if (f != null) fact(f.optString("path"), f.optString("collection") + " · " + f.optString("kind")
+                        + ("file".equals(f.optString("kind")) ? " · " + amount(f.optLong("size")) : ""));
+            }
+        }
+    }
+
     private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known, JSONObject existing) {
         String signature = stored + "|" + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing;
         if (signature.equals(renderedData)) return;
@@ -557,6 +583,10 @@ final class PeerScreen {
         boolean storage = data.optBoolean("storage_blocked"), stopped = data.optBoolean("stopped");
         NativePeerControls controls = activity.nativeControls();
 
+        if ("analytics".equals(screen)) {
+            showActivity(data, existing, installed);
+            return;
+        }
         if ("folder.detail".equals(screen) || "device.detail".equals(screen)) {
             boolean isFolder = "folder.detail".equals(screen);
             detailPage(activity.detailExisting ? (isFolder ? existingFolders : existingDevices)
@@ -582,6 +612,7 @@ final class PeerScreen {
             if (hasDevices) section("Devices");
             if (existingDevices != null && existingDevices.length() != 0) deviceRows(existingDevices, true, existingReady);
             if (devices != null && devices.length() != 0) deviceRows(devices, false, known);
+            entry("File activity", "", "activity_outline", () -> activity.showPeerScreen("analytics"));
             if (installed && (storage || stopped) && existing != null) section("Sync between devices");
         } else if ("folders".equals(screen)) {
             if (existing != null) {

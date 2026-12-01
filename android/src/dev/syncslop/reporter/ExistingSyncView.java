@@ -49,7 +49,7 @@ final class ExistingSyncView {
                 ? "Last successful sync " + last : clean(status.detail, 160);
         return NativePeerControls.fields("title", title, "folders", previousFolders,
                 "devices", new JSONArray().put(laptop), "laptop", status.laptopOnline, "phone_online", status.phoneOnline,
-                "detail", detail, "pending", status.pendingChecks, "tone", ready ? tone(status.state) : "",
+                "deliveries", ready ? status.deliveries : null, "detail", detail, "pending", status.pendingChecks, "tone", ready ? tone(status.state) : "",
                 "ready", ready);
     }
 
