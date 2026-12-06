@@ -12,9 +12,10 @@
         "Isolate native installer inbox modules and compare actual PowerShell parent environments",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Run disposable signed release assembly in CI and assert initial native Windows signed version adoption"
+        "Run disposable signed release assembly in CI and assert initial native Windows signed version adoption",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "2064db1848e6794e4012c7d9aca338983848ddc19ff70d7f2a9c88dc315baa5a",
+      "export_sha256": "c457c55429abad0a6ecba46024594440cf56809c5c37f87d54099a95e650bc17",
       "origin": "reviewed-new-source",
       "path": ".github/workflows/check.yml",
       "source_sha256": "a6d243ae40f43f854524b8ed367b400b488942ee12c152ecc10f570a2f7fb860"
@@ -42,6 +43,15 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "17034dd9eb70f8db535bd99155a1f703e71ba7b842a528271524ad63cbcca134",
+      "origin": "reviewed-new-source",
+      "path": "DESIGN.md",
+      "source_sha256": "17034dd9eb70f8db535bd99155a1f703e71ba7b842a528271524ad63cbcca134"
+    },
+    {
+      "changes": [
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
       ],
       "export_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
@@ -60,9 +70,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "56eca8fbf27e888fc2d23ec2156133c51ebd24525006f84137b091cdb9f8f396",
+      "export_sha256": "7cbb3d6424db6b0dd2641912808afe75ff8ce67441666037e2f61f00b6df1fb2",
       "origin": "reviewed-new-source",
       "path": "README.md",
       "source_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f"
@@ -77,19 +88,310 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "a81ab62d4a3d1ae8e6919800d580cd592612bec5fbbb2217d8be2740fd2083fd",
+      "export_sha256": "15cdbce496b1d8fef3368c35ec19cc54fc7c625755c24a370c5d1e1e3c961391",
       "origin": "reviewed-source",
       "path": "android/AndroidManifest.xml",
       "source_sha256": "043d7786f3a746627b52f6bc48a27484b4733a23dda638d378676829d5b8378f"
     },
     {
-      "changes": [],
-      "export_sha256": "4654f5cc773ee1de21c1f6180a8bb051316c42054a1c1b49cd264d51eca67af3",
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "1e5c32545daab4492ce9d0404b58aaed274c3b0a1d9de9ae361cdf5d98ab8cd1",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/action_plus.xml",
+      "source_sha256": "1e5c32545daab4492ce9d0404b58aaed274c3b0a1d9de9ae361cdf5d98ab8cd1"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "336468e4fd72ae0f43f9f6c71cb75d5594bfd8702e02060ea98f625874d0c2f3",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/activity_outline.xml",
+      "source_sha256": "336468e4fd72ae0f43f9f6c71cb75d5594bfd8702e02060ea98f625874d0c2f3"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "bfabed6ea46dea9a0fa679117d041e2a86464f27304e04de8169a620ba1a996a",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/appearance_outline.xml",
+      "source_sha256": "bfabed6ea46dea9a0fa679117d041e2a86464f27304e04de8169a620ba1a996a"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "a6008378d1d48ddcdddf0dc8a843cae80e79f088c5d8b705875284ff9f67ade9",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/clipboard_toolbar.xml",
+      "source_sha256": "a6008378d1d48ddcdddf0dc8a843cae80e79f088c5d8b705875284ff9f67ade9"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "d1dc45a52e474719a81b0a41f3fc501964130b67bb8ca5341349620fd0ad2db8",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/dialog_surface.xml",
+      "source_sha256": "d1dc45a52e474719a81b0a41f3fc501964130b67bb8ca5341349620fd0ad2db8"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "6a46402176146a70ec80f6f33f07ccd8309d1678c2ccadf8a224d613e935afd6",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/dialog_surface_dark.xml",
+      "source_sha256": "6a46402176146a70ec80f6f33f07ccd8309d1678c2ccadf8a224d613e935afd6"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "4225104abce42ad26fb2807426bd0ff49f6922d3c9cd4f7737e46d338526cee4",
       "origin": "reviewed-source",
       "path": "android/res/drawable/icon.xml",
       "source_sha256": "4654f5cc773ee1de21c1f6180a8bb051316c42054a1c1b49cd264d51eca67af3"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "99f0365416703725dfd394226c0e1a19c9850b55258940388d31f6200696e862",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/info_outline.xml",
+      "source_sha256": "99f0365416703725dfd394226c0e1a19c9850b55258940388d31f6200696e862"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "9d2797686f7fcdf4cbfb26740c8056a73a1a6c8b248ea3de1148693e4194fcfb",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/language_outline.xml",
+      "source_sha256": "9d2797686f7fcdf4cbfb26740c8056a73a1a6c8b248ea3de1148693e4194fcfb"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "903091720e929a65a29106fadb19c05abcf6be342265a0b47454a3b25cb4611b",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/link_outline.xml",
+      "source_sha256": "903091720e929a65a29106fadb19c05abcf6be342265a0b47454a3b25cb4611b"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "0d37ed3ed45e0e6acb824f95e34d790060f6af9ecd15483bf8c6d9625ce13b60",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/nav_back.xml",
+      "source_sha256": "0d37ed3ed45e0e6acb824f95e34d790060f6af9ecd15483bf8c6d9625ce13b60"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "17348feb79fde4989bc6a1a05055db211aa593468e21df1c9435d15c585c288b",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/nav_forward.xml",
+      "source_sha256": "17348feb79fde4989bc6a1a05055db211aa593468e21df1c9435d15c585c288b"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "14b0b961ac81939b8fedd117a3775f812b822d1f12fb1236cd2d9c99e548ef8c",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/phone_outline.xml",
+      "source_sha256": "14b0b961ac81939b8fedd117a3775f812b822d1f12fb1236cd2d9c99e548ef8c"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "65db979eab5d83017cd9011e5589db881c9ba22fd62443bf9303e610e074c05d",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/play_outline.xml",
+      "source_sha256": "65db979eab5d83017cd9011e5589db881c9ba22fd62443bf9303e610e074c05d"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "aec04840fbc83972f63344f38ea15b9eb9f914ef1a68b7954912717257e11783",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/settings_gear.xml",
+      "source_sha256": "aec04840fbc83972f63344f38ea15b9eb9f914ef1a68b7954912717257e11783"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "c3a04e4ef7bbc9268188773f2a4eb748033ade2505f4cb621b849bc2b77f332a",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/status_attention.xml",
+      "source_sha256": "c3a04e4ef7bbc9268188773f2a4eb748033ade2505f4cb621b849bc2b77f332a"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "525a0dfad8709a00b3f090739fe846cafec5a39edd8134da5a9fb2e0b133f12d",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/status_check.xml",
+      "source_sha256": "525a0dfad8709a00b3f090739fe846cafec5a39edd8134da5a9fb2e0b133f12d"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "2f68f63a282b37fd3d36b4e94fdc2a1bd860300eef1afc3949e5cc8a2b3cc129",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/stop_outline.xml",
+      "source_sha256": "2f68f63a282b37fd3d36b4e94fdc2a1bd860300eef1afc3949e5cc8a2b3cc129"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "913680f40d9d20aa568e22d58d5ef6e7ba8cb62be861200a93ddf27fa2cc145a",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/sync_mark.xml",
+      "source_sha256": "913680f40d9d20aa568e22d58d5ef6e7ba8cb62be861200a93ddf27fa2cc145a"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "34cbce632144ae4006050f0956964977a916546ce28f3c46c3d25555749e2e83",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/tab_devices.xml",
+      "source_sha256": "34cbce632144ae4006050f0956964977a916546ce28f3c46c3d25555749e2e83"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "b156b451893a6852b3418a644a9b6fd30f7a9ebeddbfac9e1d498494f38609f2",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/tab_folders.xml",
+      "source_sha256": "b156b451893a6852b3418a644a9b6fd30f7a9ebeddbfac9e1d498494f38609f2"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "e2c720bac0bdb34650b0838cfda4f6773f6800fdcab84fceef324a2d33d32606",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/tab_overview.xml",
+      "source_sha256": "e2c720bac0bdb34650b0838cfda4f6773f6800fdcab84fceef324a2d33d32606"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "4532b87dc9d1917fdb898a55db7fed2d1df73dd03ab4a314781f1cae8e5345b1",
+      "origin": "reviewed-new-source",
+      "path": "android/res/drawable/update_outline.xml",
+      "source_sha256": "4532b87dc9d1917fdb898a55db7fed2d1df73dd03ab4a314781f1cae8e5345b1"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "c783c6348bab2f3dc74f1dffc92784fa4c7d42e0a1d2c502939db800321b9a70",
+      "origin": "reviewed-new-source",
+      "path": "android/res/values-b+es+419/strings.xml",
+      "source_sha256": "c783c6348bab2f3dc74f1dffc92784fa4c7d42e0a1d2c502939db800321b9a70"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "ab91debe63bdc025d3903f1b0556c6eff00bee26a7e59fcd63b11304c519d5b9",
+      "origin": "reviewed-new-source",
+      "path": "android/res/values-night/styles.xml",
+      "source_sha256": "ab91debe63bdc025d3903f1b0556c6eff00bee26a7e59fcd63b11304c519d5b9"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "d0a500f5fe6105a4b775c1eabe22e1b7a3fca733ec377faf832269676bf7ac0d",
+      "origin": "reviewed-new-source",
+      "path": "android/res/values/colors.xml",
+      "source_sha256": "d0a500f5fe6105a4b775c1eabe22e1b7a3fca733ec377faf832269676bf7ac0d"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "a23164b771bfcd6fe7e8e4915b6a7ebe0f918ff7d136213b7259fc56b642bb8d",
+      "origin": "reviewed-new-source",
+      "path": "android/res/values/legacy_statuses.xml",
+      "source_sha256": "a23164b771bfcd6fe7e8e4915b6a7ebe0f918ff7d136213b7259fc56b642bb8d"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "762f1aff5cb1ff322892907c8e4147ab549bfe9f3bbd245d04a274bac543b29a",
+      "origin": "reviewed-new-source",
+      "path": "android/res/values/strings.xml",
+      "source_sha256": "762f1aff5cb1ff322892907c8e4147ab549bfe9f3bbd245d04a274bac543b29a"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "2e6c6932f9a0bb1011f6019ba6dce75340138c948fd8defeb64ab23d4260a029",
+      "origin": "reviewed-new-source",
+      "path": "android/res/values/styles.xml",
+      "source_sha256": "2e6c6932f9a0bb1011f6019ba6dce75340138c948fd8defeb64ab23d4260a029"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "1cd7d3f0dff7b10cf8fc697d164010b1f3f6ef18c105cc5e67508569813fc526",
+      "origin": "reviewed-new-source",
+      "path": "android/res/xml/locales.xml",
+      "source_sha256": "1cd7d3f0dff7b10cf8fc697d164010b1f3f6ef18c105cc5e67508569813fc526"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "5ae0223bbe62c403c0acdf75f7f56aa4a755a4cca10a447068baee47c0205097",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/AppAppearance.java",
+      "source_sha256": "5ae0223bbe62c403c0acdf75f7f56aa4a755a4cca10a447068baee47c0205097"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "48323008bf4506829a3a1452f507bc60d75392f4bed9fb6b8113267de55625e3",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/AppLanguage.java",
+      "source_sha256": "48323008bf4506829a3a1452f507bc60d75392f4bed9fb6b8113267de55625e3"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "4abf4df9981796736f21b5236fa5ecf0f0b4fdcfa5556de636f90c354fc0d5ea",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/AppText.java",
+      "source_sha256": "4abf4df9981796736f21b5236fa5ecf0f0b4fdcfa5556de636f90c354fc0d5ea"
     },
     {
       "changes": [
@@ -103,16 +405,62 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "ae40467acd65de1dc682b13371499556745af046ea3eed05b184fd8da83fa22c",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/ClipboardSendActivity.java",
+      "source_sha256": "ae40467acd65de1dc682b13371499556745af046ea3eed05b184fd8da83fa22c"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "59cbc4d6ab8ce11810b816d57cff952b01f39a4acd24c6f02704e973af79d77a",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/ClipboardSync.java",
+      "source_sha256": "59cbc4d6ab8ce11810b816d57cff952b01f39a4acd24c6f02704e973af79d77a"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "378feb01e892107fcb196f66d71d5edaf31bfd5cb5f5ae848df6109509796ba2",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/ExistingSyncView.java",
+      "source_sha256": "378feb01e892107fcb196f66d71d5edaf31bfd5cb5f5ae848df6109509796ba2"
+    },
+    {
+      "changes": [
         "portable-configuration-and-release-trust",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "324b46215650ea493894d187f464c9b84739eca75af452dba89beeeb572baad0",
+      "export_sha256": "db540c9e50ec9b1113088e82a74302aebb2bd3768ce8ee05275aa3d89d250cd5",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/MainActivity.java",
       "source_sha256": "a536effaa19f5702eab37858f91063b703266ce7a1b5617442357743f1a3563f"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "c224a470692980c7b934b315c8303d8f6e7cc0e97c88f9444aaf39de92586e29",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/NativePeerControls.java",
+      "source_sha256": "c224a470692980c7b934b315c8303d8f6e7cc0e97c88f9444aaf39de92586e29"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "38c62887a95b88a852c5cf521410ec98b7d318a05fb22ac9f4c86d256c692198",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/NativeUi.java",
+      "source_sha256": "38c62887a95b88a852c5cf521410ec98b7d318a05fb22ac9f4c86d256c692198"
     },
     {
       "changes": [],
@@ -123,12 +471,22 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "7c2a30d2bc03a23d676c0c7c374decb8f367c9dc556d62108b2a8498968a2199",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/PeerScreen.java",
+      "source_sha256": "7c2a30d2bc03a23d676c0c7c374decb8f367c9dc556d62108b2a8498968a2199"
+    },
+    {
+      "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "55f42a90b45ce245c8b3efa08d21b8a31ea507ce04ab2940dfd6273540021d3c",
+      "export_sha256": "feb093703a02f601b9e896fc43060cf634f3e097448e12168467177dcd21a65a",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxAccess.java",
       "source_sha256": "ea9b1efa5235adfb220764ae8effaa0d7344f26c84c97c7468bbf3ed4b991e10"
@@ -139,21 +497,59 @@
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "d22ca6c342808392b3d14ca1a8eb11c960dfda6cbccbc408ee431c091f0a6bba",
+      "export_sha256": "d4ca27c3c7da2c6212a23e7baeedc344626730cf702e438c6792132bb7fb8dd8",
       "origin": "reviewed-new-source",
       "path": "android/src/dev/syncslop/reporter/PeerTermuxResult.java",
       "source_sha256": "4b1033900881f862a8648021acba16be16f6d045cb65343b17c2e6d0b4ed6c47"
     },
     {
       "changes": [
-        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages"
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "5ad647ec03d3c3cafdbbb7a0fe39ceb73da636ec930d20764b86c0bdfba1b471",
+      "export_sha256": "82c52f38c7ddccb47069559ba896b5d65fb2c8d904ccd26fde1df02999c30d17",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/QuickClipboard.java",
+      "source_sha256": "82c52f38c7ddccb47069559ba896b5d65fb2c8d904ccd26fde1df02999c30d17"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "561fdbe49e3dcb57a39df71c039c6cda5d1fef60899afc773db54c88235fd333",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/RefreshScrollView.java",
+      "source_sha256": "561fdbe49e3dcb57a39df71c039c6cda5d1fef60899afc773db54c88235fd333"
+    },
+    {
+      "changes": [
+        "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "44a67ff8e46f415a21528dd61258830eb520b5df8e08d46ad018f3edef477b84",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/ReportService.java",
       "source_sha256": "76ff604eda101700c501fbcaeaa35bb7117cf33c062c0a2b35b6ce64ee43f18b"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "f550d86bf02afed253e1f91d9b3b4e80d9209c43a2bcf35255328e082d9323ff",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/SyncIssue.java",
+      "source_sha256": "f550d86bf02afed253e1f91d9b3b4e80d9209c43a2bcf35255328e082d9323ff"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "a956fecd2ef491cfe220173018f51df77f7c3980c3a1acef998fd86fab78e7fb",
+      "origin": "reviewed-new-source",
+      "path": "android/src/dev/syncslop/reporter/SyncStatus.java",
+      "source_sha256": "a956fecd2ef491cfe220173018f51df77f7c3980c3a1acef998fd86fab78e7fb"
     },
     {
       "changes": [],
@@ -187,18 +583,20 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "e5fde6d431970850e0126dd80361b019a41d3d74001fb9a6bf18ef136ebd9653",
+      "export_sha256": "5ddc0ea398ada586c483dbf943d1d992b48f0763a8e41ff7992a83fb43b63f0c",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/UpdateResult.java",
       "source_sha256": "ac088ccd8b8bddfbb28d4e65cb7d0b30be07c6fe553ecc2db172b2378ff6e2a4"
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "c7290c13c0ac303bab8eb0913e8cfed4b829077c4cafe5f6c0c4a417c8c0746f",
+      "export_sha256": "05ab67a2b467a219d36131c96a1e7114eb66727c74f5b81e2d217487f4b96747",
       "origin": "reviewed-source",
       "path": "android/src/dev/syncslop/reporter/Updater.java",
       "source_sha256": "febd8c66fc03284cc58ae76031ce1b01812a19cfde39cfea1d2a5925ca615108"
@@ -243,6 +641,60 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "a29ea59a40ff72f35c85bc1af3fc07fb5d6964a11e0784948483567ebec8d05c",
+      "origin": "reviewed-new-source",
+      "path": "desktop/install-linux.sh",
+      "source_sha256": "a29ea59a40ff72f35c85bc1af3fc07fb5d6964a11e0784948483567ebec8d05c"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "69fa54e401e14da6cc5c965253da9d6dbf86f2b509caf8c5e9d037117f2d64c4",
+      "origin": "reviewed-new-source",
+      "path": "desktop/install-windows-desktop.ps1",
+      "source_sha256": "69fa54e401e14da6cc5c965253da9d6dbf86f2b509caf8c5e9d037117f2d64c4"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "e7f04fc319a883366056b7065a6458bdb513b62ed45ac764ca54dbf7379da809",
+      "origin": "reviewed-new-source",
+      "path": "desktop/install-windows.cmd",
+      "source_sha256": "e7f04fc319a883366056b7065a6458bdb513b62ed45ac764ca54dbf7379da809"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "47d214d5e0eff06089f6c02ccb827588a1ed762adca11f72ea4c961b90f86b0d",
+      "origin": "reviewed-new-source",
+      "path": "desktop/open-linux.sh",
+      "source_sha256": "47d214d5e0eff06089f6c02ccb827588a1ed762adca11f72ea4c961b90f86b0d"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "07e1ab2d0223ee3fe469baf41dc258dfc0393355499088bda687513d76759ea4",
+      "origin": "reviewed-new-source",
+      "path": "desktop/syncslop.ico",
+      "source_sha256": "07e1ab2d0223ee3fe469baf41dc258dfc0393355499088bda687513d76759ea4"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "fb97cf0da122721600b167ee82f541db95f47cd7c0ade186d743c810bddd43a1",
+      "origin": "reviewed-new-source",
+      "path": "desktop/syncslop.svg",
+      "source_sha256": "fb97cf0da122721600b167ee82f541db95f47cd7c0ade186d743c810bddd43a1"
+    },
+    {
+      "changes": [
         "portable-configuration-and-release-trust",
         "reviewed-public-alpha-adaptation",
         "Worker 22 preserves unrelated watches after directory removal and durably publishes diagnostic scan discoveries across restart."
@@ -261,9 +713,10 @@
         "reviewed-public-alpha-adaptation",
         "reviewed-public-alpha-adaptation",
         "Worker 22 preserves unrelated watches after directory removal and durably publishes diagnostic scan discoveries across restart.",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "dfc4cd88909090c5ce96c853dd2ac26811c5bde6bac4697b06f961252bb37d8b",
+      "export_sha256": "4b7b3042f42cdcbdf1942a30c1c3f37f7ef4bd3495ef621f6a2f5c7be3f4efb1",
       "origin": "reviewed-source",
       "path": "device_manager.py",
       "source_sha256": "4b7b3042f42cdcbdf1942a30c1c3f37f7ef4bd3495ef621f6a2f5c7be3f4efb1"
@@ -281,11 +734,39 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "ff45d1a17a2c3138ba136106467810582565961af1a1cec6cfe197f9ac45a04e",
+      "export_sha256": "b9d5318480c16e834e45da143551723e2fdbc011e1c9ff035f61c2a5595751b0",
+      "origin": "reviewed-new-source",
+      "path": "docs/android-setup.md",
+      "source_sha256": "b9d5318480c16e834e45da143551723e2fdbc011e1c9ff035f61c2a5595751b0"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "ecb0c70c938c29708bdfbb2c296e3bac694c939c413d4ced6a096b6a3bbe4a8b",
+      "origin": "reviewed-new-source",
+      "path": "docs/android-ux-review.md",
+      "source_sha256": "ecb0c70c938c29708bdfbb2c296e3bac694c939c413d4ced6a096b6a3bbe4a8b"
+    },
+    {
+      "changes": [
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "9f4ff4181b7e45f22bf4da718561e786e2bce8e2768cf5aa8618794be0935093",
       "origin": "public-portability-recipe",
       "path": "docs/build.md"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "3c3e0aed062095ca488939cfda43b3d0634746d5852798d01b4a871b8ce92036",
+      "origin": "reviewed-new-source",
+      "path": "docs/desktop.md",
+      "source_sha256": "3c3e0aed062095ca488939cfda43b3d0634746d5852798d01b4a871b8ce92036"
     },
     {
       "changes": [
@@ -293,9 +774,10 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
-        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations"
+        "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "beab5eb3704aff530f84bc0b8e18f2a8136b5ba4c5c37b789e0b09343569dbd7",
+      "export_sha256": "45499c35e3e0fc4dcb84a99a5b4331d7ba546dcf206d4704ea4cb04b127789f6",
       "origin": "reviewed-new-source",
       "path": "docs/device-peer-setup.md",
       "source_sha256": "59746e1859e7c50ae8c1fc6e585f2c3f0db6c0a9431b112e54acfa5188bc35c4"
@@ -339,6 +821,24 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "24ce6682667b19104d36bd47f8fe55f2c30cae3a85e678dcd043eccef03fcea1",
+      "origin": "reviewed-new-source",
+      "path": "docs/screenshots/android-folders.jpg",
+      "source_sha256": "24ce6682667b19104d36bd47f8fe55f2c30cae3a85e678dcd043eccef03fcea1"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "f7857835233c2b911c0e86047e3f67f8579e45ab598a49f3c33e5e35f15636d4",
+      "origin": "reviewed-new-source",
+      "path": "docs/screenshots/android-overview.jpg",
+      "source_sha256": "f7857835233c2b911c0e86047e3f67f8579e45ab598a49f3c33e5e35f15636d4"
+    },
+    {
+      "changes": [
         "device-peer-runtime-and-native-platform-proof"
       ],
       "export_sha256": "5dd8d27824b975a933d7f7c010167cc07bd6f3c7db3cb0bf8334db41a122e6a1",
@@ -360,18 +860,20 @@
       "changes": [
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
         "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route",
-        "Document configured GitHub release destinations without publishing"
+        "Document configured GitHub release destinations without publishing",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "8ade45d651e6f24e5d7e9d8c07175689233f094a9a5085a72f52a8a813bb53fc",
+      "export_sha256": "53e2e6eaed5ca23e125996e8e5b27cf01318bb2d9dda74c4daa872139c554c5e",
       "origin": "reviewed-new-source",
       "path": "docs/updates.md",
       "source_sha256": "2f1267bb2cb091ac64e47c4b2ed663405b77b3c15c979e3e3aa3daa12e9d6ec7"
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "65dc2567a3bfce8227faa6d91106b86c37e104a93654927039ab7275658ec237",
+      "export_sha256": "32520a51b61c7bd00deb1d4a23583276b7129ce7f96ae3ac13cd7a7698687481",
       "origin": "reviewed-new-source",
       "path": "docs/vaults.md",
       "source_sha256": "65dc2567a3bfce8227faa6d91106b86c37e104a93654927039ab7275658ec237"
@@ -421,9 +923,10 @@
         "Pass an actual null string to atomic Windows replacement and retain signed reinstall diagnostics",
         "Isolate native installer inbox modules and compare actual PowerShell parent environments",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route"
+        "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "6c4fc13a8c723f759e494ed7291bb4c44e54c904e8ae273d0f55165b9e97f381",
+      "export_sha256": "a512ff40422abd6a016bf70fd6137e4cedbcff046f22757dfb5e5bec62c524bf",
       "origin": "reviewed-new-source",
       "path": "install-windows.ps1",
       "source_sha256": "3f4e2d4d7989be62d71067e1d670557bd9e1c1b6a14e15c94a8bb332be0ed795"
@@ -533,9 +1036,10 @@
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Make updater idle observation atomic with executor scheduling"
+        "Make updater idle observation atomic with executor scheduling",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "c25957c5af3a5f542be6a853fa90ed5c2ab7f12d9468190b4877bff5d8756cc6",
+      "export_sha256": "4b0f33087fc3a67c4b43a841c33d77aa7f53b7550696b90b62541547b99e893f",
       "origin": "reviewed-new-source",
       "path": "peer_app.py",
       "source_sha256": "c9ac9b7f05c4a26232cfb9780c031af81aba55af8fbd0248c56051c0a0485c51"
@@ -543,9 +1047,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "1b46c58b06e81bccfbfbb46c25e063d715dfb0ec45e1a9d5a261c56e40bc2ae1",
+      "export_sha256": "6556c282829a418d8b67af2c6fa388a34696ae57504bde7d3739db7b439250e5",
       "origin": "reviewed-new-source",
       "path": "peer_dashboard.css",
       "source_sha256": "56fdf6642107556eb21c3673f577701704ca631b205b7d035c65c6ad4c3e6aa2"
@@ -554,9 +1059,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "740accaa7e4e1e904fb005a331d1802206f1bf94db14a2f5db4fb62af53ec4ac",
+      "export_sha256": "b7df310652281f957baa465a9453a97d6d593a7d47be9cfd74fd3cd3004d3019",
       "origin": "reviewed-new-source",
       "path": "peer_dashboard.html",
       "source_sha256": "cebde24450358338080392564acd80d521c325281574c3ca25825a4f9cf069ef"
@@ -565,20 +1071,31 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "a1c3342b871b0ba43a711535b5d186c8a95a546cb6c21e205a29fd37435668fb",
+      "export_sha256": "e325b26c4ff3f404ec89f74fd6aaf8f2d2acde8da3330de54043f962bad0f874",
       "origin": "reviewed-new-source",
       "path": "peer_dashboard.js",
       "source_sha256": "cd9b3d8f633321abf0aa0a004b855712d9084a14da8b40d1423814fb279cb1c6"
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "a0208f061b74470cd8c03d3f02763340a9cbc9ba5def7b77b3655a7eee2aaa87",
+      "origin": "reviewed-new-source",
+      "path": "peer_desktop.py",
+      "source_sha256": "a0208f061b74470cd8c03d3f02763340a9cbc9ba5def7b77b3655a7eee2aaa87"
+    },
+    {
+      "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "ce2cd7492d1370bcb5de6532de80a4f8178b15fc16c9458a2806c59dbfaecfb4",
+      "export_sha256": "e49c2d1d68cb85a23f8eccf9c90abe13b0615995a7514002742406a8c4569eb5",
       "origin": "reviewed-new-source",
       "path": "peer_engine.py",
       "source_sha256": "637a3bdbcedcded87bc4609e4a4c74795e4a4aff200bd400939a7f608b75e645"
@@ -590,9 +1107,10 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "5b4bef3fe59ccc5339e9d49cd6e8c4bf16bf9467e79d6066083defaf7b43eaa0",
+      "export_sha256": "45764144201e8a75473a3d6eceeb7da5852a1acd7501d4da8924b7530d382626",
       "origin": "reviewed-new-source",
       "path": "peer_installer.py",
       "source_sha256": "3008618911642a7ad277bacaf4abfd59e9816dd8f33cf37bd213a8abead632bb"
@@ -630,9 +1148,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "1a22c88ac0e101c0818282e86b49b7a10fa793fda707469d473e0606b0ac6157",
+      "export_sha256": "d375a121eb3000603df3e2cdb28e1e82e47db455ae2e8bcdbc724a94474ddbfe",
       "origin": "reviewed-new-source",
       "path": "peer_setup.py",
       "source_sha256": "1282b3f567ef09c30f76ff2276ff96bd51e61b6b4421eed9e64975ab0555a900"
@@ -641,9 +1160,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "47dedc595d21943686f10669916a3aa94f2719dd1cb5bfbbc2b3915b198f545d",
+      "export_sha256": "1e5a580b45fc8529db23002f517b262afd3d6d95f9b24369b5c0e05115df8ae2",
       "origin": "reviewed-new-source",
       "path": "peer_store.py",
       "source_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89"
@@ -660,9 +1180,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "ef7795154538aead7877d73cbc1997c3a686d6b3b23b5699b62e8cf060bd2f9c",
+      "export_sha256": "19363b63bc5fac1893553f0adfd2e71bfbf851bc6b81fe79a4c289bf063f45fa",
       "origin": "reviewed-new-source",
       "path": "peer_transport.py",
       "source_sha256": "1688f54da030ed3a98ffdf43d879f65290fbff5442be731fbe915d33abe10e7b"
@@ -689,9 +1210,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "f566ec499e010ed27cc752eb018b8f8ef1566203e720e0e5a396246bf07d2b96",
+      "export_sha256": "5ac0c375ef07527234cc9dc75a0516a08443565838fffd5cff9b593355db4ee1",
       "origin": "public-portability-recipe",
       "path": "pyproject.toml"
     },
@@ -706,9 +1228,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "0ed5a6dbe9b6a402e1be9a67c1c4ca75e08ccedd518e95d7f3afea0c59333a98",
+      "export_sha256": "8bc2ba01e1b9d781341dc39e9f749766fa40b950f80fd7b53daca68b121fe6d1",
       "origin": "reviewed-new-source",
       "path": "release.json",
       "source_sha256": "0ed5a6dbe9b6a402e1be9a67c1c4ca75e08ccedd518e95d7f3afea0c59333a98"
@@ -769,6 +1292,15 @@
       "origin": "reviewed-source",
       "path": "test_cloud.py",
       "source_sha256": "7a4cd239701aa941ba2cb2b47c0930fcd63898484c9124a9fd06bde2ff4bfb5e"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "4f83aeb6dd76f90670d85287769c33678cca7f28e02a633fc519d823975e8fbc",
+      "origin": "reviewed-new-source",
+      "path": "test_desktop_packaging.py",
+      "source_sha256": "4f83aeb6dd76f90670d85287769c33678cca7f28e02a633fc519d823975e8fbc"
     },
     {
       "changes": [
@@ -850,6 +1382,15 @@
       "origin": "reviewed-new-source",
       "path": "test_peer_app.py",
       "source_sha256": "f6278c5aa1280197a7fe3e6b98297e5346b599efb489834380afcefb16cc8fb6"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "ab3c360cf258f9d0b3463aebb1b5f23b723834134166cc90ff1fc9131b435412",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_archive_scan_recovery.py",
+      "source_sha256": "ab3c360cf258f9d0b3463aebb1b5f23b723834134166cc90ff1fc9131b435412"
     },
     {
       "changes": [
@@ -1011,6 +1552,15 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "09d528fd16407e03aefdb64f1b3ce7a4521f5f33501089c7c9e4e0f7e41f36a3",
+      "origin": "reviewed-new-source",
+      "path": "test_peer_vault_offer_isolation.py",
+      "source_sha256": "09d528fd16407e03aefdb64f1b3ce7a4521f5f33501089c7c9e4e0f7e41f36a3"
+    },
+    {
+      "changes": [
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
       ],
       "export_sha256": "46d2e1ee95759419c08c28d823116dc51284ed6fcc938f8c998fecffe2a04681",
@@ -1055,9 +1605,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "869f9429b99685564ee0859843a6d103c0d29c2b8d39f483baef36f990f8591a",
+      "export_sha256": "1706920103e1a6a4026b4536697524f7395694f55036038c74619d3ca4451a4f",
       "origin": "reviewed-new-source",
       "path": "test_release_identity.py",
       "source_sha256": "869f9429b99685564ee0859843a6d103c0d29c2b8d39f483baef36f990f8591a"
@@ -1127,6 +1678,15 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "bd51f62344eb6ba88735d379dd84df5f28df3b3f26c33fc5797be82b0a293495",
+      "origin": "reviewed-new-source",
+      "path": "tools/build_desktop_release.py",
+      "source_sha256": "bd51f62344eb6ba88735d379dd84df5f28df3b3f26c33fc5797be82b0a293495"
+    },
+    {
+      "changes": [
         "Disable unused APK incremental-install sidecars for an exact release asset set; retain all launcher notices"
       ],
       "export_sha256": "8d6c5ace68a2fc4a5d260fa99902d4f6c436bab0e3782cfd4d2fb5dbc38deb48",
@@ -1148,9 +1708,10 @@
       "changes": [
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Disable unused APK incremental-install sidecars for an exact release asset set; retain all launcher notices"
+        "Disable unused APK incremental-install sidecars for an exact release asset set; retain all launcher notices",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "ff9ecf8e853836f564c48455085ce4bb4b2deef08665fc1c9936b706ff255974",
+      "export_sha256": "2a5492827b45fd600426e414041e87f7bcab97a1f16afcc4cf1f7639a20a1f46",
       "origin": "public-portability-recipe",
       "path": "tools/build_reporter_apk.py"
     },
@@ -1175,6 +1736,15 @@
       "origin": "reviewed-new-source",
       "path": "tools/compare_peer_protocols.py",
       "source_sha256": "bc0a0f60b5c6a31a30067060fc3e7d6b04719c9f6d2ed31ed4d31eb6333e355e"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "24cb6ff8fc839dc4bd581c1d48b97b9cf1b02e1843d33c4cd8248c63567c7074",
+      "origin": "reviewed-new-source",
+      "path": "tools/dashboard_fixture.cjs",
+      "source_sha256": "24cb6ff8fc839dc4bd581c1d48b97b9cf1b02e1843d33c4cd8248c63567c7074"
     },
     {
       "changes": [
@@ -1230,9 +1800,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "f8f1e2009936c246f16b2b8784e58b70ff387e5fe9f63bb90498b93eec0f476f",
+      "export_sha256": "22b3b990972d1f5b23a00a08e66e174e9b165398ebf9fd57a9616c26ef0c5985",
       "origin": "reviewed-new-source",
       "path": "tools/release_manifest.py",
       "source_sha256": "f8f1e2009936c246f16b2b8784e58b70ff387e5fe9f63bb90498b93eec0f476f"
@@ -1258,12 +1829,30 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "e95dce26ab73c27f1f97c52562e8ee4bd3f927257919c835b146a274d8e5f02b",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_android_setup_browser.py",
+      "source_sha256": "e95dce26ab73c27f1f97c52562e8ee4bd3f927257919c835b146a274d8e5f02b"
+    },
+    {
+      "changes": [
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
       ],
       "export_sha256": "1a0268e1ba3b3f7b9be916922fa0d5d239e1f5e5cd46a5228dd24996c41eff78",
       "origin": "reviewed-new-source",
       "path": "tools/verify_bundled_engine_update.py",
       "source_sha256": "1a0268e1ba3b3f7b9be916922fa0d5d239e1f5e5cd46a5228dd24996c41eff78"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "3022865891c25fbf63921def6c9e2c47ede87af6807cc9c4f22aba780be3e428",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_desktop_release.py",
+      "source_sha256": "3022865891c25fbf63921def6c9e2c47ede87af6807cc9c4f22aba780be3e428"
     },
     {
       "changes": [
@@ -1325,9 +1914,10 @@
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "Android 0.3.1 installs the Termux command-line TLS dependency, verifies preparation, and reports bounded standalone setup diagnostics without log text or exception messages",
         "Repair Android startup through unreadable traversable ancestors; preserve directory confinement; safely retry signed partial installs under the installation lock; report foreground runtime diagnostics; verify Windows inventory generations",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "8a43517a243ccd8cf25ce36ef0cfa9abc16c8833cfb7672ad1e776009eb195e8",
+      "export_sha256": "694c9ce52e726d086361a3d21b61bac38b170776ae65fc4389e250ed8527f2ad",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_android.py",
       "source_sha256": "5c69f1ab08fa555d54850fd724d03cb2cf89ea50a85d60aad654ee06d3fc15fa"
@@ -1335,9 +1925,10 @@
     {
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "abce529148c417c6282057a5c6aff12fd571e7ab73e8aa3db7a41b5d3efeb071",
+      "export_sha256": "71f14a6408e21a0b17ac5e356db406c39629ca87899af5d08042b2ba5b004afe",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_app.py",
       "source_sha256": "17661b7dfae9d6471ff39252f1e04fb349704f7103f6b66f8d92ae6f942fa4f8"
@@ -1375,9 +1966,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Use the production request deadline in durable lifecycle fixtures",
-        "Verify earlier history cleanup separately from later trash expiry, preserve active bytes across both purges, and allow only the four named POSIX-only tests to skip during native Windows verification"
+        "Verify earlier history cleanup separately from later trash expiry, preserve active bytes across both purges, and allow only the four named POSIX-only tests to skip during native Windows verification",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "540f69c0083078842983f1e0842891ed2a186dee0767c13c81b19b3937f8708e",
+      "export_sha256": "8cb3bb387c100f9be5741849eb61e9d7991abcf13d2dd3afdd719e098d12f5f2",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_lifecycle.py",
       "source_sha256": "f43f859be8b2ec5a3f80d712c7cf806e4b7aae51e3f84fe08ec037d27547144d"
@@ -1414,9 +2006,10 @@
     },
     {
       "changes": [
-        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates"
+        "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "53182517f5ea8c5672e4a2874f48c3bdb74b0a10b0690a3320df76afde4b9bd9",
+      "export_sha256": "ab0346c55bffc6e3e8e1439160d15c8a51fac13f99732854a32217a4e238ccd8",
       "origin": "reviewed-new-source",
       "path": "tools/verify_peer_vault_browser.py",
       "source_sha256": "53182517f5ea8c5672e4a2874f48c3bdb74b0a10b0690a3320df76afde4b9bd9"
@@ -1503,6 +2096,15 @@
     },
     {
       "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "9b380d736d25f144846e8c19f90ceddb951e4671bae39a9bdb2bdc7c8e855d2a",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_vault_dashboard.cjs",
+      "source_sha256": "9b380d736d25f144846e8c19f90ceddb951e4671bae39a9bdb2bdc7c8e855d2a"
+    },
+    {
+      "changes": [
         "portable-configuration-and-release-trust",
         "portable-configuration-and-release-trust"
       ],
@@ -1510,6 +2112,15 @@
       "origin": "reviewed-source",
       "path": "tools/verify_watch_startup.py",
       "source_sha256": "5cf1fac146d23eeaa98854b282f5da02011cc5c49356b361da373e0b0f216e3f"
+    },
+    {
+      "changes": [
+        "Review the source and screenshots for public distribution"
+      ],
+      "export_sha256": "793732831ce6bd66c56b1c56bcd00de4dfc9ffd89556c1d40d2c58a0ee3c1352",
+      "origin": "reviewed-new-source",
+      "path": "tools/verify_windows_desktop.py",
+      "source_sha256": "793732831ce6bd66c56b1c56bcd00de4dfc9ffd89556c1d40d2c58a0ee3c1352"
     },
     {
       "changes": [
@@ -1524,9 +2135,10 @@
       "changes": [
         "device-peer-runtime-and-native-platform-proof",
         "Make native fixture imports explicit, compare selected directory identities, and retain immediate installer diagnostics",
-        "Verify earlier history cleanup separately from later trash expiry, preserve active bytes across both purges, and allow only the four named POSIX-only tests to skip during native Windows verification"
+        "Verify earlier history cleanup separately from later trash expiry, preserve active bytes across both purges, and allow only the four named POSIX-only tests to skip during native Windows verification",
+        "Review the source and screenshots for public distribution"
       ],
-      "export_sha256": "f72d2ae090df546f5458ba422288458cd5a4c6f859b4ed2f9055ff4424502d37",
+      "export_sha256": "5e008ea63ca08752ac251c73d01310b157d9d21df47c0f6f459cc55036280d31",
       "origin": "reviewed-new-source",
       "path": "tools/verify_windows_peer.py",
       "source_sha256": "4de71a004d0d09279b3c6247dcf76b3001997d3b2e910cc3c928eb39188b3be7"

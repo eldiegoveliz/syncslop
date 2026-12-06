@@ -1,43 +1,26 @@
 # Install and update device releases
 
-Download a tagged release from
-[Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
-Public downloads become available only after the maintainer publishes a release
-and makes the repository public. A private checkout does not enable public
-Obtainium updates.
+Download Android builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
-## Configured release locations
+## Android 0.4.6.3
 
-GitHub hosts the downloads in `eldiegoveliz/syncslop`; no separate server or
-hosting account is needed. The release workflow uses this repository for both
-publication and the download URLs embedded in signed engine metadata.
+- [Download the signed APK](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk).
+- Add `https://github.com/eldiegoveliz/syncslop` as the GitHub source in Obtainium.
+- The APK includes the matching Termux engine. Follow [Android setup](android-setup.md) to set it up.
+- Choose **Settings → Language → Español (Latinoamérica)** to use the app in Latin American Spanish.
 
-| Purpose | Location |
-| --- | --- |
-| All releases, including betas | https://github.com/eldiegoveliz/syncslop/releases |
-| Latest stable release | https://github.com/eldiegoveliz/syncslop/releases/latest |
-| Obtainium GitHub source | https://github.com/eldiegoveliz/syncslop |
-| Next planned beta | https://github.com/eldiegoveliz/syncslop/releases/tag/v0.4.0-beta.2 |
+The 0.4.6.3 Android release includes the signed APK, corresponding source,
+and checksums. See [Build and verify the alpha](build.md) for desktop and
+standalone engine builds.
 
-After a stable release is published, its device downloads use these addresses:
+## Multi-platform build workflow
 
-```text
-https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk
-https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip
-https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-linux.zip
-https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-termux.zip
-```
+The signed GitHub Actions workflow can build all the packages below when
+Actions and release signing are configured. It publishes on a matching
+version tag after its checks pass. A manual workflow run builds artifacts
+for review.
 
-Beta downloads use `/releases/download/v0.4.0-beta.2/` instead of
-`/releases/latest/download/`. Obtainium discovers beta assets from the GitHub
-source when prereleases are enabled; it should not track a fixed beta asset URL.
-These are configured destinations, not a claim that the new assets exist yet.
-Preparing or merging this configuration does not publish anything. The workflow
-publishes only on a matching version tag after its checks pass; a manual workflow
-run builds artifacts without publishing. Do not push a release tag until release
-publication is intended.
-
-Each release contains these device packages:
+The multi-platform workflow builds these device packages:
 
 | Device | File | Installation |
 | --- | --- | --- |
@@ -58,7 +41,7 @@ Windows installation, open its local page, choose **Updates**, and upload
 This portable engine update uses the existing Windows runtime and trust pin.
 Rerunning the original bootstrap keeps the active signed release in place.
 
-## Verify a download
+## Verify a multi-platform download
 
 1. Obtain the release public key through a channel you trust independently.
 2. Extract the corresponding source archive in a temporary directory.
@@ -112,7 +95,7 @@ sync because an update is available.
 2. In Obtainium, add `https://github.com/eldiegoveliz/syncslop` as a GitHub source.
 3. Set the APK filename filter to `^syncslop-android\.apk$`.
 4. Exclude prereleases for stable updates. To receive beta releases, include
-   prereleases. Beta tags have the form `vX.Y.Z-beta.N`.
+   prereleases. Beta tags use a suffix such as `-beta.2`.
 5. Let Obtainium check and install the APK when you choose.
 
 [Obtainium's documentation](https://wiki.obtainium.imranr.dev/) describes its

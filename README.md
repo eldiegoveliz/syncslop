@@ -5,13 +5,16 @@ when another paired device is reachable. A VPS is optional. Local browser
 controls handle pairing, folder rules, pause/resume, deletion approvals, trash,
 and signed updates.
 
-The standalone peer has Linux and Termux installers and a native Windows
-installer. Windows verification runs on actual Windows CI hosts; Android
-permissions, storage, reboot, and screen-off behavior still need device checks.
-Read [device setup](docs/device-peer-setup.md) to install on a laptop or server, or
-follow [Android setup](docs/android-setup.md) for full sync and vault backup.
+[Download Syncslop for Android](https://github.com/eldiegoveliz/syncslop/releases/latest)
+· [Android setup](docs/android-setup.md) · [Get updates with Obtainium](docs/updates.md#add-syncslop-to-obtainium)
 
-For the 0.4.6.2 desktop preview, see [Windows 10 and Arch Linux installation](docs/desktop.md).
+<img src="docs/screenshots/android-overview.jpg" width="240" alt="Syncslop Android overview showing sync status, folders, and a connected laptop">
+<img src="docs/screenshots/android-folders.jpg" width="240" alt="Syncslop Android Folders screen showing the status of the Documents, Downloads, and Pictures folders">
+
+The standalone peer has Linux, Termux, and Windows installers. See [device
+setup](docs/device-peer-setup.md) for laptop or server setup and [desktop
+builds](docs/desktop.md) for Windows and Arch Linux packaging.
+
 The desktop app runs a standalone peer. Pair it with the phone's standalone sync
 engine. Existing private-server reporting and shared clipboard remain available
 in the Android app.

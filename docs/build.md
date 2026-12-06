@@ -59,6 +59,13 @@ bundle compatibility before replacing a personal deployment. A source export
 with its own update trust does not automatically become a compatible update
 for an older installed app or agent.
 
+For an Android-only release, build from the reviewed commit on `main` and use
+the APK signing certificate from the latest stable Android release. Check the
+package, version code, and signing certificate before uploading. Attach
+`syncslop-android.apk`, the matching source archive, and `SHA256SUMS` to a
+draft release targeting that commit. Verify the uploaded checksums, then
+publish the release as **Latest**. Keep the APK filename fixed for Obtainium.
+
 Create your own signing identity outside the checkout. Back up the private key;
 installed clients must retain the public identity when accepting future updates.
 The source includes no preselected update authority and never imports a private

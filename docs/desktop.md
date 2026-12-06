@@ -104,11 +104,11 @@ From a reviewed source export with the final dashboard integrated:
 
 ```sh
 python3 tools/build_desktop_release.py \
-  --output /root/syncthing/artifacts/sync-0.4.6.2 \
-  --dependency-cache /root/.cache/syncslop-desktop-build \
+  --output dist/desktop \
+  --dependency-cache "${XDG_CACHE_HOME:-$HOME/.cache}/syncslop-desktop-build" \
   --download-dependencies
 python3 tools/verify_desktop_release.py \
-  --directory /root/syncthing/artifacts/sync-0.4.6.2
+  --directory dist/desktop
 ```
 
 Only the first build needs dependency downloads. Omit `--download-dependencies`
