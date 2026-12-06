@@ -245,6 +245,7 @@ final class PeerScreen {
     static final class Dock extends FrameLayout {
         private final String[] destinations = {"home", "folders", "devices", "settings"};
         private final LinearLayout[] tabs = new LinearLayout[destinations.length];
+        private final FrameLayout[] indicators = new FrameLayout[destinations.length];
         private final ImageView[] icons = new ImageView[destinations.length];
         private final MainActivity activity;
         private final LinearLayout strip;
@@ -306,7 +307,10 @@ final class PeerScreen {
             image.setImageDrawable(icon(activity, iconName, activity.appearance.muted));
             image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            tab.addView(image, new LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24)));
+            FrameLayout indicator = new FrameLayout(activity);
+            indicator.addView(image, new FrameLayout.LayoutParams(dp(activity, 24), dp(activity, 24), Gravity.CENTER));
+            tab.addView(indicator, new LinearLayout.LayoutParams(dp(activity, 62), dp(activity, 44)));
+            indicators[index] = indicator;
             icons[index] = image;
 
 
@@ -317,7 +321,10 @@ final class PeerScreen {
                 boolean active = destinations[i].equals(destination);
                 if (active) selected = i;
                 tabs[i].setSelected(active);
-                icons[i].getDrawable().setTint(active ? activity.appearance.accent : activity.appearance.muted);
+                AppAppearance colors = activity.appearance;
+                indicators[i].setBackground(active ? NativeUi.surface(colors.dark ? 0xff303439 : 0xffe5e8eb,
+                        0, dp(activity, 22)) : null);
+                icons[i].getDrawable().setTint(active ? colors.ink : colors.muted);
             }
         }
     }
