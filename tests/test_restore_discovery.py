@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import device_agent
 from device_agent import MultiAgent, load_config
-from test_automation import MemoryClient, MemoryNetwork
+from tests.test_automation import MemoryClient, MemoryNetwork
 
 
 class RestoreDiscoveryTests(unittest.TestCase):

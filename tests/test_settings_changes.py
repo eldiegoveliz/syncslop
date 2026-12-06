@@ -11,7 +11,7 @@ from device_agent import Agent
 from management import Management, ManagementError
 from scheduler import Scheduler
 from settings_changes import SettingsChanges
-from test_automation import MemoryNetwork, MemoryClient, PumpingTransport
+from tests.test_automation import MemoryNetwork, MemoryClient, PumpingTransport
 
 
 class SettingsChangeTest(unittest.TestCase):

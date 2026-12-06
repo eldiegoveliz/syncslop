@@ -16,7 +16,7 @@ import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from monitor import laptop_package
-from _test_releases import SignedReleaseFixture
+from tests._test_releases import SignedReleaseFixture
 from gi.repository import Gio
 
 

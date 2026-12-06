@@ -4,7 +4,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const source = path.resolve(__dirname, '..');
+const source = path.resolve(__dirname, '..', '..');
 const scenarios = ['unconfigured', 'offline-vault', 'confirmed', 'preparing', 'collection-error', 'unshared', 'recovery', 'missing-storage', 'new-receiver', 'ready-receiver'];
 function statusFor(scenario) {
   const status = {

@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from test_peer_app import AppFixture, eventually
+from tests.test_peer_app import AppFixture, eventually
 
 
 class DirectVaultAppTests(AppFixture):

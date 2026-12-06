@@ -17,7 +17,7 @@ from device_agent import Agent, AGENT_VERSION
 from management import ManagementError
 from monitor import Monitor, handler_for
 from settings_changes import SettingsChanges
-from test_automation import MemoryNetwork, MemoryClient, PumpingTransport
+from tests.test_automation import MemoryNetwork, MemoryClient, PumpingTransport
 
 
 class FirstSyncFixture:
@@ -71,7 +71,7 @@ class FirstSyncFixture:
     def serve(self):
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.monitor, b'', 'unused'))
         self.host = '127.0.0.1:' + str(self.server.server_port)
-        self.server.RequestHandlerClass = handler_for(self.monitor, Path(__file__).with_name('monitor.html').read_bytes(), self.host)
+        self.server.RequestHandlerClass = handler_for(self.monitor, (Path(__file__).resolve().parents[1] / 'monitor.html').read_bytes(), self.host)
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
         credential = self.monitor.devices.redeem(self.monitor.devices.issue('laptop')['code'], '127.0.0.1')

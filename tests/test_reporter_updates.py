@@ -93,7 +93,7 @@ class CompanionUpdateTest(unittest.TestCase):
         cls.signer, cls.key = cls.create_key(Path(cls.keys.name) / 'trusted.pem')
         cls.other_signer, cls.other_key = cls.create_key(Path(cls.keys.name) / 'other.pem')
         cls.current = reporter.MANAGED_VERSION
-        cls.source = Path(__file__).resolve().parent
+        cls.source = Path(__file__).resolve().parents[1]
 
     @classmethod
     def tearDownClass(cls):

@@ -32,7 +32,7 @@ def main():
         # caller exports are tested separately with explicit fixture identities.
         for name in ('SUDO_UID', 'SUDO_GID', 'SUDO_USER', 'PKEXEC_UID'):
             environment.pop(name, None)
-        return subprocess.run([sys.executable, '-m', 'unittest', 'test_peer_network', '-q'],
+        return subprocess.run([sys.executable, '-m', 'unittest', 'tests.test_peer_network', '-q'],
             cwd=SOURCE, env=environment).returncode
 
 

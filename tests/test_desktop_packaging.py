@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).resolve().parent
+SOURCE = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('desktop_builder', SOURCE / 'tools/build_desktop_release.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)

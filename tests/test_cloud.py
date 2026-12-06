@@ -263,7 +263,7 @@ class CloudTest(unittest.TestCase):
         result = subprocess.run(
             [
                 sys.executable,
-                str(Path(__file__).with_name("cloud.py")),
+                str(Path(__file__).resolve().parents[1] / 'cloud.py'),
                 "--state", str(state_path),
                 "scan", "laptop", "documents", str(source),
             ],

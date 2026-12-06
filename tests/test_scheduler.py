@@ -14,7 +14,7 @@ from device_agent import MultiAgent, load_config
 from scheduler import (
     Scheduler, SchedulerError, report_delay, retry_delay, validate_event,
 )
-from test_automation import MemoryClient, MemoryNetwork, PumpingTransport
+from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 
 class SchedulerTest(unittest.TestCase):

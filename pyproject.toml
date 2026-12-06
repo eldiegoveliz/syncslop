@@ -9,5 +9,5 @@ dependencies = []
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["."]
+testpaths = ["tests"]
 python_files = ["test_*.py"]

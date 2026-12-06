@@ -17,8 +17,8 @@ def main():
         subprocess.run(['javac', '--release', '8', '-d', temporary,
             str(root / 'android/src/dev/syncslop/reporter/UpdatePolicy.java'),
             str(root / 'android/src/dev/syncslop/reporter/UpdateChoice.java'),
-            str(root / 'tools/VerifyUpdatePolicy.java'),
-            str(root / 'tools/VerifyUpdateChoice.java')], check=True)
+            str(root / 'tests/android/VerifyUpdatePolicy.java'),
+            str(root / 'tests/android/VerifyUpdateChoice.java')], check=True)
         subprocess.run(['java', '-cp', temporary, 'dev.syncslop.reporter.VerifyUpdatePolicy',
             str(apk), '2', '1', 'dev.syncslop.reporter', hashlib.sha256(apk.read_bytes()).hexdigest(),
             str(certificate), str(certificate)], check=True)

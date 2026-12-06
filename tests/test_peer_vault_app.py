@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from urllib.parse import urlencode
 
-from test_peer_app import AppFixture, eventually
+from tests.test_peer_app import AppFixture, eventually
 
 
 class VaultAppTests(AppFixture):

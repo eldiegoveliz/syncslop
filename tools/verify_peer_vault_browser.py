@@ -10,7 +10,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 
 def verify(playwright, executable=None, output=None):
-    import test_peer_app
+    from tests import test_peer_app
     from playwright.sync_api import expect
 
     fixture = test_peer_app.AppFixture()

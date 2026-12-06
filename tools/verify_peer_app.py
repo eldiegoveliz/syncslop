@@ -128,7 +128,7 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     if args.playwright_path:
         sys.path.insert(0, str(args.playwright_path))
-    import test_peer_app
+    from tests import test_peer_app
     suite = (unittest.TestSuite([test_peer_app.InstalledAppTests(args.test)]) if args.test else
              unittest.defaultTestLoader.loadTestsFromTestCase(test_peer_app.InstalledAppTests))
     result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite() if args.browser_only else suite)

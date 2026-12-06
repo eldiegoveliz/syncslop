@@ -7,7 +7,7 @@ import sys
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
-from test_initial_sync import FirstSyncFixture
+from tests.test_initial_sync import FirstSyncFixture
 
 
 def check(playwright, width, executable, output):

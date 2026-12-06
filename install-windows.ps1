@@ -231,12 +231,16 @@ if ($adopted -and -not (Test-Path -LiteralPath (Join-Path $SourceDir 'peer_relea
     throw 'This signed installation requires its original signed bootstrap kit. Updates are installed from the dashboard.'
 }
 foreach ($name in @('peer_platform.py', 'peer_windows_launcher.py', 'peer_windows_vendor.py')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $SourceDir $name))) { throw "Missing public release file: $name" }
+    $sourceFile = Join-Path $SourceDir $name
+    if (-not (Test-Path -LiteralPath $sourceFile) -and $name -ne 'peer_platform.py') {
+        $sourceFile = Join-Path (Join-Path $SourceDir 'desktop') $name
+    }
+    if (-not (Test-Path -LiteralPath $sourceFile)) { throw "Missing public release file: $name" }
     if ($adopted) {
         $existing = Join-Path $InstallDir $name
         if (-not (Test-Path -LiteralPath $existing) -or
             (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ne
-            (Get-FileHash -LiteralPath (Join-Path $SourceDir $name) -Algorithm SHA256).Hash) {
+            (Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash) {
             throw 'The signed installation has a different stable runtime. Its active application was preserved; use dashboard updates.'
         }
         continue
@@ -244,7 +248,7 @@ foreach ($name in @('peer_platform.py', 'peer_windows_launcher.py', 'peer_window
     # The stable bootstrap is outside immutable app versions. This replacement
     # does not stop or alter the existing worker until source staging succeeds.
     $staged = Join-Path $InstallDir ($name + '.' + [Guid]::NewGuid().ToString('N') + '.new')
-    Copy-Item -LiteralPath (Join-Path $SourceDir $name) -Destination $staged -Force
+    Copy-Item -LiteralPath $sourceFile -Destination $staged -Force
     $file = [System.IO.File]::Open($staged, 'Open', 'ReadWrite', 'None')
     try { $file.Flush($true) } finally { $file.Dispose() }
     $target = Join-Path $InstallDir $name

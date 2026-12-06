@@ -20,8 +20,8 @@ from monitor import Monitor, handler_for
 from web_sessions import SessionError, WebSessions
 from automation import Coordinator
 from device_agent import Agent, AGENT_VERSION
-from test_automation import MemoryNetwork, MemoryClient, PumpingTransport
-from _test_releases import SignedReleaseFixture
+from tests.test_automation import MemoryNetwork, MemoryClient, PumpingTransport
+from tests._test_releases import SignedReleaseFixture
 
 
 def managed_status():
@@ -173,7 +173,7 @@ class SignedReleaseTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(body)) as bundle:
             for name in bundle.namelist():
                 if name != '__main__.py':
-                    expected = json.dumps(fixture.key).encode() if name == 'release_key.json' else Path(__file__).with_name(name).read_bytes()
+                    expected = json.dumps(fixture.key).encode() if name == 'release_key.json' else (Path(__file__).resolve().parents[1] / name).read_bytes()
                     self.assertEqual(bundle.read(name), expected, name)
         for field, changed in [('agent_version', release['agent_version'] + 1), ('download_path', '/other.zip'), ('sha256', 'f' * 64)]:
             invalid = copy.deepcopy(value)
@@ -243,7 +243,7 @@ class RealDeviceProcessTest(unittest.TestCase):
             key = home / 'test-only-key'
             key.write_text('Not a real SSH key')
             key.chmod(0o600)
-            source = Path(__file__).resolve().parent
+            source = Path(__file__).resolve().parents[1]
             bundle = home / 'old-agent'
             bundle.mkdir()
             (bundle / 'device_agent.py').write_text('AGENT_VERSION = 14\nimport sys,runpy\n'
@@ -316,7 +316,7 @@ class RealDeviceProcessTest(unittest.TestCase):
             key = home / 'test-only-key'
             key.write_text('Not a real SSH key')
             key.chmod(0o600)
-            source = Path(__file__).resolve().parent
+            source = Path(__file__).resolve().parents[1]
             bundle = home / 'fixture-agent'
             bundle.mkdir()
             # Disconnect only the external SFTP boundary. Run the real agent,

@@ -12,7 +12,7 @@ from automation import AutomationError, Coordinator
 from cloud import CloudError
 from device_agent import Agent
 from local_trash import LocalTrash, RETENTION_SECONDS
-from test_automation import MemoryClient, MemoryNetwork, PumpingTransport
+from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 
 class LocalTrashTest(unittest.TestCase):

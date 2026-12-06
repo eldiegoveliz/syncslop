@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from _test_releases import SignedReleaseFixture
+from tests._test_releases import SignedReleaseFixture
 from device_reports import DeviceReports, ReportError, validate_report
 from monitor import Monitor, handler_for, laptop_package
 from reporter import install, post

@@ -13,7 +13,7 @@ import time
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
 from device_agent import AGENT_VERSION
-from _test_releases import SignedReleaseFixture
+from tests._test_releases import SignedReleaseFixture
 from device_manager import DeviceManager
 
 FIELDS = {'agent_version', 'sampled_at', 'config_sha256', 'error', 'module', 'line', 'errno'}

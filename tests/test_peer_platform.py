@@ -67,7 +67,7 @@ class PlatformTests(TemporaryRootTests):
         target = self.base / "state.json"
         program = "import os,sys,peer_platform as p; p.durable_write_json(sys.argv[1],{'saved':'bytes','generation':7}); os._exit(0)"
         subprocess.run([sys.executable, "-c", program, str(target)], check=True,
-                       cwd=Path(__file__).resolve().parent)
+                       cwd=Path(__file__).resolve().parents[1])
         self.assertEqual(json.loads(target.read_text()), {"saved": "bytes", "generation": 7})
         platform.durable_write_json(target, {"generation": 8})
         self.assertEqual(json.loads(target.read_text()), {"generation": 8})

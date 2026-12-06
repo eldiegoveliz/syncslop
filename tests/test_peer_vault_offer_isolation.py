@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from peer_store import MAX_VERSIONS, PeerCapacityError
 from peer_transport import PeerServer
-from test_peer_direct_transfer import direct_laboratory, journal
+from tests.test_peer_direct_transfer import direct_laboratory, journal
 
 
 class VaultOfferIsolationTests(unittest.TestCase):

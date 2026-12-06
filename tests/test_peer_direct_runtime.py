@@ -12,7 +12,7 @@ from peer_app import load_config
 from peer_engine import PeerEngine
 from peer_store import CHUNK_BYTES, RETENTION_SECONDS, PeerError
 from peer_transport import PeerClient
-from test_peer_bulk_runtime import gated_read
+from tests.test_peer_bulk_runtime import gated_read
 from tools.verify_peer_lifecycle import laboratory
 
 

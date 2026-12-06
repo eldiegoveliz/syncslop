@@ -16,7 +16,7 @@ import monitor
 
 class PublicConfigTest(unittest.TestCase):
     def test_agent_and_client_require_explicit_host(self):
-        root = Path(__file__).resolve().parent
+        root = Path(__file__).resolve().parents[1]
         for program in ('device_agent.py', 'bridge_client.py'):
             completed = subprocess.run([sys.executable, str(root / program)], capture_output=True, text=True)
             self.assertNotEqual(completed.returncode, 0)

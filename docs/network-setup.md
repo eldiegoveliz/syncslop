@@ -181,14 +181,14 @@ staged result is never presented as a working server.
 
 ## Verification and official references
 
-`python3 -m unittest -v test_network_setup` exercises real temporary client
+`python3 -m unittest -v tests.test_network_setup` exercises real temporary client
 executables, secret-free argv, reruns, local HTTP endpoint health, persistence,
 account-switch requirements, interrupted writes, Android consent, and rollback.
 To verify the current server itself, supply an already downloaded, checksum
 verified official binary:
 
 ```sh
-HEADSCALE_TEST_BINARY=/private/tmp/headscale python3 -m unittest -v test_network_setup
+HEADSCALE_TEST_BINARY=/private/tmp/headscale python3 -m unittest -v tests.test_network_setup
 ```
 
 The test checks the binary hash, runs offline `configtest`, and starts a new

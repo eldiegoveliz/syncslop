@@ -210,7 +210,7 @@ jobs:
         if: '!cancelled()'
         run: |
           $engineLog = Join-Path $env:RUNNER_TEMP 'native-engine.log'
-          python -m unittest test_peer_platform test_peer_engine test_peer_transport test_peer_watch test_peer_retention test_peer_vault test_peer_vault_lifecycle test_peer_vault_app test_peer_bulk_transfer test_peer_bulk_runtime test_peer_bulk_lifecycle test_peer_direct_transfer test_peer_direct_runtime test_peer_direct_lifecycle test_peer_direct_app test_peer_vault_receipt_cache test_peer_vault_discovery_queue test_peer_vault_queue_lifecycle test_network_setup test_peer_network -v > $engineLog 2>&1
+          python -m unittest tests.test_peer_platform tests.test_peer_engine tests.test_peer_transport tests.test_peer_watch tests.test_peer_retention tests.test_peer_vault tests.test_peer_vault_lifecycle tests.test_peer_vault_app tests.test_peer_bulk_transfer tests.test_peer_bulk_runtime tests.test_peer_bulk_lifecycle tests.test_peer_direct_transfer tests.test_peer_direct_runtime tests.test_peer_direct_lifecycle tests.test_peer_direct_app tests.test_peer_vault_receipt_cache tests.test_peer_vault_discovery_queue tests.test_peer_vault_queue_lifecycle tests.test_network_setup tests.test_peer_network -v > $engineLog 2>&1
           $engineResult = $LASTEXITCODE
           Get-Content -LiteralPath $engineLog
           exit $engineResult

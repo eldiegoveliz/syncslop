@@ -23,7 +23,7 @@ sys.path.insert(0, str(SOURCE))
 from automation import AutomationError, Coordinator
 from device_agent import AGENT_VERSION, Agent
 from local_trash import LocalTrash, RETENTION_SECONDS
-from test_automation import MemoryClient, MemoryNetwork, PumpingTransport
+from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 
 def require(condition, message):

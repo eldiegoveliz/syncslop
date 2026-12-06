@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import installer
 
-SOURCE = Path(__file__).parent.resolve()
+SOURCE = Path(__file__).resolve().parents[1]
 
 
 def http_json(server, path, value=None, token=None, source='127.0.0.1', headers=None):
@@ -270,7 +270,7 @@ class InstallerTest(unittest.TestCase):
         for home, own in ((self.laptop_home, 'laptop-only.txt'), (self.phone_home, 'phone-only.txt')):
             (home / 'Documents/common.txt').write_bytes(b'same data\n')
             (home / 'Documents' / own).write_bytes(b'laptop data\n' if own.startswith('laptop') else b'phone data\n')
-        code = 'import sys; sys.path.insert(0,sys.argv[1]); from test_installer import run_queue_merge; run_queue_merge(*sys.argv[1:])'
+        code = 'import sys; sys.path.insert(0,sys.argv[1]); from tests.test_installer import run_queue_merge; run_queue_merge(*sys.argv[1:])'
         result = subprocess.run([sys.executable, '-c', code, laptop.state['release'], str(self.server_home),
                                  str(self.laptop_home), str(self.phone_home)], cwd=SOURCE,
                                 capture_output=True, text=True, timeout=30)
@@ -282,7 +282,7 @@ class InstallerTest(unittest.TestCase):
         self.assertGreater(evidence['acknowledged_transfers'], 0)
 
     def test_standard_companion_is_updatable_and_runs_with_worker_stopped(self):
-        from _test_releases import SignedReleaseFixture
+        from tests._test_releases import SignedReleaseFixture
         from device_manager import FILES
         import zipfile
         self.start_dashboard()
@@ -387,7 +387,7 @@ class InstallerTest(unittest.TestCase):
                 staged.stop_phone()
 
     def test_adding_update_authority_activates_existing_companion_without_replacing_it(self):
-        from _test_releases import SignedReleaseFixture
+        from tests._test_releases import SignedReleaseFixture
         self.stage_server()
         staged = self.stage_laptop()
         installed = self.laptop_home / '.local/share/syncslop-reporter/reporter.pyz'

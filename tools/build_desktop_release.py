@@ -24,7 +24,7 @@ PUBLIC_FILES = (
     'LICENSE', 'NOTICE', 'peer_app.py', 'peer_engine.py', 'peer_store.py',
     'peer_transport.py', 'peer_platform.py', 'peer_setup.py', 'peer_tls.py',
     'peer_network.py', 'peer_network_admin.py', 'network_setup.py', 'peer_installer.py',
-    'peer_windows_launcher.py', 'peer_windows_vendor.py', 'peer_desktop.py',
+    'desktop/peer_windows_launcher.py', 'desktop/peer_windows_vendor.py', 'desktop/peer_desktop.py',
     'peer_dashboard.html', 'peer_dashboard.css', 'peer_dashboard.js', 'install-peer.sh',
 )
 PYTHON_NAME = 'python-3.13.16-embed-amd64.zip'
@@ -45,7 +45,7 @@ def public_file(source, relative):
 def base_entries(source):
     # Never glob the source tree: no keys, saved configuration, Android assets,
     # test fixtures, exports or mutable peer state enter a desktop package.
-    entries = {'app/' + name: public_file(source, name) for name in PUBLIC_FILES}
+    entries = {'app/' + Path(name).name: public_file(source, name) for name in PUBLIC_FILES}
     entries['app/syncslop.svg'] = public_file(source, 'desktop/syncslop.svg')
     entries['README.md'] = public_file(source, 'docs/desktop.md')
     return entries
@@ -69,7 +69,7 @@ def windows_dependencies(source, cache, download):
     if download:
         subprocess.run([sys.executable, str(source / 'tools/fetch_windows_tls.py'), '--output', str(vendor)], check=True)
     sys.path.insert(0, str(source))
-    from peer_windows_vendor import bundle_entries
+    from desktop.peer_windows_vendor import bundle_entries
     selected = {item['filename']: item for version in ((3, 11), (3, 13))
                 for item in bundle_entries(vendor, python_version=version)}
     if len(selected) != 4:

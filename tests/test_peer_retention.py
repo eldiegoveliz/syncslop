@@ -125,7 +125,7 @@ else:engine.purge_trash(now=int(sys.argv[4]))
                 config_path=lab.root/'a'/'private'/'fixture-config.json'; config_path.write_text(json.dumps(lab.configs['a']))
                 lab.engines['a'].close()
                 process=subprocess.run([sys.executable,'-c',script,str(config_path),boundary,
-                    'retain' if boundary.startswith('trash_') else 'purge',str(expiry)],cwd=Path(__file__).resolve().parent,
+                    'retain' if boundary.startswith('trash_') else 'purge',str(expiry)],cwd=Path(__file__).resolve().parents[1],
                     capture_output=True,text=True,timeout=20)
                 self.assertEqual(process.returncode,79,process.stderr)
                 a=lab.engines['a']=PeerEngine(lab.configs['a'])

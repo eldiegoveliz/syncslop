@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 
 SOURCE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SOURCE))
+sys.path[:0] = [str(SOURCE), str(SOURCE / "desktop")]
 import peer_platform as platform
 import peer_windows_launcher as launcher
 
@@ -26,12 +26,14 @@ def main():
         for path in SOURCE.iterdir():
             if path.is_file() and path.suffix in (".py", ".html", ".css", ".js") and not path.name.startswith(("test_", "_test_")):
                 shutil.copyfile(path, source / path.name)
+        for name in ("peer_desktop.py", "peer_windows_launcher.py", "peer_windows_vendor.py"):
+            shutil.copyfile(SOURCE / "desktop" / name, source / name)
         if (SOURCE / "vendor/windows").is_dir():
             shutil.copytree(SOURCE / "vendor/windows", source / "vendor/windows")
         install = platform.make_private_directory(base / "private")
         paths = platform.PrivatePaths.for_user(install)
         for name in ("peer_platform.py", "peer_windows_launcher.py", "peer_windows_vendor.py"):
-            shutil.copyfile(SOURCE / name, install / name)
+            shutil.copyfile(source / name, install / name)
         collection = base / "data/files"
         collection.mkdir(parents=True)
         original = b"actual installed launcher bytes"

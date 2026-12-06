@@ -1,6 +1,6 @@
 """Rerunnable executable-boundary and real official Headscale verification.
 
-HEADSCALE_TEST_BINARY=/private/tmp/headscale python3 -m unittest test_network_setup
+HEADSCALE_TEST_BINARY=/private/tmp/headscale python3 -m unittest tests.test_network_setup
 enables the offline config test and a completely isolated loopback API server.
 No tests read installed credentials, install a package, or touch system services.
 """

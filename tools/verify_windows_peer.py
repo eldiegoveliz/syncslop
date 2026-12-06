@@ -268,7 +268,7 @@ def main():
     if sys.platform != "win32" or os.name != "nt":
         parser.exit(2, "Native Windows verification requires Windows; Linux/WSL is not native coverage.\n")
     sys.path.insert(0, str(SOURCE))
-    import test_peer_platform
+    from tests import test_peer_platform
     suite = unittest.defaultTestLoader.loadTestsFromModule(test_peer_platform)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():

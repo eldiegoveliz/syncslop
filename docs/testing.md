@@ -1,5 +1,9 @@
 # Test synchronization, trash, and vault history
 
+The automated suite lives in `tests/`. Run it from the checkout root with
+`python3 -m unittest discover -v`. The Java policy tests live in
+`tests/android/`, and the browser fixture lives in `tests/browser/`.
+
 ## Verify standalone peers
 
 Run the real-network lifecycle checks from a source checkout:
@@ -32,7 +36,7 @@ transfers, a lost receipt followed by a purge, and transfer batches larger than
 one protocol page:
 
 ```sh
-python3 -m unittest -v test_peer_vault_lifecycle
+python3 -m unittest -v tests.test_peer_vault_lifecycle
 ```
 
 ## Verify the earlier coordinator alpha

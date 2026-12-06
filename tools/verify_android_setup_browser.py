@@ -21,7 +21,7 @@ def open_page(page, device, **params):
 
 def verify(fixture, browser, mode, width, captures):
     from playwright.sync_api import expect
-    from test_peer_app import eventually
+    from tests.test_peer_app import eventually
 
     source = fixture.device('phone-' + mode)
     other = fixture.device('computer-' + mode, **({'collections': []} if mode == 'vault' else {}))
@@ -157,7 +157,7 @@ def main():
     if args.playwright_path:
         sys.path.insert(0, str(args.playwright_path))
     from playwright.sync_api import sync_playwright
-    from test_peer_app import AppFixture
+    from tests.test_peer_app import AppFixture
 
     if args.output_dir:
         args.output_dir.mkdir(parents=True, exist_ok=True)

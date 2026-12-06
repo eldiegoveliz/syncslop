@@ -54,7 +54,7 @@ def verify_inventory(path, source):
     if manifest['platform'] == 'arch-linux':
         expected |= {'Install Syncslop.sh', 'Open Syncslop.sh'}
     else:
-        from peer_windows_vendor import WHEEL_LOCKS
+        from desktop.peer_windows_vendor import WHEEL_LOCKS
         selected = set(WHEEL_LOCKS)
         expected |= {'Install Syncslop.cmd', 'desktop/syncslop.ico', 'desktop/install-windows-desktop.ps1',
                      'runtime/' + builder.PYTHON_NAME, 'app/vendor/windows/manifest.json'}

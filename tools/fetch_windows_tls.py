@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from peer_windows_vendor import WHEEL_LOCKS
+from desktop.peer_windows_vendor import WHEEL_LOCKS
 
 
 def download(url, limit):

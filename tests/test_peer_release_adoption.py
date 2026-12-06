@@ -9,7 +9,7 @@ from unittest.mock import patch
 import peer_installer as installer
 from tools.verify_peer_installation import keypair
 
-SOURCE = Path(__file__).resolve().parent
+SOURCE = Path(__file__).resolve().parents[1]
 
 
 class SignedWindowsAdoptionTests(unittest.TestCase):

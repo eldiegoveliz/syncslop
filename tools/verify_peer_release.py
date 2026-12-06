@@ -30,7 +30,11 @@ SOURCE = Path(__file__).resolve().parents[1]
 KIT_PACKAGE = "syncslop-peer-windows-bootstrap"
 EMBEDDED_NAME = "python-3.13.16-embed-amd64.zip"
 EMBEDDED_SHA256 = "97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297"
-WINDOWS_FILES = {"peer_windows_launcher.py", "peer_windows_vendor.py", "install-windows.ps1"}
+WINDOWS_SOURCES = {
+    "peer_windows_launcher.py": "desktop/peer_windows_launcher.py",
+    "peer_windows_vendor.py": "desktop/peer_windows_vendor.py",
+    "install-windows.ps1": "install-windows.ps1",
+}
 MAX_KIT = 128 * 1024 * 1024
 
 
@@ -119,11 +123,11 @@ def bootstrap_sources():
 def kit_contents(installer, source, bundle, metadata, public_key, embedded):
     release, contents = core_proof(installer, source, bundle, metadata, public_key)
     contents = dict(contents)
-    for name in WINDOWS_FILES:
-        contents[name] = checked_file(source / name, installer.MAX_FILE)
+    for name, relative in WINDOWS_SOURCES.items():
+        contents[name] = checked_file(source / relative, installer.MAX_FILE)
     if EMBEDDED_SHA256.encode() not in contents["install-windows.ps1"]:
         raise ValueError("PowerShell runtime pin differs from the kit lock")
-    vendor = module(source / "peer_windows_vendor.py", "kit_vendor_under_test")
+    vendor = module(source / WINDOWS_SOURCES["peer_windows_vendor.py"], "kit_vendor_under_test")
     wheel_root = source / "vendor/windows"
     wheel_manifest = checked_file(wheel_root / "manifest.json", 65536)
     declared = json.loads(wheel_manifest)
@@ -260,7 +264,7 @@ def activation_proof(source, *, native_windows, crash_only=False):
     # application does; do not depend on the caller's ambient PYTHONPATH.
     sys.path.insert(0, str(source))
     installer = module(source / "peer_installer.py", "activation_installer")
-    helper = module(source / "test_peer_app.py", "activation_app_fixture")
+    helper = module(source / "tests/test_peer_app.py", "activation_app_fixture")
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -278,8 +282,10 @@ def activation_proof(source, *, native_windows, crash_only=False):
             owned = base / ("activation-crash" if crash else "ordinary")
             stage = owned / "source"
             stage.mkdir(parents=True)
-            for name in installer.REQUIRED - {"peer_release_key.json"} | WINDOWS_FILES:
+            for name in installer.REQUIRED - {"peer_release_key.json"}:
                 shutil.copy2(source / name, stage / name)
+            for name, relative in WINDOWS_SOURCES.items():
+                shutil.copy2(source / relative, stage / name)
             shutil.copy2(public, stage / "peer_release_key.json")
             if native_windows:
                 shutil.copytree(source / "vendor/windows", stage / "vendor/windows")

@@ -22,7 +22,7 @@ import urllib.parse
 import uuid
 
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 
 
 def eventually(predicate, *, timeout=25, description="condition"):
@@ -211,9 +211,13 @@ class AppFixture(unittest.TestCase):
             for filename in ("peer_engine.py", "peer_store.py", "peer_transport.py"):
                 shutil.copyfile(Path(core) / filename, self.source / filename)
         # Allows the separate worktree to supply its frozen platform artifacts.
-        for filename in ("peer_platform.py", "peer_windows_launcher.py", "peer_windows_vendor.py"):
+        if not (self.source / "peer_platform.py").exists():
+            shutil.copyfile(HERE / "peer_platform.py", self.source / "peer_platform.py")
+        for filename in ("peer_windows_launcher.py", "peer_windows_vendor.py"):
             if not (self.source / filename).exists():
-                shutil.copyfile(HERE / filename, self.source / filename)
+                supplied = source / "desktop" / filename
+                shutil.copyfile(supplied if supplied.is_file() else HERE / "desktop" / filename,
+                                self.source / filename)
         if (source / "vendor/windows").is_dir():
             shutil.copytree(source / "vendor/windows", self.source / "vendor/windows")
         self.devices = []
