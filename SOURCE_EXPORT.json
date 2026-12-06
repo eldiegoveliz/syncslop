@@ -75,9 +75,10 @@
         "Review the source and screenshots for public distribution",
         "Simplify the README and place the Android screenshots side by side",
         "Use the Syncslop logo in the README header",
-        "Style the README header and add release and Obtainium links"
+        "Style the README header and add release and Obtainium links",
+        "Link to the Windows x64 installer in the latest release"
       ],
-      "export_sha256": "1cf0f621c0e5ad6968f563fef85c32a713bbc3f9c0688d4409656093509577be",
+      "export_sha256": "64e4947cf72ab7ec314e459f1cbd6de0ed04f31717f430f8f37db814c13521ba",
       "origin": "reviewed-new-source",
       "path": "README.md",
       "source_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f"
@@ -894,9 +895,10 @@
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
         "Preserve legacy signed Windows bootstrap adoption on rerun and document its engine update route",
         "Document configured GitHub release destinations without publishing",
-        "Review the source and screenshots for public distribution"
+        "Review the source and screenshots for public distribution",
+        "Link to the Windows x64 installer in the latest release"
       ],
-      "export_sha256": "53e2e6eaed5ca23e125996e8e5b27cf01318bb2d9dda74c4daa872139c554c5e",
+      "export_sha256": "9551c268ef7fdb408d2f4ba92e4a244dd386be97e616778a2b8d9425aa8ac86a",
       "origin": "reviewed-new-source",
       "path": "docs/updates.md",
       "source_sha256": "2f1267bb2cb091ac64e47c4b2ed663405b77b3c15c979e3e3aa3daa12e9d6ec7"

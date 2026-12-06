@@ -1,6 +1,6 @@
 # Install and update device releases
 
-Download Android builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
+Download Android and Windows builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
 ## Android 0.4.6.3
 
@@ -9,9 +9,16 @@ Download Android builds from [Syncslop Releases](https://github.com/eldiegoveliz
 - The APK includes the matching Termux engine. Follow [Android setup](android-setup.md) to set it up.
 - Choose **Settings → Language → Español (Latinoamérica)** to use the app in Latin American Spanish.
 
-The 0.4.6.3 Android release includes the signed APK, corresponding source,
-and checksums. See [Build and verify the alpha](build.md) for desktop and
-standalone engine builds.
+## Windows x64 0.4.6.3
+
+1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip).
+2. Extract the entire ZIP and double-click **Install-Syncslop.cmd**.
+3. Open **Syncslop** from the Start menu and follow the [Windows setup guide](device-peer-setup.md#install-on-windows).
+
+The kit includes its Python runtime and TLS dependencies. The release
+includes checksums for the [Windows kit](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS-windows)
+and [Android APK and source](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
+See [Build and verify the alpha](build.md) for other build targets.
 
 ## Multi-platform build workflow
 
