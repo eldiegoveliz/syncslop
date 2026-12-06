@@ -7,5 +7,5 @@
     <color name="copper_accent">#9A4C31</color>
     <color name="copper_accent_dark_surface">#FFB59A</color>
     <color name="paper_light">#FAFBFC</color>
-    <color name="paper_dark">#14171B</color>
+    <color name="paper_dark">#000000</color>
 </resources>

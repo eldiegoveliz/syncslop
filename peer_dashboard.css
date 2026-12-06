@@ -19,7 +19,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #14171b;
+  --paper: #000000;
   --ink: #edf0f3;
   --muted: #abb4bd;
   --accent: #9bbeff;
@@ -256,6 +256,10 @@ legend { padding: 0; font-size: var(--small); font-weight: 700; }
   }
   :root[data-theme="dark"] .nav-pages button.active::before { background: #303439; }
   .nav-pages button svg { position: relative; }
+  .nav-pages button:focus-visible, .nav-pages button:active:not(:disabled) {
+    outline: none; color: var(--accent);
+  }
+  .nav-pages button:focus-visible svg { stroke-width: 3; }
   .title-row { margin-bottom: 20px; gap: 12px; }
   .title-row > button { font-size: var(--small); padding-inline: 12px; }
   .overview-grid { display: block; }

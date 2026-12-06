@@ -19,7 +19,7 @@ The Flowscope category index, Appshots flow collections, Dribbble mobile search 
 
 ## Color and typography
 
-Keep the original two white circles on blue (#2862B5). Each theme has one selected interaction color plus three neutral shades. Light uses #FAFBFC, #18202A and #52606D. Dark uses #14171B, #EDF0F3 and #ABB4BD. Status uses words and simple symbols. The accent can be blue, plum or copper. Higher text contrast makes secondary copy the same ink as primary copy.
+Keep the original two white circles on blue (#2862B5). Each theme has one selected interaction color plus three neutral shades. Light uses #FAFBFC, #18202A and #52606D. Dark uses #000000, #EDF0F3 and #ABB4BD. Status uses words and simple symbols. The accent can be blue, plum or copper. Higher text contrast makes secondary copy the same ink as primary copy.
 
 Use the system sans serif in Regular and Bold. The four sizes are 14, 16, 22 and 26 sp on Android, with equivalent CSS sizes on desktop. Larger small text raises the 14 size to 16 and keeps headings stable. Android also honors system font scaling. Both reading options are independent and persistent.
 

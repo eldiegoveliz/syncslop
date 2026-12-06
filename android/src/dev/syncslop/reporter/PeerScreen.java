@@ -288,7 +288,7 @@ final class PeerScreen {
             tab.setMinimumHeight(dp(activity, 56));
             tab.setPadding(dp(activity, 3), dp(activity, 4), dp(activity, 3), dp(activity, 4));
             tab.setGravity(Gravity.CENTER);
-            tab.setBackground(NativeUi.feedback(activity, null, 29));
+            tab.setDefaultFocusHighlightEnabled(false);
             tab.setFocusable(true);
             tab.setContentDescription(index == 0 ? "Home" : title);
             tab.setTooltipText(tab.getContentDescription());
@@ -308,6 +308,8 @@ final class PeerScreen {
             image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             FrameLayout indicator = new FrameLayout(activity);
+            indicator.setDuplicateParentStateEnabled(true);
+            image.setDuplicateParentStateEnabled(true);
             indicator.addView(image, new FrameLayout.LayoutParams(dp(activity, 24), dp(activity, 24), Gravity.CENTER));
             tab.addView(indicator, new LinearLayout.LayoutParams(dp(activity, 62), dp(activity, 44)));
             indicators[index] = indicator;
@@ -324,7 +326,9 @@ final class PeerScreen {
                 AppAppearance colors = activity.appearance;
                 indicators[i].setBackground(active ? NativeUi.surface(colors.dark ? 0xff303439 : 0xffe5e8eb,
                         0, dp(activity, 22)) : null);
-                icons[i].getDrawable().setTint(active ? colors.ink : colors.muted);
+                icons[i].setImageTintList(new ColorStateList(new int[][]{
+                        {android.R.attr.state_pressed}, {android.R.attr.state_focused}, {}
+                }, new int[]{colors.accent, colors.accent, active ? colors.ink : colors.muted}));
             }
         }
     }

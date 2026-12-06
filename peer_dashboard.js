@@ -632,7 +632,7 @@ function applyAppearance(fragment){
     $('#display-theme').value=selection.mode;
     document.documentElement.dataset.theme=selection.mode==='system'?(darkPreference.matches?'dark':'light'):selection.mode;
     document.documentElement.dataset.accent=selection.accent;
-    $('meta[name=theme-color]').content=document.documentElement.dataset.theme==='dark'?'#14171B':'#FAFBFC';
+    $('meta[name=theme-color]').content=document.documentElement.dataset.theme==='dark'?'#000000':'#FAFBFC';
 
   };
   renderTheme();
