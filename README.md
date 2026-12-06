@@ -1,4 +1,4 @@
-# Syncslop
+# <img src="desktop/syncslop.svg" width="40" height="40" alt=""> Syncslop
 
 Syncslop syncs folders between your devices and keeps versioned backups on a
 paired device. Changes wait locally until a peer is reachable. A VPS is optional.

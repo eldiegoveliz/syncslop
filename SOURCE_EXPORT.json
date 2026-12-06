@@ -73,9 +73,10 @@
         "Verify native signed activation recovery, package offline Windows bootstrap, preserve Android access, and correct portable proof fixtures",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
         "Review the source and screenshots for public distribution",
-        "Simplify the README and place the Android screenshots side by side"
+        "Simplify the README and place the Android screenshots side by side",
+        "Use the Syncslop logo in the README header"
       ],
-      "export_sha256": "cbc1ec291abea6388c331fdec62d88de7a014db3a0ca42baaaf54d98ab991ffc",
+      "export_sha256": "9fb3b3b41132c2d50faeecb9ce1f4677064d06967885b478d4f8b3abade67d46",
       "origin": "reviewed-new-source",
       "path": "README.md",
       "source_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f"
