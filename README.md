@@ -1,24 +1,46 @@
-# <img src="desktop/syncslop.svg" width="40" height="40" alt=""> Syncslop
+<p align="center">
+  <img src="desktop/syncslop.svg" width="96" height="96" alt="">
+</p>
 
-Syncslop syncs folders between your devices and keeps versioned backups on a
-paired device. Changes wait locally until a peer is reachable. A VPS is optional.
+<h1 align="center">Syncslop</h1>
 
-[Download Syncslop for Android](https://github.com/eldiegoveliz/syncslop/releases/latest)
+<p align="center"><strong>Sync folders between your devices and keep versioned backups.</strong></p>
 
-| Overview | Folders |
-| :---: | :---: |
-| <img src="docs/screenshots/android-overview.jpg" width="240" alt="Android overview with sync status and a connected laptop"> | <img src="docs/screenshots/android-folders.jpg" width="240" alt="Android Folders screen with the status of each shared folder"> |
+<p align="center">
+  <a href="https://github.com/eldiegoveliz/syncslop/releases/latest"><img src="https://img.shields.io/github/v/release/eldiegoveliz/syncslop?label=release&amp;style=flat-square&amp;color=2862B5" alt="Latest GitHub release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-52606D?style=flat-square" alt="GNU GPL v3 only"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk"><img src="https://img.shields.io/badge/Download_Android_APK-2862B5?style=for-the-badge" alt="Download Android APK"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.syncslop.reporter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Feldiegoveliz%2Fsyncslop%22%2C%22author%22%3A%22eldiegoveliz%22%2C%22name%22%3A%22Syncslop%22%7D"><img src="https://img.shields.io/badge/Add_to_Obtainium-24292F?style=for-the-badge" alt="Add Syncslop to Obtainium"></a>
+</p>
+
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#development">Development</a>
+</p>
 
 ## Get started
 
 - **Android.** Install the signed APK and follow the [Android setup guide](docs/android-setup.md) to connect Termux and pair a device. Use [Obtainium](docs/updates.md#add-syncslop-to-obtainium) for updates.
 - **Linux and Windows.** Follow the [device setup guide](docs/device-peer-setup.md) or [build the desktop app](docs/desktop.md).
 
-## What it does
+Pair directly on the same Wi-Fi or Ethernet network. Tailscale is optional. See [network setup](docs/network-setup.md) for connecting across networks.
+
+## Features
 
 - **Two-way sync.** Keep shared folders in sync and resume interrupted transfers.
 - **Vault backup.** Keep earlier file versions on another device. [Set up a vault](docs/vaults.md).
 - **File recovery.** Restore captured files from 30-day trash. Review conflicts and large deletion batches before applying them.
+
+## Screenshots
+
+| Overview | Folders |
+| :---: | :---: |
+| <img src="docs/screenshots/android-overview.jpg" width="240" alt="Android overview with sync status and a connected laptop"> | <img src="docs/screenshots/android-folders.jpg" width="240" alt="Android Folders screen with the status of each shared folder"> |
 
 ## Development
 
