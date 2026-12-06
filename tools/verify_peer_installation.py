@@ -6,7 +6,6 @@ new temporary fixture. No system service, package, VPN, or personal file is used
 """
 from __future__ import annotations
 import argparse
-import base64
 import hashlib
 import importlib.util
 import json
@@ -311,10 +310,6 @@ def verify_android(root, args, bundle, metadata, public):
     java = (apk_source / 'android/src/dev/syncslop/reporter/PeerTermuxAccess.java').read_text()
     program = json.loads(re.search(r'static final String PROGRAM = ("(?:[^"\\]|\\.)*");', java)[1])
     compile(program, 'apk-stdin-loader.py', 'exec')
-    stdin = {'installer': base64.b64encode((HERE / 'peer_installer.py').read_bytes()).decode(),
-        'public_key': installer._key(public), 'request': {'action': 'bootstrap'},
-        'bundle': base64.b64encode(Path(bundle).read_bytes()).decode(), 'metadata': installer._read(metadata)}
-    assert len(installer.encoded(stdin)) <= 700 * 1024
     assert 'com.termux.RUN_COMMAND_STDIN' in java
     phone = root / 'phone-home'; phone.mkdir()
     try:

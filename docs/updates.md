@@ -2,7 +2,7 @@
 
 Download Android and Windows builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
-## Android 0.4.6.3
+## Android 0.4.6.4
 
 - [Download the signed APK](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk).
 - Add `https://github.com/eldiegoveliz/syncslop` as the GitHub source in Obtainium.
@@ -11,12 +11,12 @@ Download Android and Windows builds from [Syncslop Releases](https://github.com/
 
 ## Windows x64 0.4.6.3
 
-1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip).
+1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.3/syncslop-windows.zip).
 2. Extract the entire ZIP and double-click **Install-Syncslop.cmd**.
 3. Open **Syncslop** from the Start menu and follow the [Windows setup guide](device-peer-setup.md#install-on-windows).
 
 The kit includes its Python runtime and TLS dependencies. The release
-includes checksums for the [Windows kit](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS-windows)
+includes checksums for the [Windows kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.3/SHA256SUMS-windows)
 and [Android APK and source](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
 See [Build and verify the alpha](build.md) for other build targets.
 

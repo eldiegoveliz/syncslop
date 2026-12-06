@@ -74,10 +74,10 @@ Rerunning setup after an app update can repair an interrupted first install
 using the same signed release trust. It preserves the saved device identity and
 data folder, and refuses repair while an unresolved runtime remains.
 
-The helper sends fixed typed operations through Termux's documented `RUN_COMMAND`
-intent. It passes the packaged code and bundle on IPC stdin. It does not fetch a
-program from a supplied URL. Initial installation uses the APK's signed bundle,
-so it does not require a VPS or an update channel.
+The helper sends fixed operations through Termux's documented `RUN_COMMAND`
+intent. For setup and bundled updates, Termux reads the package from the app
+over a one-time connection on the device and checks its checksum. Initial setup
+verifies the APK's signed bundle and works offline.
 
 Android folder selection does not grant Termux access to every SD-card path. The
 installer checks the selected path using Termux's own write permission. If the

@@ -47,6 +47,7 @@ def run(command, *, timeout=120, **kwargs):
 
 HARNESS = r'''package dev.syncslop.reporter;
 import android.app.*;import android.content.*;import android.os.*;
+import java.io.*;import java.net.*;import java.nio.charset.StandardCharsets;
 import java.lang.ref.WeakReference;import java.nio.file.*;import org.json.*;
 public final class VerifyPeerTermux {
  static void require(boolean value,String name){if(!value)throw new AssertionError(name);}
@@ -68,8 +69,8 @@ public final class VerifyPeerTermux {
   new PeerTermuxResult().onReceive(c,new Intent("result").putExtra("peer_action",action).putExtra("result",b));}
  public static void main(String[] args)throws Exception{
   Context c=context(args[1]);
-  if(args[0].equals("handoff")){
-   String action=args[2];if(args.length>5)c.values.put("peer_data_root",args[5]);
+  if(args[0].equals("handoff")||args[0].equals("execute")){
+   String action=args[2];if(args.length>6)c.values.put("peer_data_root",args[6]);
    PeerTermuxAccess.send(c,action);String[] command=handoff(c,action);
    if(action.equals("prepare")){
     require("/data/data/com.termux/files/usr/bin/sh".equals(c.started.extras.get("com.termux.RUN_COMMAND_PATH")),"fixed shell");
@@ -80,12 +81,20 @@ public final class VerifyPeerTermux {
     require("/data/data/com.termux/files/usr/bin/python".equals(c.started.extras.get("com.termux.RUN_COMMAND_PATH")),"fixed python");
     require(command.length==3&&command[0].equals("-B")&&command[1].equals("-c")&&command[2].equals(PeerTermuxAccess.PROGRAM),"fixed loader");
     String stdin=(String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN");JSONObject payload=new JSONObject(stdin);
-    require(payload.getJSONObject("request").getString("action").equals(action),"action payload");
+    if(action.equals("bootstrap")){
+     require(stdin.length()<256&&payload.has("transfer"),"small bootstrap intent");
+    }else require(payload.getJSONObject("request").getString("action").equals(action),"action payload");
     require(!stdin.contains("LEGACY_SECRET_FIXTURE")&&!stdin.contains("legacy.invalid"),"legacy credentials");
     require(!command[2].contains("LEGACY_SECRET_FIXTURE"),"argument credential");
-    Files.write(Paths.get(args[3]),command[2].getBytes("UTF-8"));Files.write(Paths.get(args[4]),stdin.getBytes("UTF-8"));
+    Intent original=c.started;PeerTermuxAccess.send(c,action);require(c.started==original,"duplicate inflight");
+    ProcessBuilder process=new ProcessBuilder(args[4],"-B","-c",command[2]);
+    process.environment().put("HOME",args[5]);
+    process.redirectOutput(Paths.get(args[3]).toFile()).redirectError(ProcessBuilder.Redirect.INHERIT);
+    java.lang.Process termux=process.start();
+    try(OutputStream input=termux.getOutputStream()){input.write((stdin+"\n").getBytes(StandardCharsets.UTF_8));}
+    require(termux.waitFor()==0,"real Termux Python command");
    }
-   Intent original=c.started;PeerTermuxAccess.send(c,action);require(c.started==original,"duplicate inflight");legacy(c);
+   legacy(c);
   }else{
    PeerTermuxAccess.send(c,"prepare");callback(c,"prepare","");handoff(c,"bootstrap");legacy(c);
    callback(c,"bootstrap","{\"action\":\"bootstrap\",\"peer_result\":{\"running\":true}}");
@@ -113,7 +122,24 @@ public final class VerifyPeerTermux {
    require(c.started==beforeCheck,"manual engine check never updates");
    require(c.values.get("peer_status").toString().contains("13")&&c.values.get("peer_status").toString().contains("14"),"installed/bundled comparison");
    c.values.put("peer_auto_update",true);callback(c,"bundle_status",versionReport);handoff(c,"bundle_update");
-   JSONObject updatePayload=new JSONObject((String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN"));
+   String updateStdin=(String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN");
+   require(updateStdin.length()<256,"small bundled update intent");
+   JSONObject transfer=new JSONObject(updateStdin).getJSONObject("transfer");
+   try(Socket denied=new Socket("127.0.0.1",transfer.getInt("port"))){
+    denied.setSoTimeout(2000);
+    denied.getOutputStream().write(new byte[36]);
+    require(denied.getInputStream().read()==-1,"incorrect token denied");
+   }
+   JSONObject updatePayload;
+   try(Socket connection=new Socket("127.0.0.1",transfer.getInt("port"))){
+    connection.setSoTimeout(2000);
+    connection.getOutputStream().write(transfer.getString("token").getBytes(StandardCharsets.US_ASCII));
+    byte[] body=new byte[transfer.getInt("size")];
+    DataInputStream input=new DataInputStream(connection.getInputStream());
+    input.readFully(body);
+    require(input.read()==-1,"only one payload transferred");
+    updatePayload=new JSONObject(new String(body,StandardCharsets.UTF_8));
+   }
    require(updatePayload.has("bundle")&&updatePayload.has("metadata"),"actual signed bundled update assets");
    require(c.values.get("peer_update_request").equals(updatePayload.getJSONObject("request").getString("request_id")),"retry ID saved before Termux handoff");
    callback(c,"resume_update","{\"action\":\"resume_update\",\"peer_result\":{\"phase\":\"complete\"}}");
@@ -285,19 +311,18 @@ def verify(args, root):
     assert json.loads(calls.read_text()) == ['install', '-y', 'python', 'openssl-tool']
     calls.unlink()
     assert prepare('fail').returncode == 0 and not calls.exists(), 'Ready device must avoid package/network work'
-    program, stdin = root / 'loader.py', root / 'payload.json'
-    invoke('handoff', 'bootstrap', program, stdin)
+    response = root / 'termux-response.json'
     home = root / 'device-home'
     home.mkdir()
     legacy = home / '.local/state/legacy-fixture.json'
     legacy.parent.mkdir(parents=True)
     legacy.write_text('{"enabled":true,"held_plan":"fixture-held"}')
     before = legacy.read_bytes()
-    # Substitute only the process's home boundary, without changing HOME or
-    # touching a real Termux installation. Execute the exact Java loader text.
-    loader = "import sys;from pathlib import Path;Path.home=classmethod(lambda cls:Path(sys.argv[1]));exec(compile(Path(sys.argv[2]).read_text(),'android-peer-loader','exec'))"
-    def execute(device_home=home):
-        return json.loads(run([sys.executable, '-B', '-c', loader, device_home, program], input=stdin.read_text()))
+    # Run the exact Java-produced command in a subprocess with an isolated
+    # home while the Java process serves the payload over loopback.
+    def execute(action, device_home=home, *options):
+        invoke('execute', action, response, sys.executable, device_home, *options)
+        return json.loads(response.read_text())
     state = installer.InstallConfig(home=home, platform='termux').state_dir
     summary = {'production_java_intent_and_callback': True, 'typed_actions_and_permission_boundary': True,
                'background_callback_requires_return': True, 'legacy_preferences_boot_and_collection_preserved': True,
@@ -305,7 +330,7 @@ def verify(args, root):
     summary.update(termux_openssl_tool_prepared=True, missing_executable_and_package_failure_rejected=True,
                    prepared_device_avoids_package_network=True, safe_setup_diagnostic=True)
     try:
-        report = execute()
+        report = execute('bootstrap')
         assert report.get('peer_result', {}).get('running') is True, report.get('peer_error')
         config = json.loads((state / 'device.json').read_text())
         assert Path(config['syncslop_root']) == home / 'Syncslop-peer'
@@ -318,8 +343,7 @@ def verify(args, root):
         while not stored.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         assert stored.read_bytes() == data
-        invoke('handoff', 'status', program, stdin)
-        overview = execute()['peer_result']
+        overview = execute('status')['peer_result']
         assert overview['title'] == 'Connect another device', overview
         assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices',
                                  'can_add_folder', 'needs_network', 'engine_version', 'activity'}
@@ -349,23 +373,19 @@ def verify(args, root):
             local = installer.control(state, 'status')
             assert local['paused']['photos'] == paused and not local['paused']['files']
         summary['native_add_and_retry_without_browser'] = True
-        invoke('handoff', 'open', program, stdin)
-        opened = execute()['peer_result']
+        opened = execute('open')['peer_result']
         assert opened['action'] == 'open_local_page'
         assert re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/?#ticket=[0-9a-f]{64}', opened['url'])
-        invoke('handoff', 'stop', program, stdin)
-        assert execute()['peer_result']['running'] is False
-        invoke('handoff', 'status', program, stdin)
-        assert execute()['peer_result']['title'] == 'Sync is stopped'
+        assert execute('stop')['peer_result']['running'] is False
+        assert execute('status')['peer_result']['title'] == 'Sync is stopped'
         summary['android_overview_excludes_private_paths'] = True
         occupied = root / 'occupied-folder'
         occupied.mkdir()
         (occupied / 'preserved.txt').write_text('Do not initial-merge this folder')
-        invoke('handoff', 'bootstrap', program, stdin, occupied)
         other_home = root / 'another-device-home'
         other_home.mkdir()
-        assert execute(other_home)['peer_reason'] == 'empty_folder'
-        diagnostic = execute(other_home)
+        diagnostic = execute('bootstrap', other_home, occupied)
+        assert diagnostic['peer_reason'] == 'empty_folder'
         assert diagnostic['peer_error'] == 'InstallError'
         assert diagnostic['peer_error_file'] == 'peer_installer.py'
         assert 0 < diagnostic['peer_error_line'] <= 100000
@@ -390,10 +410,9 @@ def verify(args, root):
     broken = installer.build_bundle(broken_source, root / 'broken-peer.zip', private, public, version=1)
     shutil.copy2(broken['bundle_path'], assets / 'peer_bundle.zip')
     shutil.copy2(broken['metadata_path'], assets / 'peer_bundle.json')
-    invoke('handoff', 'bootstrap', program, stdin)
     broken_home = root / 'broken-device-home'
     broken_home.mkdir()
-    report = execute(broken_home)
+    report = execute('bootstrap', broken_home)
     assert report.get('peer_runtime_error') == 'RuntimeError', report
     assert report.get('peer_runtime_file') == 'peer_app.py', report
     assert 0 < report.get('peer_runtime_line', 0) <= 100000
@@ -413,10 +432,9 @@ def verify(args, root):
     foreground = installer.build_bundle(foreground_source, root / 'foreground-peer.zip', private, public, version=1)
     shutil.copy2(foreground['bundle_path'], assets / 'peer_bundle.zip')
     shutil.copy2(foreground['metadata_path'], assets / 'peer_bundle.json')
-    invoke('handoff', 'bootstrap', program, stdin)
     foreground_home = root / 'foreground-device-home'
     foreground_home.mkdir()
-    report = execute(foreground_home)
+    report = execute('bootstrap', foreground_home)
     assert report.get('peer_runtime_error') == 'PermissionError', report
     assert report.get('peer_runtime_file') == 'peer_app.py', report
     assert 0 < report.get('peer_runtime_line', 0) <= 100000
