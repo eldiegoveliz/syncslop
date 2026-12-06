@@ -1,6 +1,6 @@
 [project]
 name = "syncslop"
-version = "0.4.6.2"
+version = "0.4.6.3"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "NOTICE"]
 description = "Linux and Termux alpha for folder synchronization through a bounded server queue"

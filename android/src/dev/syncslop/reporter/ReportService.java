@@ -24,21 +24,22 @@ public class ReportService extends Service {
   if(!settings.getBoolean("enabled",false))return SyncStatus.local("unknown","Sync status monitoring paused","Start reporting to resume status updates. Your sync worker may still be running.");
   return syncFeed.current(settings.getString("server",""),token,System.currentTimeMillis(),SystemClock.elapsedRealtime());
  }
- private Notification syncNotification(SyncStatus status){
+ private Notification syncNotification(SyncStatus status,Context text){
   PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent sendClipboard=PendingIntent.getActivity(this,2,new Intent(this,ClipboardSendActivity.class),PendingIntent.FLAG_IMMUTABLE);
   return new Notification.Builder(this,"reporting").setSmallIcon(android.R.drawable.stat_notify_sync)
-   .setContentTitle(status.notificationTitle()).setContentText(status.notificationText())
-   .setStyle(new Notification.BigTextStyle().bigText(status.notificationText()))
+   .setContentTitle(status.notificationTitle(text)).setContentText(status.notificationText(text))
+   .setStyle(new Notification.BigTextStyle().bigText(status.notificationText(text)))
    .setOnlyAlertOnce(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
    .setProgress(0,0,"syncing".equals(status.state))
-   .setContentIntent(open).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_send,"Send clipboard",sendClipboard).build()).setOngoing(true).build();
+   .setContentIntent(open).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_send,text.getString(R.string.send_clipboard),sendClipboard).build()).setOngoing(true).build();
  }
  private void showSyncNotification(){
   SyncStatus status=currentSyncStatus(this);
-  String key=status.state+"\n"+status.notificationTitle()+"\n"+status.notificationText();
+  Context text=AppLanguage.localized(this);
+  String key=text.getString(R.string.send_clipboard)+"\n"+status.state+"\n"+status.notificationTitle(text)+"\n"+status.notificationText(text);
   if(key.equals(notificationKey))return;
-  try{((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(1,syncNotification(status));notificationKey=key;}
+  try{((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(1,syncNotification(status,text));notificationKey=key;}
   catch(SecurityException ignored){} // Notification permission can be revoked while running.
  }
  private void pollSyncStatus(){
@@ -57,9 +58,10 @@ public class ReportService extends Service {
  @Override public void onCreate(){
   super.onCreate();
   NotificationManager manager=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-  manager.createNotificationChannel(new NotificationChannel("reporting","Sync status and reporting",NotificationManager.IMPORTANCE_LOW));
+  Context text=AppLanguage.localized(this);
+  manager.createNotificationChannel(new NotificationChannel("reporting",text.getString(R.string.notification_reporting_channel),NotificationManager.IMPORTANCE_LOW));
   syncFeed.reset();
-  Notification notification=syncNotification(currentSyncStatus(this));
+  Notification notification=syncNotification(currentSyncStatus(this),text);
   if(Build.VERSION.SDK_INT>=34)startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
   else startForeground(1,notification);
   clipboardTask=ClipboardSync.executor.scheduleWithFixedDelay(()->ClipboardSync.tick(this),0,2,TimeUnit.SECONDS);

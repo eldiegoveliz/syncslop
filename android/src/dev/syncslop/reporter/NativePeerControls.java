@@ -34,11 +34,11 @@ final class NativePeerControls {
 
     void run(String operation, JSONObject args) {
         if (!activity.canCheckPeerStatus()) {
-            notice("Open Settings to restore access to the sync engine.");
+            notice(activity.getString(R.string.restore_sync_access));
             return;
         }
         if (pending() || activity.peerBusy()) {
-            notice("Syncslop is finishing a check. Try again in a moment.");
+            notice(activity.getString(R.string.syncslop_finishing_check));
             return;
         }
         String id = UUID.randomUUID().toString().replace("-", "");
@@ -65,7 +65,7 @@ final class NativePeerControls {
         String operation = prefs.getString("peer_native_op", "");
         prefs.edit().remove("peer_native_id").remove("peer_native_op").apply();
         if (!"done".equals(result.optString("state"))) {
-            notice(result.optString("message", "Couldn’t reach the sync engine. Try again."));
+            notice(AppText.status(activity, result.optString("message", activity.getString(R.string.engine_unreachable_retry))));
             return;
         }
         refreshOverview = true;
@@ -74,40 +74,40 @@ final class NativePeerControls {
                 pairingOptions();
                 break;
             case "invite":
-                showCode("Invitation code", result.optString("code"), result.optLong("expires"),
-                        "On your computer, open Connect devices and paste this invitation.");
+                showCode(activity.getString(R.string.invitation_code), result.optString("code"), result.optLong("expires"),
+                        activity.getString(R.string.paste_invitation_on_pc));
                 break;
             case "join":
-                showCode("Reply code", result.optString("reply"), 0,
-                        "On your computer, paste this under Confirm pairing.");
+                showCode(activity.getString(R.string.reply_code), result.optString("reply"), 0,
+                        activity.getString(R.string.paste_reply_on_pc));
                 break;
             case "confirm":
-                notice("Computer paired. Choose a folder next.");
+                notice(activity.getString(R.string.computer_paired));
                 activity.showPeerScreen("folders");
                 break;
             case "retry":
-                notice(result.optBoolean("engine_ready") ? "Storage is ready." : "Still waiting for your saved folder.");
+                notice(result.optBoolean("engine_ready") ? activity.getString(R.string.storage_ready) : activity.getString(R.string.still_waiting_folder));
                 break;
             case "folder":
                 prefs.edit().putBoolean("peer_guide_pending", false).apply();
-                notice("Folder added. Check its status in Folders.");
+                notice(activity.getString(R.string.folder_added));
                 break;
         }
     }
 
     void pairing(boolean needsNetwork) {
         if (needsNetwork) {
-            new AlertDialog.Builder(activity).setTitle("Connect over Wi-Fi")
-                    .setMessage("Join the same Wi-Fi on your phone and computer.")
-                    .setPositiveButton("Use this Wi-Fi", (dialog, which) -> run("network", new JSONObject()))
-                    .setNegativeButton("Cancel", null).show();
+            new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.connect_wifi))
+                    .setMessage(activity.getString(R.string.same_wifi))
+                    .setPositiveButton(activity.getString(R.string.use_wifi), (dialog, which) -> run("network", new JSONObject()))
+                    .setNegativeButton(activity.getString(R.string.cancel), null).show();
         } else pairingOptions();
     }
 
     private void pairingOptions() {
-        String[] steps = {"Enter an invitation from your computer", "Show an invitation for your computer", "Enter a reply from your computer"};
-        if (hasPairingCode()) steps = new String[]{steps[0], steps[1], steps[2], "Show my current code"};
-        new AlertDialog.Builder(activity).setTitle("Connect a computer").setItems(steps, (dialog, which) -> {
+        String[] steps = {activity.getString(R.string.enter_computer_invitation), activity.getString(R.string.show_computer_invitation), activity.getString(R.string.enter_computer_reply)};
+        if (hasPairingCode()) steps = new String[]{steps[0], steps[1], steps[2], activity.getString(R.string.show_my_code)};
+        new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.connect_computer)).setItems(steps, (dialog, which) -> {
             if (which == 1) run("invite", new JSONObject());
             else if (which == 3) pairingDialog();
             else enterCode(which == 0);
@@ -120,14 +120,14 @@ final class NativePeerControls {
 
     private void enterCode(boolean invitation) {
         EditText input = new EditText(activity);
-        input.setHint(invitation ? "Paste invitation code" : "Paste reply code");
+        input.setHint(invitation ? activity.getString(R.string.paste_invitation) : activity.getString(R.string.paste_reply));
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});
-        new AlertDialog.Builder(activity).setTitle(invitation ? "Invitation from your computer" : "Reply from your computer")
-                .setView(input).setPositiveButton("Continue", (dialog, which) -> {
+        new AlertDialog.Builder(activity).setTitle(invitation ? activity.getString(R.string.invitation_from_computer) : activity.getString(R.string.reply_from_computer))
+                .setView(input).setPositiveButton(activity.getString(R.string.continue_label), (dialog, which) -> {
                     String code = input.getText().toString().trim();
                     if (code.startsWith("syncslop1:")) run(invitation ? "join" : "confirm", fields("code", code));
-                    else notice("Paste the full code from Syncslop on your computer.");
-                }).setNegativeButton("Cancel", null).show();
+                    else notice(activity.getString(R.string.paste_full_code));
+                }).setNegativeButton(activity.getString(R.string.cancel), null).show();
     }
 
     private void showCode(String title, String code, long expiry, String next) {
@@ -142,17 +142,17 @@ final class NativePeerControls {
     private void pairingDialog() {
         String code = pairingCode;
         new AlertDialog.Builder(activity).setTitle(pairingTitle).setMessage(pairingNext)
-                .setPositiveButton("Copy code", (dialog, which) -> {
+                .setPositiveButton(activity.getString(R.string.copy_code), (dialog, which) -> {
                     ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Syncslop pairing code", code));
-                    notice("Code copied.");
-                }).setNegativeButton("Close", null).show();
+                    clipboard.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.pairing_code), code));
+                    notice(activity.getString(R.string.code_copied));
+                }).setNegativeButton(activity.getString(R.string.close), null).show();
     }
 
     void addFolder() {
         if (prefs.getBoolean("peer_guide_pending", false)) chooseFolder(prefs.getString("peer_setup_mode", "sync"));
-        else new AlertDialog.Builder(activity).setTitle("How should this folder work?")
-                .setItems(new String[]{"Full sync", "Vault backup"}, (dialog, which) -> chooseFolder(which == 0 ? "sync" : "vault")).show();
+        else new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.choose_folder_mode))
+                .setItems(new String[]{activity.getString(R.string.full_sync), activity.getString(R.string.vault_backup)}, (dialog, which) -> chooseFolder(which == 0 ? "sync" : "vault")).show();
     }
 
     private void chooseFolder(String mode) {
@@ -163,7 +163,7 @@ final class NativePeerControls {
         try {
             activity.startActivityForResult(picker, CHOOSE_FOLDER);
         } catch (android.content.ActivityNotFoundException error) {
-            notice("Android’s folder picker is unavailable.");
+            notice(activity.getString(R.string.folder_picker_unavailable));
         }
     }
 
@@ -176,28 +176,28 @@ final class NativePeerControls {
         name.setText(id);
         String mode = prefs.getString("peer_native_folder_mode", "sync");
         new AlertDialog.Builder(activity).setTitle(basename)
-                .setMessage("Use the same shared name on your computer.")
-                .setView(name).setPositiveButton("Continue", (dialog, which) -> {
+                .setMessage(activity.getString(R.string.use_same_shared_name))
+                .setView(name).setPositiveButton(activity.getString(R.string.continue_label), (dialog, which) -> {
                     String shared = name.getText().toString().trim();
                     if (!shared.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")) {
-                        notice("Use letters, numbers, or dashes for the shared name.");
+                        notice(activity.getString(R.string.shared_name_rules));
                         return;
                     }
                     if ("vault".equals(mode)) chooseVault(path, shared);
                     else run("folder", fields("id", shared, "root", path, "mode", mode, "archive_targets", new JSONArray()));
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton(activity.getString(R.string.cancel), null).show();
     }
 
     private void chooseVault(String path, String id) {
         JSONArray devices = json(prefs.getString("peer_overview", "{}")).optJSONArray("devices");
         if (devices == null || devices.length() == 0) {
-            notice("Connect the computer that will keep your backup first.");
+            notice(activity.getString(R.string.connect_backup_computer));
             activity.showPeerScreen("devices");
             return;
         }
         String[] names = new String[devices.length()];
         for (int i = 0; i < names.length; i++) names[i] = devices.optJSONObject(i).optString("name");
-        new AlertDialog.Builder(activity).setTitle("Which computer keeps the backup?").setItems(names, (dialog, which) -> {
+        new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.choose_backup_computer)).setItems(names, (dialog, which) -> {
             String target = devices.optJSONObject(which).optString("id");
             run("folder", fields("id", id, "root", path, "mode", "vault", "archive_targets", new JSONArray().put(target)));
         }).show();

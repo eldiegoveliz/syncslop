@@ -10,10 +10,11 @@ final class AppAppearance {
     static final String COLOR_KEY = "ui_color";
 
     enum Theme {
-        SYSTEM("system", "System"), LIGHT("light", "Light"), DARK("dark", "Dark");
+        SYSTEM("system", R.string.system), LIGHT("light", R.string.light_theme), DARK("dark", R.string.dark_theme);
 
-        final String id, label;
-        Theme(String id, String label) { this.id = id; this.label = label; }
+        final String id;
+        final int label;
+        Theme(String id, int label) { this.id = id; this.label = label; }
 
         static Theme read(SharedPreferences prefs) {
             String saved = prefs.getString(THEME_KEY, SYSTEM.id);
@@ -23,11 +24,12 @@ final class AppAppearance {
     }
 
     enum Accent {
-        ICON("icon", "Blue", ""), PLUM("plum", "Plum", "SyncslopPlum"),
-        COPPER("copper", "Copper", "SyncslopCopper");
+        ICON("icon", R.string.blue_accent, ""), PLUM("plum", R.string.plum_accent, "SyncslopPlum"),
+        COPPER("copper", R.string.copper_accent, "SyncslopCopper");
 
-        final String id, label, overlay;
-        Accent(String id, String label, String overlay) {
+        final String id, overlay;
+        final int label;
+        Accent(String id, int label, String overlay) {
             this.id = id;
             this.label = label;
             this.overlay = overlay;

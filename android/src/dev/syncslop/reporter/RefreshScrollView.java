@@ -73,7 +73,7 @@ final class RefreshScrollView extends ScrollView {
 
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
-        info.addAction(new AccessibilityNodeInfo.AccessibilityAction(refreshAction, "Refresh status"));
+        info.addAction(new AccessibilityNodeInfo.AccessibilityAction(refreshAction, getContext().getString(R.string.refresh_status)));
     }
 
     @Override public boolean performAccessibilityAction(int action, Bundle arguments) {

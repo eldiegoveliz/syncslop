@@ -73,12 +73,14 @@ def main():
         for name in ('LICENSE', 'NOTICE'):
             shutil.copy2(source / name, assets / name)
         run(build_tools / 'aapt2', 'compile', '--dir', source / 'android/res', '-o', work / 'resources.zip')
-        run(build_tools / 'aapt2', 'link', '-o', work / 'unsigned.apk', '-I', android,
+        generated = work / 'generated'
+        generated.mkdir()
+        run(build_tools / 'aapt2', 'link', '--java', generated, '-o', work / 'unsigned.apk', '-I', android,
             '--manifest', source / 'android/AndroidManifest.xml', '-A', assets, work / 'resources.zip')
         classes = work / 'classes'
         classes.mkdir()
         run('javac', '-encoding', 'UTF-8', '--release', '8', '-classpath', android, '-d', classes,
-            *sorted((source / 'android/src').rglob('*.java')))
+            *sorted((source / 'android/src').rglob('*.java')), *sorted(generated.rglob('*.java')))
         dex = work / 'dex'
         dex.mkdir()
         run(build_tools / 'd8', '--min-api', '26', '--lib', android, '--output', dex, *sorted(classes.rglob('*.class')))

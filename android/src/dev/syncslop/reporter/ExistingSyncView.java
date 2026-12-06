@@ -1,5 +1,6 @@
 package dev.syncslop.reporter;
 
+import android.content.Context;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -8,8 +9,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ExistingSyncView {
+    private final Context context;
     private String server = "", token = "";
     private JSONArray previousFolders;
+
+    ExistingSyncView(Context context) { this.context = context; }
 
     JSONObject project(String server, String token, SyncStatus status) {
         if (!this.server.equals(server) || !this.token.equals(token)) {
@@ -25,28 +29,28 @@ final class ExistingSyncView {
                 JSONArray issues = new JSONArray();
                 for (SyncIssue issue : status.issues) {
                     if (issues.length() == 4) break;
-                    if (folder.name.equals(issue.collection)) issues.put(clean(issue.path, 160) + " · " + clean(issue.kind, 48));
+                    if (folder.name.equals(issue.collection)) issues.put(clean(issue.path, 160) + " · " + issue.reason(context));
                 }
                 folders.put(NativePeerControls.fields("id", folder.name, "name", folderName(folder.name),
-                        "state", SyncStatus.label(folder.state), "tone", tone(folder.state),
+                        "state", AppText.status(context, SyncStatus.label(folder.state)), "tone", tone(folder.state),
                         "last_sync", relative(folder.lastSuccessAt), "synced_at", timestamp(folder.lastSuccessAt),
                         "pending", folder.pendingChecks, "retries", folder.retryingPaths,
                         "issue", clean(folder.lastError, 160), "issues", issues));
             }
             previousFolders = folders;
         }
-        String title = ready ? clean(status.title, 96)
-                : (previousFolders == null ? "Checking your sync…" : "Sync status unavailable");
+        String title = ready ? clean(AppText.status(context, status.title), 96)
+                : (context.getString(previousFolders == null ? R.string.checking_your_sync : R.string.sync_status_unavailable));
         JSONArray shared = new JSONArray();
         for (int i = 0; previousFolders != null && i < previousFolders.length(); i++) {
             shared.put(previousFolders.optJSONObject(i).optString("name"));
         }
-        JSONObject laptop = NativePeerControls.fields("id", "laptop", "name", "Laptop",
-                "state", status.laptopOnline ? "Online" : "Offline", "tone", status.laptopOnline ? "ready" : "",
-                "connection", "Sync via private server", "shared", shared);
+        JSONObject laptop = NativePeerControls.fields("id", "laptop", "name", context.getString(R.string.laptop),
+                "state", context.getString(status.laptopOnline ? R.string.online : R.string.offline), "tone", status.laptopOnline ? "ready" : "",
+                "connection", context.getString(R.string.sync_via_server), "shared", shared);
         String last = relative(status.lastSuccessAt);
         String detail = !ready ? "" : "up_to_date".equals(status.state) && !last.isEmpty()
-                ? "Last successful sync " + last : clean(status.detail, 160);
+                ? context.getString(R.string.last_sync_relative, last) : clean(AppText.status(context, status.detail), 160);
         return NativePeerControls.fields("title", title, "folders", previousFolders,
                 "devices", new JSONArray().put(laptop), "laptop", status.laptopOnline, "phone_online", status.phoneOnline,
                 "deliveries", ready ? status.deliveries : null, "detail", detail, "pending", status.pendingChecks, "tone", ready ? tone(status.state) : "",
@@ -68,22 +72,22 @@ final class ExistingSyncView {
         return text.length() > limit ? text.substring(0, limit - 1) + "…" : text;
     }
 
-    private static String timestamp(Long seconds) {
+    private String timestamp(Long seconds) {
         return seconds == null || seconds <= 0 ? "" : DateFormat.getDateTimeInstance(
-                DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(seconds * 1000));
+                DateFormat.MEDIUM, DateFormat.SHORT, AppLanguage.locale(context)).format(new Date(seconds * 1000));
     }
 
-    private static String relative(Long seconds) {
+    private String relative(Long seconds) {
         if (seconds == null || seconds <= 0) return "";
         long minutes = TimeUnit.MILLISECONDS.toMinutes(Math.max(0, System.currentTimeMillis() - seconds * 1000));
-        if (minutes == 0) return "just now";
-        if (minutes < 60) return minutes + (minutes == 1 ? " minute ago" : " minutes ago");
+        if (minutes == 0) return context.getString(R.string.just_now);
+        if (minutes < 60) return context.getResources().getQuantityString(R.plurals.minutes_ago, (int) minutes, minutes);
         return timestamp(seconds);
     }
 
     private String folderName(String name) {
         String display = name.replaceAll("\\p{Cntrl}", " ").trim();
-        if (display.isEmpty()) return "Folder";
+        if (display.isEmpty()) return context.getString(R.string.folder);
         return display.substring(0, 1).toUpperCase(Locale.ROOT) + display.substring(1);
     }
 }

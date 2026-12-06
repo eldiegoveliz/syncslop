@@ -1,5 +1,6 @@
 package dev.syncslop.reporter;
 
+import android.content.Context;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -14,8 +15,8 @@ final class SyncIssue {
   path=required(value,"path",640);
   kind=required(value,"kind",32);
   action=optional(value,"action",32);
-  source=device(optional(value,"source",16));
-  destination=device(optional(value,"destination",16));
+  source=deviceId(optional(value,"source",16));
+  destination=deviceId(optional(value,"destination",16));
   related=optional(value,"related",640);
   bytes=Math.max(0,value.optLong("bytes",0));
   attempts=Math.max(0,value.optInt("attempts",0));
@@ -48,53 +49,56 @@ final class SyncIssue {
   return safe.toString();
  }
 
- private static String device(String name){
-  if("laptop".equals(name))return "Laptop";
-  if("phone".equals(name))return "Phone";
-  return "";
+ private static String deviceId(String name){
+  return "laptop".equals(name)||"phone".equals(name)?name:"";
  }
 
- String direction(){
-  if("conflict".equals(kind)||"conflict".equals(action))return "Compare Phone and Laptop";
+ private static String device(Context context,String name){
+  return context.getString("laptop".equals(name)?R.string.laptop:R.string.phone);
+ }
+
+ String direction(Context context){
+  if("conflict".equals(kind)||"conflict".equals(action))return context.getString(R.string.compare_phone_laptop);
   if(!source.isEmpty()&&!destination.isEmpty()&&!source.equals(destination)){
-   if("quarantine".equals(action))return "Remove on "+destination+" · change from "+source;
-   if("mkdir".equals(action))return "Create folder on "+destination+" · from "+source;
-   if("put".equals(action))return "Copy from "+source+" to "+destination;
+   String from=device(context,source),to=device(context,destination);
+   if("quarantine".equals(action))return context.getString(R.string.remove_on_device,to,from);
+   if("mkdir".equals(action))return context.getString(R.string.create_folder_on_device,to,from);
+   if("put".equals(action))return context.getString(R.string.copy_between_devices,from,to);
   }
-  return "Direction unavailable";
+  return context.getString(R.string.direction_unavailable);
  }
 
- String reason(){
+ String reason(Context context){
   switch(kind){
-   case "excluded_child":return "Folder still contains a file excluded from sync.";
-   case "directory":return "The folder still contains files.";
-   case "conflict":return "Both devices changed this path, or the file types disagree.";
-   case "approval":return "Removal is waiting for approval.";
-   case "oversized":return "This file exceeds the automatic transfer size limit.";
-   case "relay_oversized":return "This file exceeds the VPS relay limit.";
-   case "permission":return "A device could not access the path.";
-   case "space":return "A device reported that storage is full.";
-   case "changing":return "File changed during a sync attempt.";
-   default:return "The engine needs to recheck this path.";
+   case "excluded_child":return context.getString(R.string.issue_excluded_child);
+   case "directory":return context.getString(R.string.issue_directory);
+   case "conflict":return context.getString(R.string.issue_conflict);
+   case "approval":return context.getString(R.string.issue_approval);
+   case "oversized":return context.getString(R.string.issue_oversized);
+   case "relay_oversized":return context.getString(R.string.issue_relay_oversized);
+   case "permission":return context.getString(R.string.issue_permission);
+   case "space":return context.getString(R.string.issue_space);
+   case "changing":return context.getString(R.string.issue_changing);
+   default:return context.getString(R.string.issue_recheck);
   }
  }
 
- String nextStep(){
-  if(paused)return "Resume this folder to let sync continue.";
+ String nextStep(Context context){
+  if(paused)return context.getString(R.string.issue_resume);
   switch(kind){
    case "excluded_child":case "directory":
-    return destination.isEmpty()?"Check both devices for remaining files before removing the folder."
-     :"Check the folder on "+destination+". Keep a copy of any remaining files you want.";
-   case "conflict":return "Compare the copies and save the version you want before replacing either.";
-   case "approval":return "Review the proposed removal in the private dashboard.";
+    return destination.isEmpty()?context.getString(R.string.issue_check_both)
+     :context.getString(R.string.folder_check_destination,device(context,destination));
+   case "conflict":return context.getString(R.string.issue_compare);
+   case "approval":return context.getString(R.string.issue_review_removal);
    case "oversized":case "relay_oversized":
-    if(!excluded&&"oversized".equals(kind))return "Check available transfer capacity before copying this file.";
-    return source.isEmpty()?"Check which device has the file, then copy it manually if needed."
-     :"Copy manually from "+source+" to "+destination+" if you want the file on both devices.";
-   case "permission":return "Check access to the path on the device that reported the error.";
-   case "space":return "Check free storage before trying a manual copy.";
-   case "changing":return "Let the file finish changing. Sync will retry.";
-   default:return "Sync will retry automatically.";
+    if(!excluded&&"oversized".equals(kind))return context.getString(R.string.issue_check_capacity);
+    return source.isEmpty()?context.getString(R.string.issue_check_source)
+     :context.getString(R.string.copy_manually_between_devices,device(context,source),device(context,destination));
+   case "permission":return context.getString(R.string.issue_check_access);
+   case "space":return context.getString(R.string.issue_check_space);
+   case "changing":return context.getString(R.string.issue_wait_for_change);
+   default:return context.getString(R.string.issue_retry_automatic);
   }
  }
 }

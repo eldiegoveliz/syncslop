@@ -16,7 +16,6 @@ import android.widget.Switch;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /** Shared controls and surfaces for the native screens. */
 final class NativeUi {
@@ -80,19 +79,39 @@ final class NativeUi {
         field.setLayoutParams(layout);
     }
 
-    static String actionIcon(String label) {
-        String s = label.toLowerCase(Locale.ROOT);
-        if (s.contains("clipboard")) return "clipboard_toolbar";
-        if (s.contains("folder")) return "tab_folders";
-        if (s.contains("device") || s.contains("computer")) return "tab_devices";
-        if (s.contains("appearance") || s.contains("theme") || s.contains("accent")) return "appearance_outline";
-        if (s.contains("update") || s.contains("version") || s.contains("release")) return "update_outline";
-        if (s.contains("connect") || s.contains("server") || s.contains("termux")) return "link_outline";
-        if (s.contains("stop") || s.contains("pause")) return "stop_outline";
-        if (s.contains("start") || s.contains("resume")) return "play_outline";
-        if (s.contains("about") || s.contains("license") || s.contains("diagnostic")) return "info_outline";
-        if (s.contains("phone")) return "phone_outline";
-        return "sync_mark";
+    static String actionIcon(int label) {
+        switch (label) {
+            case R.string.language: return "language_outline";
+            case R.string.shared_clipboard: return "clipboard_toolbar";
+            case R.string.choose_setup_data: return "tab_folders";
+            case R.string.devices:
+            case R.string.check_device_status: return "tab_devices";
+            case R.string.appearance:
+            case R.string.theme:
+            case R.string.accent_color: return "appearance_outline";
+            case R.string.updates:
+            case R.string.app_version:
+            case R.string.check_signed_update:
+            case R.string.install_signed_update:
+            case R.string.restore_previous_release:
+            case R.string.open_releases:
+            case R.string.check_app_updates:
+            case R.string.check_bundled_engine: return "update_outline";
+            case R.string.connectivity:
+            case R.string.private_server:
+            case R.string.repair_termux:
+            case R.string.connect_phone:
+            case R.string.enable_termux_reporting: return "link_outline";
+            case R.string.stop_sync:
+            case R.string.stop_reporting: return "stop_outline";
+            case R.string.start_sync:
+            case R.string.start_reporting: return "play_outline";
+            case R.string.about:
+            case R.string.diagnostics:
+            case R.string.sync_diagnostics:
+            case R.string.license_and_notices: return "info_outline";
+            default: return "sync_mark";
+        }
     }
 
     /** Group adjacent controls once, while retaining the original views and listeners. */

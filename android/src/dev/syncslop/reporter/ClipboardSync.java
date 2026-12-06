@@ -30,11 +30,11 @@ final class ClipboardSync {
   sendFrom(activity,null);
  }
  static boolean sendFrom(Activity activity,Consumer<Delivery> feedback){
-  if(!enabled(activity)){Toast.makeText(activity,"Turn on Shared clipboard first",Toast.LENGTH_SHORT).show();return false;}
-  if(!activity.hasWindowFocus()){Toast.makeText(activity,"Open Syncslop to send the clipboard",Toast.LENGTH_SHORT).show();return false;}
+  if(!enabled(activity)){Toast.makeText(activity,AppLanguage.localized(activity).getString(R.string.enable_clipboard_first),Toast.LENGTH_SHORT).show();return false;}
+  if(!activity.hasWindowFocus()){Toast.makeText(activity,AppLanguage.localized(activity).getString(R.string.open_app_for_clipboard),Toast.LENGTH_SHORT).show();return false;}
   ClipboardManager cm=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
   ClipData clip=cm.getPrimaryClip();
-  if(clip==null||clip.getItemCount()==0||clip.getItemAt(0).getText()==null){Toast.makeText(activity,"Copy some text first",Toast.LENGTH_SHORT).show();return false;}
+  if(clip==null||clip.getItemCount()==0||clip.getItemAt(0).getText()==null){Toast.makeText(activity,AppLanguage.localized(activity).getString(R.string.copy_text_first),Toast.LENGTH_SHORT).show();return false;}
   return send(activity,clip.getItemAt(0).getText().toString(),feedback);
  }
  static void send(Context context,String text){
@@ -43,9 +43,9 @@ final class ClipboardSync {
  static boolean send(Context context,String text,Consumer<Delivery> feedback){
   Context c=context.getApplicationContext();
   if(text==null||text.isEmpty()||text.indexOf('\0')>=0||text.getBytes(StandardCharsets.UTF_8).length>8192){
-   Toast.makeText(context,"Send text up to 8 KiB",Toast.LENGTH_SHORT).show();return false;
+   Toast.makeText(context,AppLanguage.localized(context).getString(R.string.clipboard_size_limit),Toast.LENGTH_SHORT).show();return false;
   }
-  if(!enabled(c)){Toast.makeText(context,"Turn on Shared clipboard first",Toast.LENGTH_SHORT).show();return false;}
+  if(!enabled(c)){Toast.makeText(context,AppLanguage.localized(context).getString(R.string.enable_clipboard_first),Toast.LENGTH_SHORT).show();return false;}
   executor.execute(()->{
    try{
     finish(Delivery.FAILED);

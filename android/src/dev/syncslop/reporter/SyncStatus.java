@@ -1,5 +1,6 @@
 package dev.syncslop.reporter;
 
+import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -7,7 +8,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Version-one status contract. No Android dependencies or persisted success cache. */
+/** Version-one status contract. No persisted success cache. */
 final class SyncStatus {
  static final long MAX_AGE_MS=90000, FUTURE_SKEW_MS=30000;
  final String state,title,detail;
@@ -152,23 +153,22 @@ final class SyncStatus {
    default:return "Sync status unknown";
   }
  }
- String checks(){return "Pending checks: "+pendingChecks+" · Retrying paths: "+retryingPaths;}
+ String checks(Context context){return context.getString(R.string.sync_checks_detail,pendingChecks,retryingPaths);}
  // Notifications never use server titles, details, collection names, or error strings.
- String notificationTitle(){return hasSample?label(state):title;}
- String notificationText(){
-  if(!hasSample)return detail;
+ String notificationTitle(Context context){return AppText.status(context,hasSample?label(state):title);}
+ String notificationText(Context context){
+  if(!hasSample)return AppText.status(context,detail);
   if(relay!=null){
-   if("waiting_space".equals(relay.state))return relay.waiting+" files queued on phone · Waiting for VPS space";
-   if("oversized".equals(relay.state))return relay.oversized+" files exceed the VPS relay limit";
-   if(relay.saved>0&&!laptopOnline)return relay.saved+" files verified on VPS · Laptop offline";
+   if("waiting_space".equals(relay.state))return context.getResources().getQuantityString(R.plurals.vps_queue_notification,relay.waiting,relay.waiting);
+   if("oversized".equals(relay.state))return context.getResources().getQuantityString(R.plurals.vps_limit_notification,relay.oversized,relay.oversized);
+   if(relay.saved>0&&!laptopOnline)return context.getResources().getQuantityString(R.plurals.vps_saved_notification,relay.saved,relay.saved);
   }
   switch(state){
-   case "syncing":case "retrying":return checks();
-   case "up_to_date":return "No sync work is currently pending.";
-   case "attention":return "Open Syncslop for details.";
-   case "waiting":return "Waiting for your devices or sync worker.";
-   case "paused":return "Open Syncslop for details.";
-   default:return "Waiting for a confirmed sync status.";
+   case "syncing":case "retrying":return checks(context);
+   case "up_to_date":return context.getString(R.string.no_sync_work);
+   case "attention":case "paused":return context.getString(R.string.open_for_details);
+   case "waiting":return context.getString(R.string.waiting_devices_or_worker);
+   default:return context.getString(R.string.waiting_confirmed_status);
   }
  }
 

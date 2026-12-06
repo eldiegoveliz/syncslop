@@ -20,13 +20,14 @@ public class UpdateResult extends BroadcastReceiver {
                 Updater.status(context, "Android needs update confirmation. Check app updates again.");
                 return;
             }
+            Context text = AppLanguage.localized(context);
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            manager.createNotificationChannel(new NotificationChannel("updates", "App updates", NotificationManager.IMPORTANCE_DEFAULT));
+            manager.createNotificationChannel(new NotificationChannel("updates", text.getString(R.string.app_updates), NotificationManager.IMPORTANCE_DEFAULT));
             PendingIntent open = PendingIntent.getActivity(context, 2, confirm, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             manager.notify(2, new Notification.Builder(context, "updates")
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("Confirm Syncslop app update")
-                .setContentText("Tap to complete Android's installation step")
+                .setContentTitle(text.getString(R.string.confirm_app_update))
+                .setContentText(text.getString(R.string.tap_to_complete_install))
                 .setContentIntent(open).setAutoCancel(true).build());
             Updater.status(context, "Android requires confirmation. Tap the Syncslop update notification.");
             return;
