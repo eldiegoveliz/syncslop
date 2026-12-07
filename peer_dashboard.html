@@ -25,6 +25,7 @@
 <div class="title-row"><div><h1 id="device-name">This device</h1></div><button id="pause-all" class="secondary" disabled>Pause sync</button></div>
 <div class="sync-summary"><div class="status-card"><span id="state-dot" class="state-dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-5m5 0V2M4 17h5m-5 0v5M20 7a8 8 0 0 0-14-2M4 17a8 8 0 0 0 14 2"/></svg></span><div class="status-copy"><h2 id="sync-state" aria-live="polite">Opening Syncslop…</h2><p id="sync-detail">Checking folders and devices.</p><p id="status-checked" class="muted"></p><button id="sync-next" class="text-button" hidden></button><p id="scan-progress" hidden></p></div>
 </div>
+<button id="review-file-changes" class="secondary" data-go="recovery" hidden>Review file changes</button>
 <div id="sync-issues" class="card" hidden></div>
 <button id="retry-storage" class="secondary" hidden>Retry connected storage</button>
 <div class="metrics" aria-label="Storage and queue totals"><div class="card"><span class="label">Queued</span><strong id="pending-count">N/A</strong><p id="pending-detail">Sync changes and items awaiting backup.</p></div><div class="card"><span class="label">Bridge storage</span><strong id="bridge-size">N/A</strong></div><div class="card"><span class="label">In trash</span><strong id="trash-count">N/A</strong></div></div>

@@ -574,7 +574,16 @@ public class MainActivity extends Activity {
   },"syncslop-device-control").start();
  }
 
- private void openDashboard(){
+ void reviewPeerChanges(){
+  if(peerBusy()){message(getString(R.string.review_busy));return;}
+  peerAction("open");
+ }
+ void openPeerPage(String url){
+  if(PeerTermuxResult.foreground.get()!=this)return;
+  try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url+"&view=recovery")));}
+  catch(ActivityNotFoundException e){message(getString(R.string.review_browser_missing));}
+ }
+ void openDashboard(){
   final String address=ReportService.prefs(this).contains("token")?ReportService.prefs(this).getString("server",""):server.getText().toString();
   new Thread(()->{try{
    String destination=Net.server(address);

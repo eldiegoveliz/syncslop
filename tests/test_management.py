@@ -18,7 +18,7 @@ from device_reports import DeviceReports
 from management import Management, ManagementError
 from monitor import Monitor, handler_for
 from web_sessions import SessionError, WebSessions
-from automation import Coordinator
+from automation import AutomationError, Coordinator
 from device_agent import Agent, AGENT_VERSION
 from tests.test_automation import MemoryNetwork, MemoryClient, PumpingTransport
 from tests._test_releases import SignedReleaseFixture
@@ -73,7 +73,7 @@ class ManagementHTTPTest(unittest.TestCase):
         self.temporary.cleanup()
 
     def request(self, path, value=None, token=None, origin=True, cookie=True, csrf=True):
-        connection = http.client.HTTPConnection(self.host, timeout=10)
+        connection = http.client.HTTPConnection(self.host, timeout=10, source_address=(getattr(self, 'client_ip', '127.0.0.1'), 0))
         headers = {'Content-Type': 'application/json'}
         if origin:
             headers['Origin'] = 'http://' + self.host if origin is True else origin
@@ -139,21 +139,29 @@ class ManagementHTTPTest(unittest.TestCase):
                        'plan_sha256': plan['plan_sha256'], 'confirm': plan['plan_id']}
             self.assertEqual(self.request('/api/approve', request)[0], 401)
             self.login()
-            self.assertEqual(self.request('/api/approve', request)[0], 400)
-            for agent in agents:
-                report = managed_status()
-                report['collections'] = {'documents': {'root': str(agent.root), 'exclude': [], 'mode': 'direct',
-                    'trash': {'root': str(agent.trash.root), 'retention_days': 30, 'entries': 0, 'recovery': 'peer-relay'},
-                    'disk_free_bytes': 1000000000, 'disk_total_bytes': 2000000000}}
-                self.monitor.management.accept(agent.device, report)
             self.assertEqual(self.request('/api/approve', request, csrf=False)[0], 401)
             self.assertEqual(self.request('/api/approve', {**request, 'plan_sha256': 'f' * 64})[0], 409)
             self.assertEqual(self.request('/api/approve', {**request, 'confirm': 'wrong'})[0], 409)
             self.assertFalse(coordinator.approval_path.exists())
             status, result, _ = self.request('/api/approve', request)
             self.assertEqual(status, 200, result)
+            self.client_ip = '127.0.0.2'
+            self.token = self.monitor.devices.redeem(self.monitor.devices.issue('phone')['code'], self.client_ip)['token']
+            self.login()
             self.assertEqual(self.request('/api/approve', request)[1]['expires_at'], result['expires_at'])
+            self.assertTrue(json.loads(coordinator.approval_path.read_bytes())['require_local_trash'])
             self.assertEqual((agents[1].root / 'keep.txt').read_text(), 'recover me')
+            original = coordinator.request_both
+            def without_trash(action, args):
+                if action == 'ping':
+                    return {'laptop': {'mode': 'direct', 'trash_enabled': True}, 'phone': {}}
+                return original(action, args)
+            with patch.object(coordinator, 'request_both', side_effect=without_trash):
+                with self.assertRaisesRegex(AutomationError, 'local trash'):
+                    coordinator.cycle(execute=True, confirm='documents')
+            self.assertTrue((agents[1].root / 'keep.txt').exists())
+            coordinator.cycle(execute=True, confirm='documents')
+            self.assertFalse((agents[1].root / 'keep.txt').exists())
         finally:
             for agent in agents:
                 agent.close()

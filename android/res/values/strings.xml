@@ -558,4 +558,8 @@
     <string name="pairflow_copy_instead">No sharing app is available. Use Copy code instead.</string>
     <string name="pairflow_browser_private">This browser login link stays on this device. Use a pairing invitation to connect another device.</string>
     <string name="private_diagnostics_off">Diagnostic sharing is off</string>
+    <string name="review_file_changes">Review file changes</string>
+    <string name="review_dashboard_changes">Review private dashboard changes</string>
+    <string name="review_busy">A device check is running. Try again in a moment.</string>
+    <string name="review_browser_missing">Install or enable a browser to review these changes.</string>
 </resources>

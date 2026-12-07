@@ -672,6 +672,10 @@ final class PeerScreen {
             return;
         }
         if ("home".equals(screen)) {
+            if (installed && (data.optBoolean("review_changes") || "Review changes".equals(data.optString("title"))))
+                entry(activity.getString(R.string.review_file_changes), "", "folder_outline", activity::reviewPeerChanges);
+            if (existing != null)
+                entry(activity.getString(R.string.review_dashboard_changes), "", "folder_outline", activity::openDashboard);
             if (known && data.has("issue")) {
                 fact(activity.getString(R.string.scan_error), data.optString("issue"));
                 fact(activity.getString(R.string.scan_next_step), AppText.scanHint(activity, data.optString("issue")));

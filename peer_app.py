@@ -642,7 +642,8 @@ class PeerApplication:
         if action == 'conflict.resolve':
             if not self.engine:
                 raise ValueError('Reconnect this device storage to choose versions')
-            return self.engine.resolve_conflict(args['collection'], args['path'], args.get('version_id'), deleted=args.get('deleted', False))
+            return self.engine.resolve_conflict(args['collection'], args['path'], args.get('version_id'),
+                deleted=args.get('deleted', False), expected_versions=args.get('expected_versions'))
         if action == 'deletions.approve':
             if not self.engine:
                 raise ValueError('Reconnect this device storage to review deletions')

@@ -104,16 +104,12 @@ window.SyncslopManage = (() => {
       }
     }
     document.querySelectorAll('[data-approval]').forEach(node => {
-      node.disabled = !session.authenticated || !ready('laptop') || !ready('phone') ||
-        !['laptop', 'phone'].every(device => {
-          const report = snapshot?.management?.devices?.[device]?.report;
-          return report?.running && report.collections?.[node.dataset.collection]?.trash;
-        }) || snapshot?.settings_change && snapshot.settings_change.phase !== 'completed';
+      node.disabled = !session.authenticated || snapshot?.settings_change && snapshot.settings_change.phase !== 'completed';
     });
   }
   function attachApproval(parent, plan, collection) {
     const area = element('div', null, 'approval');
-    area.append(element('p', 'Recoverable copies will be kept in local trash for 30 days on each affected device.', 'subtle'));
+    area.append(element('p', 'You can approve now. Sync waits for both devices to verify the files and protect recoverable copies in local trash before applying deletions.', 'subtle'));
     const label = element('label');
     const checked = element('input'); checked.type = 'checkbox';
     label.append(checked, document.createTextNode(' I reviewed these ' + plan.deletions.length + ' paths and destination devices.'));

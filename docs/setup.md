@@ -124,7 +124,7 @@ not reset an existing baseline or approve a held deletion plan.
 After the initial merge, use the dashboard for worker controls and existing
 folder edits. When the deletion guard holds a later batch, review its exact
 paths and destinations before approval. An approval applies to that displayed
-plan and content hash.
+plan and content hash. Either signed-in device can record it even with diagnostic sharing off. At execution, both workers must confirm that local trash is available and the planned files still match.
 
 ## Repair, update, and remove startup files
 

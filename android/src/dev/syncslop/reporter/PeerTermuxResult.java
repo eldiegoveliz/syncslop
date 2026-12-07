@@ -56,12 +56,21 @@ public class PeerTermuxResult extends BroadcastReceiver {
    }
    JSONObject result=report.getJSONObject("peer_result");
    String action=report.optString("action");
+   if("open".equals(requested) && "open".equals(action)){
+    MainActivity activity=foreground.get();
+    String url=result.optString("url","");
+    if(activity!=null && "open_local_page".equals(result.optString("action"))
+      && url.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/?#ticket=[0-9a-f]{64}"))
+     activity.runOnUiThread(()->activity.openPeerPage(url));
+    return;
+   }
    if(overview){
     if(!"status".equals(action))throw new IllegalArgumentException();
     // The installer projects the snapshot to display labels and counts.
     JSONObject safe=new JSONObject().put("title",result.getString("title"))
         .put("detail",result.getString("detail")).put("tone",result.getString("tone"));
     if(result.optBoolean("storage_blocked"))safe.put("storage_blocked",true);
+    if(result.optBoolean("review_changes"))safe.put("review_changes",true);
     if(result.optBoolean("stopped"))safe.put("stopped",true);
     if(result.optBoolean("can_add_folder"))safe.put("can_add_folder",true);
     if(result.optBoolean("needs_network"))safe.put("needs_network",true);

@@ -548,12 +548,6 @@ def handler_for(monitor, html, host, downloads=None):
                             raise ManagementError('Finish the folder change before reviewing deletions')
                         if set(value) != {'collection', 'plan_id', 'plan_sha256', 'confirm'} or not re.fullmatch('[0-9a-f]{64}', str(value['plan_sha256'])):
                             raise ManagementError('Review the exact deletion plan before approving')
-                        for device in ('laptop', 'phone'):
-                            state = monitor.management.read()['devices'].get(device, {})
-                            report = state.get('report', {})
-                            folder = report.get('collections', {}).get(value['collection'], {})
-                            if state.get('stale', True) or not report.get('running') or not folder.get('trash'):
-                                raise ManagementError('Update and connect both sync agents with local trash before approving')
                         result = Coordinator(None, monitor.work, value['collection'], initialize=False).approve_deletions(
                             value['plan_id'], value['confirm'], expected_hash=value['plan_sha256'])
                 else:

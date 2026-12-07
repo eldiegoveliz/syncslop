@@ -1242,12 +1242,16 @@ class PeerEngine(VaultEngineMixin):
         server.start()
         return server
 
-    def resolve_conflict(self, collection, path, version_id=None, *, deleted=False):
+    def resolve_conflict(self, collection, path, version_id=None, *, deleted=False, expected_versions=None):
         with self._filesystem_lock,self.lock:
             if collection not in self.sync_collections():
                 raise PeerError('Conflict resolution requires a sync collection')
             relative_path(path)
             heads = self.store.heads(collection,path)
+            if expected_versions is not None and (not isinstance(expected_versions, list)
+                    or not all(isinstance(value, str) for value in expected_versions)
+                    or sorted(expected_versions) != sorted(head['id'] for head in heads)):
+                raise PeerError('The file versions changed. Review the current versions before choosing.')
             if not heads:
                 raise PeerError('No versions exist for this path')
             chosen = next((v for v in heads if v['id'] == version_id),None)

@@ -96,8 +96,8 @@ controls** for backup receipts and changes that need approval.
 - **Preparing your folders** means Syncslop is checking files before sending.
 - **Waiting for a device** means the devices need a working connection. Keep
   the original files and check that Syncslop is running on both devices.
-- **Review changes** means a conflict or deletion needs a decision. Open
-  **Trash & conflicts**.
+- **Review file changes** on Home opens this device’s private review. Expand **Review exact paths** to approve a deletion batch, or select which file version to keep. On a laptop, use **Review file changes** on Overview or open **Recovery**. Review the batch on the device where it is held.
+- For a sync managed by the private dashboard, tap **Review private dashboard changes** on the phone, or open the private dashboard shortcut on the laptop. Expand **Review pending deletions**, check the paths and destination devices, and confirm. Diagnostic sharing can stay off. Both workers must verify the files and recovery storage before applying the deletions.
 - **Backups confirmed** refers to the versions that have receipts. Check the
   specific file and each destination before deleting an original.
 

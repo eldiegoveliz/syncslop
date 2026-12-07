@@ -1226,6 +1226,8 @@ def android_overview(value):
             result.update(folders=folder_rows, devices=device_rows, folder_count=len(folders), device_count=len(peers))
         if value.get('engine_ready') and isinstance(value.get('activity'), dict):
             result['activity'] = value['activity']
+        if value.get('held_deletion_count') or value.get('conflict_count'):
+            result['review_changes'] = True
         if value.get('runtime_error'):
             result['issue'] = value['runtime_error']
         other_errors = [error for key, error in value.get('local_errors', {}).items()

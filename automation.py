@@ -543,7 +543,8 @@ class Coordinator:
         context = pending["context"]
         if (
             not isinstance(approval, dict)
-            or set(approval) != required
+            or set(approval) - {"require_local_trash"} != required
+            or ("require_local_trash" in approval and approval["require_local_trash"] is not True)
             or approval["version"] != 1
             or approval["collection"] != self.collection
             or approval["plan_id"] != context["plan_id"]
@@ -598,6 +599,8 @@ class Coordinator:
         now = int(time.time()) if now is None else now
         existing_state, existing = self.approval_state(pending, now)
         if existing_state == 'valid':
+            if expected_hash is not None and not existing.get('require_local_trash'):
+                atomic_json(self.approval_path, {**existing, 'require_local_trash': True})
             return {'collection': self.collection, 'status': 'approved',
                     'plan_id': plan_id, 'plan_sha256': context['plan_sha256'],
                     'approved_at': existing['approved_at'], 'expires_at': existing['expires_at'],
@@ -610,6 +613,8 @@ class Coordinator:
             "approved_at": now,
             "expires_at": now + self.approval_ttl,
         }
+        if expected_hash is not None:
+            approval["require_local_trash"] = True
         atomic_json(self.approval_path, approval)
         return {
             "collection": self.collection,
@@ -911,11 +916,14 @@ class Coordinator:
     def mutate(self, device, operations):
         return self.request(device, "mutate-test", {"operations": operations})
 
-    def recover_deletions(self, plan, snapshots):
+    def recover_deletions(self, plan, snapshots, *, require_local_trash=False):
         deletions = [item for item in plan['operations'] if item['action'] == 'quarantine']
         if not deletions:
             return {}
         capabilities = self.request_both('ping', {})
+        if require_local_trash and (set(capabilities) != {'phone', 'laptop'} or
+                any(agent.get('mode') != 'direct' or agent.get('trash_enabled') is not True for agent in capabilities.values())):
+            raise AutomationError('Waiting for both devices to confirm local trash before applying approved deletions')
         if not any(value.get('mode') == 'direct' for value in capabilities.values()):
             return {}  # Preserve legacy quarantine collections.
         if not all(value.get('trash_enabled') is True for value in capabilities.values()):
@@ -1115,7 +1123,8 @@ class Coordinator:
         atomic_json(run / "plan.json", plan)
 
         if execute:
-            report['trash_recovery'] = self.recover_deletions(plan, current)
+            report['trash_recovery'] = self.recover_deletions(
+                plan, current, require_local_trash=bool(approved and approval.get('require_local_trash')))
         sent = self.request_both("send-plan", {"plan": plan})
         dry_run = self.request_both(
             "apply-plan", {"plan": plan, "execute": False, "confirm": None}

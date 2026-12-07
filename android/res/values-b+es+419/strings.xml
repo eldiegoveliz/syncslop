@@ -558,4 +558,8 @@
     <string name="pairflow_copy_instead">No hay una app disponible para compartir. Usa Copiar código.</string>
     <string name="pairflow_browser_private">Este enlace de acceso al navegador se queda en este dispositivo. Usa una invitación para conectar otro dispositivo.</string>
     <string name="private_diagnostics_off">El envío de diagnósticos está desactivado</string>
+    <string name="review_file_changes">Revisar cambios de archivos</string>
+    <string name="review_dashboard_changes">Revisar cambios del panel privado</string>
+    <string name="review_busy">Se está comprobando el dispositivo. Vuelve a intentarlo en un momento.</string>
+    <string name="review_browser_missing">Instala o habilita un navegador para revisar estos cambios.</string>
 </resources>

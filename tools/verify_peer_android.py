@@ -100,6 +100,15 @@ public final class VerifyPeerTermux {
    callback(c,"bootstrap","{\"action\":\"bootstrap\",\"peer_result\":{\"running\":true}}");
    require(Boolean.TRUE.equals(c.values.get("peer_enabled")),"enabled standalone");legacy(c);
    require(c.values.get("peer_status").toString().contains("Return"),"background return instruction");
+   MainActivity owner=new MainActivity();
+   PeerTermuxResult.foreground=new WeakReference<>(owner);
+   String url="http://127.0.0.1:5432/#ticket="+new String(new char[64]).replace((char)0,'a');
+   JSONObject open=new JSONObject().put("action","open").put("peer_result",new JSONObject().put("action","open_local_page").put("url",url));
+   callback(c,"open",open.toString());require(url.equals(owner.opened),"review link opened on phone");
+   require(!c.values.toString().contains("#ticket="),"review ticket not stored");
+   owner.opened=null;open.getJSONObject("peer_result").put("url",url.replace("127.0.0.1","example.com"));
+   callback(c,"open",open.toString());require(owner.opened==null,"remote review link rejected");
+   PeerTermuxResult.foreground.clear();
    String jobID=new String(new char[32]).replace('\0','a');
    PeerTermuxAccess.send(c,"native","retry",jobID,new JSONObject());handoff(c,"native");
    JSONObject nativePayload=new JSONObject((String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN"));

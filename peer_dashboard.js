@@ -337,13 +337,13 @@ function trashRestore(record){
 }
 function renderRecovery(status){
   const approvals=$('#deletion-approvals');
-  if(recoveryChanged(approvals,status.held_deletions||[])){
+  if(recoveryChanged(approvals,(status.held_deletions||[]).map(batch=>batch.id))){
     const opened=new Set([...approvals.querySelectorAll('details[open]')].map(detail=>detail.dataset.id));
     if(!(status.held_deletions||[]).length)empty(approvals,'No deletion batches awaiting approval.');else{
       approvals.replaceChildren();for(const batch of status.held_deletions){
         const item=row(batch.collection,`${batch.deletions.length} deletions paused for review`),detail=node('details');detail.dataset.id=batch.id;detail.open=opened.has(batch.id);detail.append(node('summary','Review exact paths'));
         for(const value of batch.deletions)detail.append(node('p',value.path,'path'));item.firstChild.append(detail);
-        item.append(button('Approve these deletions',async b=>{if(!confirm('Apply these exact deletions? Recoverable files will be kept in local trash.'))return;await action('deletions.approve',{id:batch.id},b);await refresh();}));approvals.append(item);
+        detail.append(button('Approve these deletions',async b=>{if(!confirm('Apply these exact deletions? Recoverable files will be kept in local trash.'))return;await action('deletions.approve',{id:batch.id},b);notice('Deletion batch approved.');await refresh();}));approvals.append(item);
       }
     }
   }
@@ -357,7 +357,7 @@ function renderRecovery(status){
         const placeholder=node('option','Choose a version…');placeholder.value='';select.append(placeholder);
         for(const version of conflict.versions){const option=node('option',`${version.kind==='deleted'?'Deletion':bytes(version.size)} · ${peerName(version.origin,status)}`);option.value=version.id;select.append(option);}
         select.value=conflict.versions.some(version=>version.id===selections.get(select.dataset.key))?selections.get(select.dataset.key):'';
-        const keep=button('Keep selected',async b=>{if(!select.value)return;if(!confirm('Keep '+select.selectedOptions[0].textContent+' for '+conflict.path+'? This choice will sync to devices sharing the folder.'))return;await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value},b);await refresh();});
+        const keep=button('Keep selected',async b=>{if(!select.value)return;if(!confirm('Keep '+select.selectedOptions[0].textContent+' for '+conflict.path+'? This choice will sync to devices sharing the folder.'))return;await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value,expected_versions:conflict.versions.map(version=>version.id)},b);await refresh();});
         keep.disabled=!select.value;select.addEventListener('change',()=>{keep.disabled=!select.value;});controls.append(select,keep);item.append(controls);conflicts.append(item);
       }
     }
@@ -419,6 +419,7 @@ function render(status){
     :blocked?[blocked[0],blocked[1].blocked_path].filter(Boolean).join('/')+' · '+(blocked[1].error||'Check folder access.')
     :status.runtime_error||(localIssue?localIssue.join(' · '):'');
   const needsAttention=Boolean(retry)||Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.entries(status.errors||{}).some(([key])=>!status.peers?.[key])||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
+  $('#review-file-changes').hidden=!(status.held_deletion_count||status.held_deletions?.length||status.conflict_count||status.conflicts?.length);
   const paused=pausedCollections(status),allPaused=collections.length>0&&paused.length===collections.length;
   const waiting=pending>0||peers.some(peer=>peer.waiting),missing=unconfiguredVaults(status),unshared=peers.some(peer=>peer.unshared_collections?.length),connectionError=Object.entries(status.peers||{}).some(([id,peer])=>peerError(id,peer,status));
   $('#pending-count').textContent=pending+archivePending;$('#pending-detail').hidden=!(pending||archivePending);$('#pending-detail').textContent=`${pending} sync changes · ${archivePending} items awaiting backup`;
@@ -724,6 +725,8 @@ async function enterFromLink(){
         title.focus({preventScroll:true});
         match.scrollIntoView({block:'start'});
       }
+    }else if(view==='recovery'){
+      page('recovery',true);
     }else if(view==='devices'){
       if(Object.keys(latest.peers||{}).length){page('overview');jumpTo('#peers');}
       else page('setup');
