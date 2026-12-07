@@ -289,16 +289,19 @@ class BulkRuntimeTests(unittest.TestCase):
             thread = threading.Thread(target=run)
             thread.start()
             try:
-                eventually(lambda: lab.file('b', 'photo-0.jpg').exists())
-                self.assertEqual(lab.file('b', 'photo-0.jpg').read_bytes(), b'\0' * 4)
+                # Directory enumeration order varies by filesystem. Any one
+                # image fits the quota and must arrive while the rest wait.
+                expected = {lab.file('b', f'photo-{i}.jpg'): bytes([i]) * 4 for i in range(3)}
+                first = eventually(lambda: next((path for path in expected if path.exists()), None))
+                self.assertEqual(first.read_bytes(), expected[first])
                 status = eventually(lambda: (value if (value := app.status()).get('local_errors') else None))
                 self.assertEqual(status['progress']['shared']['phase'], 'blocked')
                 self.assertEqual(status['progress']['shared']['scanned'], 1)
                 self.assertIn('budget', status['local_errors']['scan:shared'])
                 app.engine.store.storage_budget_bytes = 12
-                eventually(lambda: lab.file('b', 'photo-2.jpg').exists(), timeout=5)
-                for index in range(3):
-                    self.assertEqual(lab.file('b', 'photo-%s.jpg' % index).read_bytes(), bytes([index]) * 4)
+                eventually(lambda: all(path.exists() for path in expected), timeout=5)
+                for path, payload in expected.items():
+                    self.assertEqual(path.read_bytes(), payload)
                 eventually(lambda: app.engine.progress['shared']['phase'] == 'idle')
             finally:
                 app.stop.set()
