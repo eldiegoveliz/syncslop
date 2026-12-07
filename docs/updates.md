@@ -2,23 +2,25 @@
 
 Download Android and Windows builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
-## Android 0.4.6.4
+## Android 0.4.6.5
 
 - [Download the signed APK](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk).
 - Add `https://github.com/eldiegoveliz/syncslop` as the GitHub source in Obtainium.
 - The APK includes the matching Termux engine. Follow [Android setup](android-setup.md) to set it up.
 - Choose **Settings → Language → Español (Latinoamérica)** to use the app in Latin American Spanish.
 
-## Windows x64 0.4.6.3
+## Windows x64 0.4.6.5
 
-1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.3/syncslop-windows.zip).
+1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip).
 2. Extract the entire ZIP and double-click **Install-Syncslop.cmd**.
-3. Open **Syncslop** from the Start menu and follow the [Windows setup guide](device-peer-setup.md#install-on-windows).
+3. Open the **Syncslop** desktop shortcut and follow the [Windows setup guide](device-peer-setup.md#install-on-windows).
 
-The kit includes its Python runtime and TLS dependencies. The release
-includes checksums for the [Windows kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.3/SHA256SUMS-windows)
-and [Android APK and source](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
+The kit includes its Python runtime and TLS dependencies. Verify the downloads against the [release checksums](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
 See [Build and verify the alpha](build.md) for other build targets.
+
+## Arch Linux 0.4.6.5
+
+Extract the [Arch desktop kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.5/syncslop-0.4.6.5-arch-linux.tar.gz) and run **Install Syncslop.sh**. For a new installation with hidden storage, see the [Linux desktop guide](desktop.md).
 
 ## Multi-platform build workflow
 
@@ -44,7 +46,7 @@ scripts for all devices. `syncslop-agent.zip`, `syncslop-web.zip`, and
 
 The Windows ZIP bootstraps a new installation. To update an existing signed
 Windows installation, open its local page, choose **Updates**, and upload
-`syncslop-linux.json` followed by `syncslop-linux.zip` from the new release.
+the portable engine metadata followed by its matching ZIP. In 0.4.6.5 these are `syncslop-peer.json` and `syncslop-peer.zip`.
 This portable engine update uses the existing Windows runtime and trust pin.
 Rerunning the original bootstrap keeps the active signed release in place.
 

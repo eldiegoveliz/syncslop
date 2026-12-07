@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk"><img src="https://img.shields.io/badge/Download_Android_APK-2862B5?style=for-the-badge" alt="Download Android APK"></a>
-  <a href="https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.3/syncslop-windows.zip"><img src="https://img.shields.io/badge/Download_Windows_x64-2862B5?style=for-the-badge" alt="Download the Windows x64 installer"></a>
+  <a href="https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip"><img src="https://img.shields.io/badge/Download_Windows_x64-2862B5?style=for-the-badge" alt="Download the Windows x64 installer"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.syncslop.reporter%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Feldiegoveliz%2Fsyncslop%22%2C%22author%22%3A%22eldiegoveliz%22%2C%22name%22%3A%22Syncslop%22%7D"><img src="https://img.shields.io/badge/Add_to_Obtainium-24292F?style=for-the-badge" alt="Add Syncslop to Obtainium"></a>
 </p>
 
