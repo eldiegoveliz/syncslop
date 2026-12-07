@@ -503,9 +503,10 @@ class Installer:
         if manager.state.get('config') != str(self.config / 'agent.json'):
             raise SetupError('Phone worker ownership changed; its startup files were retained.')
         manager.stop()
-        boot = self.home / '.termux/boot/20-syncslop-agent'
-        if boot.is_file() and not boot.is_symlink() and str(manager.path) in boot.read_text():
-            boot.unlink()
+        for name in ('20-syncslop-agent', '20-bridge-agent'):
+            boot = self.home / '.termux/boot' / name
+            if boot.is_file() and not boot.is_symlink() and str(manager.path) in boot.read_text():
+                boot.unlink()
         (self.state_root / 'companion.pid').unlink(missing_ok=True)
         self.state['started'] = False
 

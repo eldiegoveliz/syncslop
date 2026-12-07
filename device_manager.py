@@ -42,7 +42,19 @@ def atomic(path, value):
 def public_key():
     if 'SYNCSLOP_RELEASE_KEY' in globals():
         return SYNCSLOP_RELEASE_KEY
-    return json.loads(pkgutil.get_data('device_manager', 'release_key.json'))
+    try:
+        embedded = pkgutil.get_data('device_manager', 'release_key.json')
+    except OSError as error:
+        # zipimport reports a missing archive member as OSError(0, '').
+        if not isinstance(error, FileNotFoundError) and error.errno != 0:
+            raise
+        embedded = None
+    if embedded is not None:
+        return json.loads(embedded)
+    external = os.environ.get('SYNCSLOP_RELEASE_PUBLIC_KEY')
+    if external:
+        return json.loads(Path(external).read_bytes())
+    raise ValueError('Configure an external release public key before using signed updates')
 
 
 def verify_release(value, key=None):
@@ -285,16 +297,30 @@ class DeviceManager:
             self.state['bootstrap_error'] = str(error)[:240]
         self.save()
 
+    def phone_startup_path(self):
+        directory = self.home / '.termux/boot'
+        legacy = directory / '20-bridge-agent'
+        # Keep supervising an existing owned worker through its original entry.
+        if legacy.is_file() and not legacy.is_symlink():
+            existing = legacy.read_bytes()
+            if (('path=Path(' + repr(str(self.path)) + ')').encode() in existing
+                    and b'--supervise' in existing):
+                return legacy
+        return directory / '20-syncslop-agent'
+
     def install_startup(self):
         if self.device != 'phone':
             return
         directory = self.home / '.termux/boot'
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        boot = directory / '20-bridge-agent'
+        boot = self.phone_startup_path()
+        if boot.is_symlink() or (boot.name == '20-syncslop-agent' and boot.exists()
+                                 and '# Managed by Syncslop' not in boot.read_text()):
+            raise ValueError('The Syncslop startup path is already in use')
         backup = self.root / 'boot-before-manager'
         if boot.exists() and not backup.exists():
             shutil.copy2(boot, backup)
-        code = '#!' + sys.executable + '\nimport json,os,sys\nfrom pathlib import Path\n'
+        code = '#!' + sys.executable + '\n# Managed by Syncslop\nimport json,os,sys\nfrom pathlib import Path\n'
         code += 'path=Path(' + repr(str(self.path)) + ')\n'
         code += 'if path.exists():\n state=json.loads(path.read_bytes())\n'
         code += ' if state.get("desired"):\n'
@@ -531,7 +557,7 @@ class DeviceManager:
         unit = self.home / '.config/systemd/user' / self.laptop_unit() if self.device == 'laptop' else None
         old_state = dict(self.state)
         old_unit = unit.read_bytes() if unit is not None and unit.exists() else None
-        boot = self.home / '.termux/boot/20-bridge-agent'
+        boot = self.phone_startup_path()
         old_boot = boot.read_bytes() if self.device == 'phone' and boot.exists() else None
         self.stop()
         try:

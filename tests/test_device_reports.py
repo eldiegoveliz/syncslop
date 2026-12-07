@@ -144,9 +144,7 @@ class ReportsTest(unittest.TestCase):
                                              {'Content-Type': 'application/json', 'Origin': base}, method='POST')
             with urllib.request.urlopen(request) as response:
                 setup = json.load(response)
-            with patch('monitor.public_key', return_value=self.release_fixture.key):
-                package = laptop_package(base, setup)
-            with zipfile.ZipFile(io.BytesIO(package)) as bundle:
+            with zipfile.ZipFile(io.BytesIO(laptop_package(base, setup))) as bundle:
                 bundle.extractall(self.root / 'download')
             credential = post(base, '/api/enroll', {'code': setup['code']})
             config = self.root / 'config.json'

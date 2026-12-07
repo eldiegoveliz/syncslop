@@ -134,7 +134,13 @@ class DesktopKitStorageTests(unittest.TestCase):
             artifact, = build_desktop(SOURCE, base / 'dist', '0-options-test', platform='arch-linux')
             kit = base / 'extracted/Syncslop Desktop'
             with tarfile.open(base / 'dist' / artifact['filename']) as archive:
-                archive.extractall(kit.parent, filter='data')
+                for entry in archive:
+                    target = kit.parent / entry.name
+                    self.assertTrue(target.resolve().is_relative_to(kit))
+                    self.assertTrue(entry.isfile())
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(archive.extractfile(entry).read())
+                    target.chmod(entry.mode & 0o777)
             for hidden in (False, True):
                 with self.subTest(hidden=hidden):
                     home = base / ('hidden' if hidden else 'visible')
