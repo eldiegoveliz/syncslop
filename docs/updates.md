@@ -2,14 +2,14 @@
 
 Download Android and Windows builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
-## Android 0.4.6.5
+## Android 0.4.6.6
 
 - [Download the signed APK](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk).
 - Add `https://github.com/eldiegoveliz/syncslop` as the GitHub source in Obtainium.
 - The APK includes the matching Termux engine. Follow [Android setup](android-setup.md) to set it up.
 - Choose **Settings → Language → Español (Latinoamérica)** to use the app in Latin American Spanish.
 
-## Windows x64 0.4.6.5
+## Windows x64 0.4.6.6
 
 1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip).
 2. Extract the entire ZIP and double-click **Install-Syncslop.cmd**.
@@ -18,9 +18,9 @@ Download Android and Windows builds from [Syncslop Releases](https://github.com/
 The kit includes its Python runtime and TLS dependencies. Verify the downloads against the [release checksums](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
 See [Build and verify the alpha](build.md) for other build targets.
 
-## Arch Linux 0.4.6.5
+## Arch Linux 0.4.6.6
 
-Extract the [Arch desktop kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.5/syncslop-0.4.6.5-arch-linux.tar.gz) and run **Install Syncslop.sh**. For a new installation with hidden storage, see the [Linux desktop guide](desktop.md).
+Extract the [Arch desktop kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.6/syncslop-0.4.6.6-arch-linux.tar.gz) and run **Install Syncslop.sh**. For a new installation with hidden storage, see the [Linux desktop guide](desktop.md).
 
 ## Multi-platform build workflow
 
@@ -46,7 +46,7 @@ scripts for all devices. `syncslop-agent.zip`, `syncslop-web.zip`, and
 
 The Windows ZIP bootstraps a new installation. To update an existing signed
 Windows installation, open its local page, choose **Updates**, and upload
-the portable engine metadata followed by its matching ZIP. In 0.4.6.5 these are `syncslop-peer.json` and `syncslop-peer.zip`.
+the portable engine metadata followed by its matching ZIP. In 0.4.6.6 these are `syncslop-peer.json` and `syncslop-peer.zip`.
 This portable engine update uses the existing Windows runtime and trust pin.
 Rerunning the original bootstrap keeps the active signed release in place.
 

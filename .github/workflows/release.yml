@@ -171,3 +171,6 @@ jobs:
           gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release-uploaded.json"
           python tools/package_release.py --directory dist --tag "$RELEASE_TAG" --public-key "$RUNNER_TEMP/release-public.json" --uploaded-json "$RUNNER_TEMP/release-uploaded.json"
           gh release edit "$RELEASE_TAG" --draft=false "${channel[@]}"
+          if [[ "$PRERELEASE" != true ]]; then
+            test "$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name')" = "$RELEASE_TAG"
+          fi
