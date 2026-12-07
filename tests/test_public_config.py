@@ -32,7 +32,8 @@ class PublicConfigTest(unittest.TestCase):
     def test_reporter_uses_explicit_phone_identity_and_android_scope(self):
         with tempfile.TemporaryDirectory() as temporary:
             config = Path(temporary) / 'reporter.json'
-            config.write_text(json.dumps({'device': 'phone', 'server': 'http://127.0.0.1:9', 'token': 'test-only'}))
+            config.write_text(json.dumps({'device': 'phone', 'server': 'http://127.0.0.1:9',
+                                          'diagnostic_server': 'http://127.0.0.1:9', 'token': 'test-only'}))
             with patch.object(reporter, 'Collector') as collector, patch.object(reporter, 'CompanionUpdater'), \
                  patch.object(reporter, 'DeviceManager') as manager, patch.object(reporter, 'post', return_value={}), \
                  patch.object(reporter.time, 'sleep', side_effect=StopIteration):

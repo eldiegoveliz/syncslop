@@ -151,7 +151,7 @@ class PeerVaultLifecycleTests(unittest.TestCase):
         with vault_laboratory() as lab:
             count = MAX_VERSIONS + 3
             for index in range(count):
-                lab.write('source', 'versions.txt', ('generated version %04d' % index).encode())
+                lab.write('source', 'versions.txt', b'v' * (index + 1))
                 lab.scan('source')
             source = lab.engines['source']
             self.assertEqual(source.archive_status(limit=1)['captured_count'], count)

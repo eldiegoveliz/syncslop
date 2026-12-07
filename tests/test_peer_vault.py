@@ -214,7 +214,7 @@ class PeerVaultBoundaryTests(unittest.TestCase):
         with vault_laboratory() as lab:
             source=lab.engines['source']
             for index in range(128):
-                lab.write('source','paused.txt',str(index).encode()); lab.scan('source')
+                lab.write('source','paused.txt',b'x' * (index + 1)); lab.scan('source')
             additional=lab.root/'source'/'second-files'; additional.mkdir()
             lab.configs['source']['collections'].append({'id':'second','root':str(additional),'archive_targets':['vault-one']})
             source=lab.restart('source'); source.set_paused('shared',True)
