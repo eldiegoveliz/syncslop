@@ -8,7 +8,7 @@ import fnmatch
 import hashlib
 import json
 import os
-from peer_platform import stat_path, stat_read
+from peer_platform import StaleFile, stat_path, stat_read
 from pathlib import Path
 import re
 import shutil
@@ -18,7 +18,7 @@ import time
 import uuid
 from collections import deque
 
-from peer_store import (CHUNK_BYTES, MAX_VERSIONS, PeerError, PeerStore, VaultEngineMixin, canonical,
+from peer_store import (CHUNK_BYTES, MAX_VERSIONS, PeerCapacityError, PeerError, PeerStore, VaultEngineMixin, canonical,
                         digest_file, ensure_directory, identifier,
                         relative_path, stat_key)
 
@@ -346,9 +346,13 @@ class PeerEngine(VaultEngineMixin):
                 continue
             except OSError as error:
                 if value['mode']!='vault':
+                    self.progress[collection]['blocked_path']=relative
                     raise
                 yield relative,error
                 continue
+            except (PeerError,ValueError,RuntimeError):
+                self.progress[collection]['blocked_path']=relative
+                raise
             if stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0) & 0x400:
                 continue
             if item.st_dev!=root_device:
@@ -359,11 +363,24 @@ class PeerEngine(VaultEngineMixin):
             if stat.S_ISDIR(item.st_mode):
                 # Stream directory entries without sorting/loading a huge folder
                 # before returning the first bounded progress batch.
+                complete=True
                 try:
                     with os.scandir(target) as entries:
                         for entry in entries:
                             child=relative+'/'+entry.name if relative else entry.name
                             if self._excluded(collection,child):
+                                continue
+                            try:
+                                relative_path(child)
+                            except PeerError as error:
+                                if value['mode']!='vault':
+                                    self.progress[collection]['blocked_path']=child
+                                    raise
+                                # Retrying the portable parent lets a rename
+                                # repair this entry without opening an unsafe
+                                # path or preventing discovery of its siblings.
+                                complete=False
+                                yield relative,OSError(f'{child}: {error}')
                                 continue
                             try:
                                 child_target=self._path(collection,child)
@@ -373,9 +390,13 @@ class PeerEngine(VaultEngineMixin):
                                 continue
                             except OSError as error:
                                 if value['mode']!='vault':
+                                    self.progress[collection]['blocked_path']=child
                                     raise
                                 yield child,error
                                 continue
+                            except (PeerError,ValueError,RuntimeError):
+                                self.progress[collection]['blocked_path']=child
+                                raise
                             if stat.S_ISLNK(child_item.st_mode) or getattr(child_item,'st_file_attributes',0)&0x400 or child_item.st_dev!=root_device:
                                 continue
                             relative_path(child)
@@ -384,12 +405,14 @@ class PeerEngine(VaultEngineMixin):
                                 queue.append((child,False))
                 except OSError as error:
                     if value['mode']!='vault':
+                        self.progress[collection]['blocked_path']=relative
                         raise
                     yield relative,error
                 else:
                     # Observing a directory's stat is not an inventory. Clear
                     # its durable retry only after scandir reaches its end.
-                    inventoried(relative)
+                    if complete:
+                        inventoried(relative)
 
     def _clear_inventory_retry(self, collection, relative):
         if self.collections[collection]['mode']=='vault':
@@ -685,7 +708,7 @@ class PeerEngine(VaultEngineMixin):
                 except (OSError,PeerError,ValueError,RuntimeError) as error:
                     if name in self.progress:
                         self._close_scan(name)
-                        self.progress[name].update(phase='blocked',error=str(error)[:400])
+                        self.progress[name].update(phase='blocked',blocked_path='',error=str(error)[:400])
                         self._local_errors['scan:'+name]=str(error)[:400]
                     raise
                 if self.paused[name]:
@@ -720,6 +743,7 @@ class PeerEngine(VaultEngineMixin):
                             self._close_scan(name)
                             break
                         remaining-=1
+                        self.progress[name]['last_path']=relative
                         if relative in scan['seen'] or self._excluded(name,relative):
                             scan.pop('pending')
                             continue
@@ -768,10 +792,15 @@ class PeerEngine(VaultEngineMixin):
                         remaining-=1
                         scan.pop('pending')
                         continue
+                    self.progress[name]['last_path']=relative
                     # Portable case collisions are rejected before propagating
                     # either spelling to a case-insensitive peer filesystem.
                     folded = relative.casefold()
-                    if folded in scan['folded'] and scan['folded'][folded] != relative:
+                    if value['mode']!='vault' and folded in scan['folded'] and scan['folded'][folded] != relative:
+                        self.progress[name].update(phase='blocked',blocked_path=relative,
+                            blocked_count=1,error='Case-colliding paths require explicit renaming')
+                        self._local_errors['scan:'+name]=self.progress[name]['error']
+                        self._close_scan(name)
                         raise PeerError('Case-colliding paths require explicit renaming')
                     if stat.S_ISREG(item.st_mode) or stat.S_ISDIR(item.st_mode):
                         if self._scan_observe(name,relative,item):
@@ -793,8 +822,10 @@ class PeerEngine(VaultEngineMixin):
                 self.progress[collection]['phase']='paused'
                 raise
             message=str(error)[:400]
-            recoverable=(isinstance(error,OSError) or message in (
-                'File changed before capture','File changed during capture'))
+            recoverable=(isinstance(error,(OSError,StaleFile,PeerCapacityError)) or message in (
+                'File changed before capture','File changed during capture',
+                'File changed before checking precondition','File changed while checking precondition',
+                'Case-colliding paths require explicit renaming','Object exceeds configured size limit'))
             if self.collections[collection]['mode']=='vault' and recoverable:
                 # Capture failure is durable path work. Never let one unreadable
                 # original prevent other originals from reaching the archive.
@@ -804,6 +835,7 @@ class PeerEngine(VaultEngineMixin):
             self.progress[collection].update(phase='blocked',blocked_path=relative,
                 blocked_count=1,error=message)
             self._local_errors['scan:'+collection]=message
+            self._close_scan(collection)
             raise
         with self.store.db:
             self.store.db.execute('''DELETE FROM archive_scan_retries WHERE collection=? AND path=?
@@ -828,6 +860,17 @@ class PeerEngine(VaultEngineMixin):
             progress = self.scan_once(collection,max_entries=max_entries)
             if all(value['phase'] in ('idle','relay','paused','retrying') for value in progress.values()):
                 return progress
+
+    def retry_scans(self):
+        """Make durable scan failures eligible for the next bounded batch."""
+        with self._filesystem_lock,self.lock,self.store.db:
+            self.store.db.execute('UPDATE archive_scan_retries SET ready_at=0')
+            # Keep queue generations distinct from an in-flight scan snapshot.
+            self.store.db.execute('UPDATE dirty_paths SET epoch=? WHERE EXISTS '
+                '(SELECT 1 FROM archive_scan_retries r WHERE r.collection=dirty_paths.collection '
+                'AND r.path=dirty_paths.path)',(time.time_ns(),))
+            self.store.db.execute('INSERT OR REPLACE INTO dirty_paths '
+                'SELECT collection,path,? FROM vault_discovery WHERE state=\'source_unavailable\'',(time.time_ns(),))
 
     def start_watching(self):
         if self.mode == 'relay':
@@ -1330,6 +1373,14 @@ class PeerEngine(VaultEngineMixin):
                 'archive_discovery_unavailable_count':vault_status['discovery_unavailable_count'],
                 'archive_discovery':vault_status['discovery_records'],
                 'archive_scan_retries':vault_status['scan_retries'],
+                'archive_scan_retry_count':vault_status['scan_retry_count'],
+                'archive_scan_retry_counts':{name:count for name,count in self.store.db.execute(
+                    'SELECT collection,count(*) FROM archive_scan_retries GROUP BY collection')},
+                'archive_source_issues':{name:{'count':count,'issues':[
+                    {'path':path,'error':error} for path,error in self.store.db.execute(
+                        "SELECT path,error FROM vault_discovery WHERE collection=? AND state='source_unavailable' ORDER BY path LIMIT 8",(name,))]}
+                    for name,count in self.store.db.execute(
+                        "SELECT collection,count(*) FROM vault_discovery WHERE state='source_unavailable' GROUP BY collection")},
                 'paused':dict(self.paused),
                 'conflicts':conflicts,'conflict_count':conflict_count,
                 'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,

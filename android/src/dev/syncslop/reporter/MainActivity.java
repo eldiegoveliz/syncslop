@@ -23,6 +23,7 @@ public class MainActivity extends Activity {
  String detailKey="", detailTitle="", detailParent="home";
  boolean detailExisting;
  private LinearLayout legacy;
+ private CheckBox sendDiagnostics;
  private PeerScreen peerScreen;
  private NativePeerControls nativeControls;
  private String screen, beforeSettings;
@@ -53,7 +54,7 @@ public class MainActivity extends Activity {
   int engineVersion=NativePeerControls.json(preferences.getString("peer_overview","{}")).optInt("engine_version");
   String engine=engineVersion>0?getString(R.string.installed_engine_version,engineVersion)+"\n"+text:text;
   if(!engine.contentEquals(engineStatus.getText()))engineStatus.setText(engine);
-  String reporting=AppText.status(MainActivity.this,preferences.getString("status","Ready to connect"))+"\n"+AppText.status(MainActivity.this,preferences.getString("termux_status",""));
+  String reporting=DiagnosticConsent.allowed(preferences)?AppText.status(MainActivity.this,preferences.getString("status","Ready to connect"))+"\n"+AppText.status(MainActivity.this,preferences.getString("termux_status","")):getString(R.string.private_diagnostics_off);
   if(!reporting.contentEquals(reportingStatus.getText()))reportingStatus.setText(reporting);
   String update=AppText.status(MainActivity.this,preferences.getString("update_status",""));
   if(!update.contentEquals(updateStatus.getText()))updateStatus.setText(update);
@@ -104,7 +105,14 @@ public class MainActivity extends Activity {
   if(getIntent().getData()!=null&&"dashboard".equals(getIntent().getData().getHost()))handler.post(this::openDashboard);
   if(state==null&&Intent.ACTION_SEND.equals(getIntent().getAction())&&"text/plain".equals(getIntent().getType())){
    CharSequence shared=getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
-   if(shared!=null)ClipboardSync.send(this,shared.toString());
+   getIntent().removeExtra(Intent.EXTRA_TEXT);
+   if(shared!=null){
+    String text=shared.toString();
+    if(PairingCode.looksLike(text)){
+     showPeerScreen("devices");handler.post(()->nativeControls.reviewShared(text));
+    }else if(PairingCode.browserTicket(text))message(getString(R.string.pairflow_browser_private));
+    else ClipboardSync.send(this,text);
+   }
   }
  }
 
@@ -138,7 +146,7 @@ public class MainActivity extends Activity {
   button(advanced,R.string.choose_setup_data,()->{Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(picker,13);});
   peerFolder=new TextView(this);showPeerFolder();advanced.addView(peerFolder);
   peerMetadata=new EditText(this);peerMetadata.setSingleLine(true);peerMetadata.setHint(getString(R.string.signed_update_channel));peerMetadata.setText(ReportService.prefs(this).getString("peer_metadata_url",""));advanced.addView(peerMetadata);
-  button(advanced,R.string.repair_termux,()->{ReportService.prefs(this).edit().putBoolean("peer_access_recheck",true).apply();installPeer();});
+  button(advanced,R.string.repair_termux,this::repairTermux);
   button(advanced,R.string.check_signed_update,()->peerAction("check_update"));
   button(advanced,R.string.install_signed_update,()->new AlertDialog.Builder(this).setMessage(getString(R.string.confirm_signed_update)).setPositiveButton(getString(R.string.update),(d,w)->peerAction("update")).setNegativeButton(getString(R.string.cancel),null).show());
   button(advanced,R.string.restore_previous_release,()->new AlertDialog.Builder(this).setMessage(getString(R.string.confirm_restore_release)).setPositiveButton(getString(R.string.restore),(d,w)->peerAction("rollback")).setNegativeButton(getString(R.string.cancel),null).show());
@@ -150,6 +158,18 @@ public class MainActivity extends Activity {
    String s=getIntent().getData().getQueryParameter("server"),c=getIntent().getData().getQueryParameter("code");if(s!=null)server.setText(s);if(c!=null)code.setText(c);
   }
   button(legacy,R.string.connect_phone,()->connect());
+  sendDiagnostics=new CheckBox(this);
+  sendDiagnostics.setText(R.string.private_diagnostics_consent);
+  sendDiagnostics.setChecked(DiagnosticConsent.allowed(preferences));
+  legacy.addView(sendDiagnostics);
+  sendDiagnostics.setOnCheckedChangeListener((view,checked)->{
+   if(checked&&!preferences.contains("token")){view.setChecked(false);message(getString(R.string.connect_phone_first));return;}
+   SharedPreferences.Editor change=preferences.edit();
+   if(checked)change.putString("diagnostic_server",preferences.getString("server",""));
+   else change.remove("diagnostic_server").remove("termux_report").remove("management_report").remove("termux_at").remove("management_at").remove("status");
+   change.apply();
+   if(checked)startReporting();
+  });
   button(legacy,R.string.start_reporting,()->startReporting());
   button(legacy,R.string.stop_reporting,()->{ReportService.prefs(this).edit().putBoolean("enabled",false).putString("status","Reporting stopped").apply();stopService(new Intent(this,ReportService.class));});
   button(legacy,R.string.open_dashboard,this::openDashboard);
@@ -466,6 +486,10 @@ public class MainActivity extends Activity {
   installPeer();
  }
 
+ void repairTermux(){
+  preferences.edit().putBoolean("peer_access_recheck",true).apply();installPeer();
+ }
+
  private void installPeer(){
   savePeerOptions();
   if(!hasTermux()){message(getString(R.string.install_termux_and_return));return;}
@@ -570,8 +594,8 @@ public class MainActivity extends Activity {
    String address=Net.server(enteredServer);JSONObject request=new JSONObject();request.put("code",enteredCode);
    JSONObject result=Net.post(address,"/api/enroll",request,null);
    if(!"phone".equals(result.getString("device")))throw new IOException(getString(R.string.phone_setup_code_required));
-   ReportService.prefs(this).edit().putString("server",address).putString("token",result.getString("token")).putString("status","Phone connected").commit();
-   runOnUiThread(()->{code.setText("");startReporting();});
+   ReportService.prefs(this).edit().remove("diagnostic_server").remove("termux_report").remove("management_report").putString("server",address).putString("token",result.getString("token")).putString("status","Phone connected").commit();
+   runOnUiThread(()->{code.setText("");sendDiagnostics.setChecked(false);startReporting();});
   }catch(Exception e){runOnUiThread(()->message(AppText.status(this,e.getMessage())));}}).start();
  }
  private void startReporting(){
@@ -593,7 +617,16 @@ public class MainActivity extends Activity {
   }}
   if(request==2&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)chooseHome();
  }
- private void chooseHome(){Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri("com.termux.documents","/data/data/com.termux/files/home"));startActivityForResult(picker,3);}
+ private void chooseHome(){
+  Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+  picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+  picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri("com.termux.documents","/data/data/com.termux/files/home"));
+  try{startActivityForResult(picker,3);}
+  catch(ActivityNotFoundException error){
+   preferences.edit().putBoolean("peer_access_pending",false).putBoolean("peer_install_pending",false).apply();
+   message(getString(R.string.setupguide_picker_help));
+  }
+ }
  private Uri child(Uri tree,Uri parent,String wanted) throws Exception{
   Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getDocumentId(parent));
   try(Cursor cursor=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){

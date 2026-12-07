@@ -42,6 +42,9 @@ final class ClipboardSync {
  }
  static boolean send(Context context,String text,Consumer<Delivery> feedback){
   Context c=context.getApplicationContext();
+  if(PairingCode.browserTicket(text)){
+   Toast.makeText(context,AppLanguage.localized(context).getString(R.string.pairflow_browser_private),Toast.LENGTH_LONG).show();return false;
+  }
   if(text==null||text.isEmpty()||text.indexOf('\0')>=0||text.getBytes(StandardCharsets.UTF_8).length>8192){
    Toast.makeText(context,AppLanguage.localized(context).getString(R.string.clipboard_size_limit),Toast.LENGTH_SHORT).show();return false;
   }

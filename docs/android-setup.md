@@ -26,6 +26,8 @@ matching guide. It leaves any existing folder rules in place.
 7. Wait for **Phone ready**, then tap **Continue setup**. Pairing opens in
    your browser on this phone.
 
+If package setup stops, tap **Setup help and recovery**. Choose **Python or OpenSSL did not install** to copy the package command and open Termux. Run it there, wait for the prompt, then return to **Allow and set up**.
+
 The default setup creates its own storage folder. Use a fresh test folder if
 an older sync app already manages your files.
 
@@ -35,7 +37,7 @@ an older sync app already manages your files.
    network**, then **Use this Wi-Fi or Ethernet network directly**. Tap
    **Review setup**, then **Apply this setup**.
 2. On your phone, tap **Create invitation**, then **Copy invitation**. Pass the
-   code privately to yourself and paste it on the other device under
+   code privately to yourself, or use **Share code**. Paste it on the other device under
    **Connect devices → Join a device**. Tap **Join and create reply**.
 3. Copy the reply back to the phone. Paste it into **Reply from the other device**
    and tap **Finish pairing**.
@@ -99,6 +101,12 @@ controls** for backup receipts and changes that need approval.
 - **Backups confirmed** refers to the versions that have receipts. Check the
   specific file and each destination before deleting an original.
 
+
+## If the file count stops moving
+
+Open **Folders** and tap the affected folder. Its details show the scan phase and the path and reason when a read fails. For a permission error, restore Termux access to that folder. If two names differ only by letter case, give one a distinct name. Tap **Retry scan now** after correcting the problem. Other readable files can continue through the vault queue.
+
+A checked file can still be waiting to reach the laptop. Look for **Received by vault** for that file before removing the phone original. These checks work with diagnostic sharing off. If you upgraded from an older release, [update the bundled Termux engine](updates.md#update-the-separate-termux-engine) to get the new scan behavior.
 
 ## Change the appearance
 

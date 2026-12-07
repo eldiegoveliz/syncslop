@@ -50,6 +50,7 @@ class InstallConfig:
     startup: bool = True
     open_browser: bool = True
     private_dir: Path | None = None
+    hidden_data: bool = False
 
     @property
     def state_dir(self):
@@ -60,6 +61,16 @@ class InstallConfig:
         if self.platform != 'auto':
             return self.platform
         return 'termux' if str(sys.prefix).startswith('/data/data/com.termux/') else ('windows' if os.name == 'nt' else 'linux')
+
+    @property
+    def data_dir(self):
+        if self.hidden_data:
+            if self.kind != 'linux':
+                raise InstallError('--hidden-data is available only on Linux')
+            if self.data_root is not None:
+                raise InstallError('Choose either --hidden-data or --data-root')
+            return Path(self.home) / '.Syncslop'
+        return Path(self.data_root) if self.data_root is not None else Path(self.home) / 'Syncslop'
 
 
 def encoded(value):
@@ -445,7 +456,7 @@ def _activate(state, candidate, previous):
 def _first_config(config, state):
     if config.kind not in ('linux', 'termux'):
         raise InstallError('Use the native Windows installer on Windows')
-    data = _plain(config.data_root or Path(config.home) / 'Syncslop')
+    data = _plain(config.data_dir)
     if state.is_relative_to(data) or data.is_relative_to(state):
         raise InstallError('Peer state and shared storage must be separate')
     # Creating a new identity over existing files can overlap a legacy worker.
@@ -512,7 +523,7 @@ def _repair_bootstrap(state, key, bootstrap_source):
 def plan_install(config):
     """Read-only, deterministic inspection before creating device-owned paths."""
     state = _plain(config.state_dir)
-    data = _plain(config.data_root or Path(config.home) / 'Syncslop')
+    data = _plain(config.data_dir)
     blockers = []
     existing = (state / 'installation.json').exists()
     current_version = None
@@ -1168,21 +1179,39 @@ def android_overview(value):
     progress = value.get('progress', {})
     paused = value.get('paused', {})
     paused_ids = {name for name, enabled in paused.items() if enabled} if isinstance(paused, dict) else set(paused)
+    scan_retries = value.get('archive_scan_retries', [])
     folder_rows, device_rows = [], []
     if value.get('running'):
         unavailable = value.get('engine_ready') is False
         for folder in folders[:64]:
             name = folder['id']
             phase = progress.get(name, {}).get('phase')
-            state = ('Waiting for storage' if unavailable else 'Paused' if name in paused_ids else 'Needs attention' if phase == 'blocked'
+            retries = [item for item in scan_retries if item.get('collection') == name]
+            retry_count = value.get('archive_scan_retry_counts', {}).get(name, len(retries))
+            source_issues = value.get('archive_source_issues', {}).get(name, {})
+            state = ('Waiting for storage' if unavailable else 'Paused' if name in paused_ids else 'Needs attention' if phase == 'blocked' or source_issues.get('count')
+                     else 'Retrying folder scan' if retry_count or phase == 'retrying'
                      else 'Preparing' if phase in ('scanning', 'not-scanned')
                      else 'Choose a vault' if folder.get('mode') == 'vault' and not folder.get('archive_targets')
                      else '')
             reads = progress.get(name, {})
-            tone = 'attention' if unavailable or phase == 'blocked' else 'active' if phase == 'scanning' else ''
-            folder_rows.append({'name': name, 'state': state, 'tone': tone, 'mode': folder.get('mode', 'sync'),
+            tone = 'attention' if unavailable or phase == 'blocked' or retry_count or source_issues.get('count') else 'active' if phase == 'scanning' else ''
+            row = {'name': name, 'state': state, 'tone': tone, 'mode': folder.get('mode', 'sync'),
                                 'scanned': reads.get('scanned', 0),
-                                'targets': len(folder.get('archive_targets', []))})
+                                'changed': reads.get('changed', 0), 'phase': phase or 'not-scanned',
+                                'targets': len(folder.get('archive_targets', []))}
+            if retry_count:
+                row.update(retries=retry_count, scan_issues=[{key: item[key] for key in
+                    ('path', 'error', 'attempts', 'ready_at', 'inventory') if key in item} for item in retries[:8]])
+            if reads.get('error'):
+                row.update(issue=reads['error'], issue_path=reads.get('blocked_path', ''), can_retry=True)
+            if reads.get('last_path'):
+                row['scan_path'] = reads['last_path']
+            if retry_count:
+                row['can_retry'] = True
+            if source_issues.get('count'):
+                row.update(source_issue_count=source_issues['count'], source_issues=source_issues.get('issues', []), can_retry=True)
+            folder_rows.append(row)
         for peer_id, peer in list(peers.items())[:64]:
             name = ''.join(c for c in (peer.get('name') or '')[:80] if c.isprintable()).strip()
             pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
@@ -1197,6 +1226,12 @@ def android_overview(value):
             result.update(folders=folder_rows, devices=device_rows, folder_count=len(folders), device_count=len(peers))
         if value.get('engine_ready') and isinstance(value.get('activity'), dict):
             result['activity'] = value['activity']
+        if value.get('runtime_error'):
+            result['issue'] = value['runtime_error']
+        other_errors = [error for key, error in value.get('local_errors', {}).items()
+                        if not key.startswith(('scan:', 'archive-scan:'))]
+        if other_errors:
+            result['local_issues'] = other_errors[:8]
         if value.get('native_folder_add') is True:
             result['can_add_folder'] = True
         if type(value.get('release_version')) is int:
@@ -1214,9 +1249,10 @@ def android_overview(value):
     if value.get('held_deletion_count') or value.get('conflict_count'):
         return status('Review changes', 'Sync has changes that need review.', 'attention')
     if (value.get('runtime_error') or value.get('local_errors') or value.get('archive_discovery_unavailable_count')
+            or value.get('archive_scan_retry_count') or scan_retries
             or any(item.get('phase') == 'blocked' for item in progress.values())):
         return status('Some files need attention',
-                      'Check your folders before removing originals.', 'attention')
+                      'Open a folder to see the error, affected path, and retry time.', 'attention')
 
     if not peers:
         return status('Connect another device', 'Pair with the device that will sync files or keep backups.')
@@ -1385,7 +1421,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path)
     parser.add_argument('--home', type=Path, default=Path.home())
-    parser.add_argument('--data-root', type=Path)
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument('--data-root', type=Path, help='Empty data folder for a first install; saved paths are retained on rerun')
+    storage.add_argument('--hidden-data', action='store_true',
+                         help='Linux first install: use ~/.Syncslop instead of ~/Syncslop; existing data is never moved')
     parser.add_argument('--no-startup', action='store_true')
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--platform', choices=('auto', 'linux', 'termux'), default='auto')
@@ -1400,7 +1439,8 @@ def main(argv=None):
     parser.add_argument('--request-id')
     args = parser.parse_args(argv)
     config = InstallConfig(home=args.home, data_root=args.data_root, platform=args.platform,
-        startup=not args.no_startup, open_browser=not args.no_browser, private_dir=args.state_dir)
+        startup=not args.no_startup, open_browser=not args.no_browser, private_dir=args.state_dir,
+        hidden_data=args.hidden_data)
     state = config.state_dir
     if args.action == 'inspect':
         result = plan_install(config)

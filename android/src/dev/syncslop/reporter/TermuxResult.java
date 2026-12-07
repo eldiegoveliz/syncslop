@@ -34,6 +34,7 @@ public class TermuxResult extends BroadcastReceiver {
  @Override public void onReceive(Context context,Intent intent){
   Bundle value=intent.getBundleExtra("result");if(value==null)return;
   ReportService.prefs(context).edit().putLong("termux_running_until",0).apply();
+  if(!DiagnosticConsent.allowed(ReportService.prefs(context)))return;
   try{
    if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){
     ReportService.prefs(context).edit().putString("termux_status",commandFailure(value)).apply();return;

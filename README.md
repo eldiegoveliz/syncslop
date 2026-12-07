@@ -38,6 +38,14 @@ Pair directly on the same Wi-Fi or Ethernet network. Tailscale is optional. See 
 - **Vault backup.** Keep earlier file versions on another device. [Set up a vault](docs/vaults.md).
 - **File recovery.** Restore captured files from 30-day trash. Review conflicts and large deletion batches before applying them.
 
+## Privacy and diagnostics
+
+Standalone sync shows scan progress and file problems locally. You can troubleshoot a vault with telemetry off. If you use the optional private dashboard, device reports are off by default, including after an upgrade. On Android, open **Settings → Connectivity → Private server** to opt in. Reports go to the dashboard you paired and can include resource usage, process names, folder paths, free space and sync status. Termux access lets the private dashboard report on and manage the existing worker.
+
+For the legacy Linux companion, run `python3 ~/.local/share/syncslop-reporter/reporter.pyz --telemetry on` to opt in, or use `--telemetry off` to stop. Reporting also enables the companion’s private dashboard management channel.
+
+When you delete a file on the phone, Syncslop skips its extra trash copy. Recovery then depends on the app you used to delete it. Syncslop still protects files that an incoming sync deletes or replaces. Previously captured trash and laptop vault versions remain available under their existing retention rules.
+
 ## Screenshots
 
 | Overview | Folders |

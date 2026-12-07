@@ -121,7 +121,7 @@ class CompanionUpdateTest(unittest.TestCase):
         self.installed.chmod(0o700)
         self.config = self.home / '.config/syncslop-reporter/config.json'
         self.config.parent.mkdir(parents=True, mode=0o700)
-        self.credentials = json.dumps({'server': self.server.address, 'token': 'existing-pairing',
+        self.credentials = json.dumps({'server': self.server.address, 'token': 'existing-pairing', 'diagnostic_server': self.server.address,
                                        'device': 'laptop', 'setup_hash': 'existing-setup'}).encode()
         self.config.write_bytes(self.credentials)
         self.worker = self.home / '.local/state/syncslop-manager/local.json'
@@ -199,6 +199,14 @@ class CompanionUpdateTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(self.installed), '--run', '--config', str(self.config)],
                               env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               check=True, timeout=20).stdout
+
+    def test_upgrade_without_consent_checks_for_updates_without_sending_reports(self):
+        settings = json.loads(self.config.read_bytes())
+        settings.pop('diagnostic_server')
+        self.config.write_text(json.dumps(settings))
+        self.run_installed()
+        self.assertIn('/api/agent-update', self.server.requests)
+        self.assertEqual(self.server.reports, [])
 
     def test_real_http_update_executes_new_pyz_with_broken_worker(self):
         output = self.run_installed()

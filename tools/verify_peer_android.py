@@ -147,7 +147,10 @@ public final class VerifyPeerTermux {
    c.values.put("peer_auto_update",false);
    c.values.put("peer_running_until",0L);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
-   c.values.put("termux_running_until",0L);TermuxAccess.collect(c);require(c.started.extras.containsKey("com.termux.RUN_COMMAND_ARGUMENTS"),"legacy collection preserved");
+   c.started=null;c.values.put("termux_running_until",0L);TermuxAccess.collect(c);
+   require(c.started==null,"legacy upgrade defaults to private reports off");
+   c.values.put("diagnostic_server",c.values.get("server"));TermuxAccess.collect(c);
+   require(c.started!=null && c.started.extras.containsKey("com.termux.RUN_COMMAND_ARGUMENTS"),"opt-in legacy collection preserved");
    Context unsupported=context(args[1]);unsupported.version="0.108";
    try{PeerTermuxAccess.send(unsupported,"bootstrap");throw new AssertionError("unsupported version");}catch(java.io.IOException expected){}
    Context denied=context(args[1]);denied.permission=1;
@@ -275,7 +278,7 @@ def verify(args, root):
     run(['javac', '-encoding', 'UTF-8', '--release', '8', '-cp', str(args.json_jar) + os.pathsep + str(android),
          '-d', classes, *sorted(stubroot.rglob('*.java')),
          *(java / name for name in ('PeerTermuxAccess.java', 'PeerTermuxResult.java', 'TermuxAccess.java',
-                                    'TermuxResult.java', 'BootReceiver.java'))])
+                                    'TermuxResult.java', 'DiagnosticConsent.java', 'BootReceiver.java'))])
     def invoke(mode, *values):
         return json.loads(run(['java', '-Xmx128m', '-cp', os.pathsep.join(map(str, (classes, args.json_jar, android))),
                               'dev.syncslop.reporter.VerifyPeerTermux', mode, assets, *values]))
@@ -311,6 +314,18 @@ def verify(args, root):
     assert json.loads(calls.read_text()) == ['install', '-y', 'python', 'openssl-tool']
     calls.unlink()
     assert prepare('fail').returncode == 0 and not calls.exists(), 'Ready device must avoid package/network work'
+    (prefix / 'python').unlink()
+    (prefix / 'python').write_text('#!/bin/sh\nexit 41\n')
+    (prefix / 'python').chmod(0o700)
+    assert prepare('fail').returncode == 41, 'Broken Python runtime must fail before bootstrap'
+    (prefix / 'python').unlink()
+    (prefix / 'python').symlink_to(sys.executable)
+    (prefix / 'openssl').unlink()
+    (prefix / 'openssl').write_text('#!/bin/sh\nexit 42\n')
+    (prefix / 'openssl').chmod(0o700)
+    assert prepare('fail').returncode == 42, 'Broken OpenSSL tool must fail before bootstrap'
+    (prefix / 'openssl').unlink()
+    (prefix / 'openssl').symlink_to(openssl)
     response = root / 'termux-response.json'
     home = root / 'device-home'
     home.mkdir()
@@ -328,7 +343,7 @@ def verify(args, root):
                'background_callback_requires_return': True, 'legacy_preferences_boot_and_collection_preserved': True,
                'transient_ticket_not_persisted': True, 'physical_android_permission_and_screenoff': False}
     summary.update(termux_openssl_tool_prepared=True, missing_executable_and_package_failure_rejected=True,
-                   prepared_device_avoids_package_network=True, safe_setup_diagnostic=True)
+                   prepared_device_avoids_package_network=True, dependency_runtimes_checked=True, safe_setup_diagnostic=True)
     try:
         report = execute('bootstrap')
         assert report.get('peer_result', {}).get('running') is True, report.get('peer_error')
@@ -349,7 +364,10 @@ def verify(args, root):
                                  'can_add_folder', 'needs_network', 'engine_version', 'activity'}
         assert overview['folder_count'] == 1 and overview['device_count'] == 0
         assert overview['folders'][0]['name'] == config['collections'][0]['id']
-        assert set(overview['folders'][0]) == {'name', 'state', 'tone', 'mode', 'scanned', 'targets'}
+        folder = overview['folders'][0]
+        assert set(folder) - {'scan_path'} == {'name', 'state', 'tone', 'mode', 'scanned', 'changed', 'phase', 'targets'}
+        if 'scan_path' in folder:
+            assert folder['scan_path'] == 'fixture.txt'
         assert overview['engine_version'] == 1
         assert str(home) not in json.dumps(overview)
         selected = home / 'Phone photos'

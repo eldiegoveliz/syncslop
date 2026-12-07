@@ -6,9 +6,12 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.PersistableBundle;
 import android.provider.DocumentsContract;
 import android.text.InputFilter;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -23,6 +26,7 @@ final class NativePeerControls {
     private final SharedPreferences prefs;
     private String pairingCode = "", pairingTitle = "", pairingNext = "";
     private long pairingExpiry;
+    private PairingCode sharedAfterNetwork;
     private boolean refreshOverview;
 
     NativePeerControls(MainActivity activity, SharedPreferences prefs) {
@@ -65,23 +69,30 @@ final class NativePeerControls {
         String operation = prefs.getString("peer_native_op", "");
         prefs.edit().remove("peer_native_id").remove("peer_native_op").apply();
         if (!"done".equals(result.optString("state"))) {
+            if ("network".equals(operation)) sharedAfterNetwork = null;
             notice(AppText.status(activity, result.optString("message", activity.getString(R.string.engine_unreachable_retry))));
             return;
         }
         refreshOverview = true;
         switch (operation) {
             case "network":
-                pairingOptions();
+                if (sharedAfterNetwork != null) {
+                    PairingCode code = sharedAfterNetwork;
+                    sharedAfterNetwork = null;
+                    if (code.expired()) notice(activity.getString(R.string.pairflow_expired));
+                    else review(code, true);
+                } else pairingOptions();
                 break;
             case "invite":
-                showCode(activity.getString(R.string.invitation_code), result.optString("code"), result.optLong("expires"),
+                showCode(activity.getString(R.string.invitation_code), result.optString("code"),
                         activity.getString(R.string.paste_invitation_on_pc));
                 break;
             case "join":
-                showCode(activity.getString(R.string.reply_code), result.optString("reply"), 0,
-                        activity.getString(R.string.paste_reply_on_pc));
+                showCode(activity.getString(R.string.reply_code), result.optString("reply"),
+                        activity.getString(R.string.pairflow_return_reply));
                 break;
             case "confirm":
+                pairingCode = "";
                 notice(activity.getString(R.string.computer_paired));
                 activity.showPeerScreen("folders");
                 break;
@@ -105,9 +116,9 @@ final class NativePeerControls {
     }
 
     private void pairingOptions() {
-        String[] steps = {activity.getString(R.string.enter_computer_invitation), activity.getString(R.string.show_computer_invitation), activity.getString(R.string.enter_computer_reply)};
+        String[] steps = {activity.getString(R.string.pairflow_have_invitation), activity.getString(R.string.pairflow_create), activity.getString(R.string.pairflow_have_reply)};
         if (hasPairingCode()) steps = new String[]{steps[0], steps[1], steps[2], activity.getString(R.string.show_my_code)};
-        new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.connect_computer)).setItems(steps, (dialog, which) -> {
+        new AlertDialog.Builder(activity).setTitle(R.string.pairflow_title).setItems(steps, (dialog, which) -> {
             if (which == 1) run("invite", new JSONObject());
             else if (which == 3) pairingDialog();
             else enterCode(which == 0);
@@ -115,38 +126,127 @@ final class NativePeerControls {
     }
 
     private boolean hasPairingCode() {
-        return !pairingCode.isEmpty() && (pairingExpiry == 0 || pairingExpiry > System.currentTimeMillis() / 1000);
+        return !pairingCode.isEmpty() && pairingExpiry > System.currentTimeMillis() / 1000;
     }
 
     private void enterCode(boolean invitation) {
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int padding = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        content.setPadding(padding, 0, padding, 0);
+        TextView hint = new TextView(activity);
+        hint.setText(R.string.pairflow_paste_help);
+        content.addView(hint);
         EditText input = new EditText(activity);
         input.setHint(invitation ? activity.getString(R.string.paste_invitation) : activity.getString(R.string.paste_reply));
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});
-        new AlertDialog.Builder(activity).setTitle(invitation ? activity.getString(R.string.invitation_from_computer) : activity.getString(R.string.reply_from_computer))
-                .setView(input).setPositiveButton(activity.getString(R.string.continue_label), (dialog, which) -> {
-                    String code = input.getText().toString().trim();
-                    if (code.startsWith("syncslop1:")) run(invitation ? "join" : "confirm", fields("code", code));
-                    else notice(activity.getString(R.string.paste_full_code));
-                }).setNegativeButton(activity.getString(R.string.cancel), null).show();
+        content.addView(input);
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(invitation ? R.string.pairflow_have_invitation : R.string.pairflow_have_reply)
+                .setView(content).setPositiveButton(R.string.pairflow_review, null)
+                .setNeutralButton(R.string.pairflow_paste, null).setNegativeButton(R.string.cancel, null).create();
+        dialog.setOnShowListener(visible -> {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+                ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData clip = clipboard.getPrimaryClip();
+                CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+                if (text == null || text.length() > 16000) input.setError(activity.getString(R.string.paste_full_code));
+                else input.setText(text);
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                try {
+                    PairingCode code = PairingCode.read(input.getText().toString());
+                    if (!(invitation ? "invite" : "reply").equals(code.kind)) {
+                        input.setError(activity.getString(R.string.pairflow_wrong_kind)); return;
+                    }
+                    if (code.expired()) { input.setError(activity.getString(R.string.pairflow_expired)); return; }
+                    dialog.dismiss(); review(code);
+                } catch (IllegalArgumentException invalid) { input.setError(activity.getString(R.string.paste_full_code)); }
+            });
+        });
+        dialog.show();
     }
 
-    private void showCode(String title, String code, long expiry, String next) {
+    void reviewShared(String text) {
+        if (!prefs.getBoolean("peer_enabled", false)) {
+            new AlertDialog.Builder(activity).setTitle(R.string.pairflow_title).setMessage(R.string.pairflow_setup_first)
+                    .setPositiveButton(R.string.continue_label, (dialog, which) -> activity.showPeerScreen("install"))
+                    .setNegativeButton(R.string.cancel, null).show();
+            return;
+        }
+        try {
+            PairingCode code = PairingCode.read(text);
+            if (code.expired()) { notice(activity.getString(R.string.pairflow_expired)); return; }
+            review(code);
+        } catch (IllegalArgumentException invalid) { notice(activity.getString(R.string.paste_full_code)); }
+    }
+
+    private void review(PairingCode code) {
+        review(code, false);
+    }
+
+    private void review(PairingCode code, boolean networkReady) {
+        if (!networkReady && json(prefs.getString("peer_overview", "{}")).optBoolean("needs_network")) {
+            new AlertDialog.Builder(activity).setTitle(R.string.connect_wifi).setMessage(R.string.same_wifi)
+                    .setPositiveButton(R.string.use_wifi, (dialog, which) -> {
+                        if (pending() || activity.peerBusy()) { notice(activity.getString(R.string.syncslop_finishing_check)); return; }
+                        sharedAfterNetwork = code;
+                        run("network", new JSONObject());
+                    }).setNegativeButton(R.string.cancel, null).show();
+            return;
+        }
+        boolean invitation = "invite".equals(code.kind);
+        String name = code.name.isEmpty() ? activity.getString(R.string.pairflow_other_device) : code.name;
+        String message = activity.getString(R.string.pairflow_review_device, name) + "\n\n"
+                + activity.getString(invitation ? R.string.pairflow_review_invite : R.string.pairflow_review_reply);
+        new AlertDialog.Builder(activity).setTitle(R.string.pairflow_review).setMessage(message)
+                .setPositiveButton(invitation ? R.string.pairflow_create_reply : R.string.pairflow_finish, (dialog, which) -> {
+                    if (code.expired()) notice(activity.getString(R.string.pairflow_expired));
+                    else run(invitation ? "join" : "confirm", fields("code", code.text));
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void showCode(String title, String code, String next) {
         if (code.isEmpty()) return;
         pairingCode = code;
         pairingTitle = title;
         pairingNext = next;
-        pairingExpiry = expiry;
+        try { pairingExpiry = PairingCode.read(code).expires; }
+        catch (IllegalArgumentException invalid) { pairingCode = ""; return; }
         pairingDialog();
     }
 
     private void pairingDialog() {
+        if (!hasPairingCode()) { pairingCode = ""; notice(activity.getString(R.string.pairflow_expired)); return; }
         String code = pairingCode;
-        new AlertDialog.Builder(activity).setTitle(pairingTitle).setMessage(pairingNext)
-                .setPositiveButton(activity.getString(R.string.copy_code), (dialog, which) -> {
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(pairingTitle)
+                .setMessage(pairingNext + "\n\n" + activity.getString(R.string.pairflow_private))
+                .setPositiveButton(R.string.pairflow_share, null)
+                .setNeutralButton(activity.getString(R.string.copy_code), null)
+                .setNegativeButton("invite".equals(PairingCode.read(code).kind) ? R.string.pairflow_have_reply : R.string.close,
+                        (visible, which) -> { if ("invite".equals(PairingCode.read(code).kind)) enterCode(false); }).create();
+        dialog.setOnShowListener(visible -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                if (!hasPairingCode()) { dialog.dismiss(); notice(activity.getString(R.string.pairflow_expired)); return; }
+                Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, code);
+                // Share only the pairing payload. Never attach a local page URL,
+                // browser login ticket, preferences or a clipboard relay request.
+                try { activity.startActivity(Intent.createChooser(share, activity.getString(R.string.pairflow_share))); }
+                catch (android.content.ActivityNotFoundException unavailable) { notice(activity.getString(R.string.pairflow_copy_instead)); }
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+                    if (!hasPairingCode()) { dialog.dismiss(); notice(activity.getString(R.string.pairflow_expired)); return; }
                     ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                    clipboard.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.pairing_code), code));
+                    ClipData clip = ClipData.newPlainText(activity.getString(R.string.pairing_code), code);
+                    PersistableBundle sensitive = new PersistableBundle();
+                    sensitive.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                    clip.getDescription().setExtras(sensitive);
+                    clipboard.setPrimaryClip(clip);
                     notice(activity.getString(R.string.code_copied));
-                }).setNegativeButton(activity.getString(R.string.close), null).show();
+            });
+        });
+        dialog.show();
     }
 
     void addFolder() {

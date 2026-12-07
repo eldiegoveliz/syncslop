@@ -102,10 +102,12 @@ def linux_integration(root, *, autostart=False, menu_dir=None, autostart_dir=Non
     durable_write_json(ledger, owned)
 
 
-def install(root, source, *, data_dir=None, autostart=False, menu_dir=None, autostart_dir=None):
+def install(root, source, *, data_dir=None, hidden_data=False, autostart=False, menu_dir=None, autostart_dir=None):
     import peer_windows_launcher as native
     from peer_platform import atomic_copy, durable_write_json, exclusive_lock, make_private_directory, validate_root
     root, source = Path(root).absolute(), validate_root(source)
+    if hidden_data and (not sys.platform.startswith('linux') or data_dir is not None):
+        raise ValueError('--hidden-data requires Linux and cannot be combined with --data-dir')
     if root == source or root in source.parents or source in root.parents:
         raise ValueError('Installation state must be outside the extracted application')
     make_private_directory(root)
@@ -114,12 +116,14 @@ def install(root, source, *, data_dir=None, autostart=False, menu_dir=None, auto
         secrets = make_private_directory(root / 'secrets')
         config = state / 'config.json'
         if not config.exists():
-            data = Path(data_dir or Path.home() / 'Syncslop Desktop').absolute()
+            data = Path(data_dir or Path.home() / ('.Syncslop' if hidden_data else 'Syncslop Desktop')).absolute()
             if root == data or root in data.parents or data in root.parents:
                 raise ValueError('File storage and private installation must be separate')
             for ancestor in reversed((data, *data.parents)):
                 if ancestor.exists() or ancestor.is_symlink():
                     validate_root(ancestor)
+            if hidden_data and data.exists() and any(data.iterdir()):
+                raise ValueError('The hidden data folder is already populated; choose an empty folder for a new installation')
             data.mkdir(parents=True, exist_ok=True)
             validate_root(data)
             files = data / 'files'
@@ -147,7 +151,10 @@ def main(argv=None):
     parser.add_argument('--install-dir', type=Path, default=default_install_dir())
     parser.add_argument('action', nargs='?', default='open', choices=('install', 'open', 'start', 'stop', 'status'))
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parent)
-    parser.add_argument('--data-dir', type=Path)
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument('--data-dir', type=Path)
+    storage.add_argument('--hidden-data', action='store_true',
+                         help='Linux first install: use ~/.Syncslop; existing data is never moved')
     parser.add_argument('--autostart', action='store_true', help='Start syncing at login without opening a window')
     parser.add_argument('--no-window', action='store_true', help='Install/start without opening a window')
     # Explicit locations let packaging checks use disposable desktop directories.
@@ -160,7 +167,7 @@ def main(argv=None):
         print(json.dumps({'installed': False, 'running': False}))
         return 0
     if args.action == 'install':
-        manifest = install(root, args.source, data_dir=args.data_dir, autostart=args.autostart,
+        manifest = install(root, args.source, data_dir=args.data_dir, hidden_data=args.hidden_data, autostart=args.autostart,
                            menu_dir=args.menu_dir, autostart_dir=args.autostart_dir)
     else:
         manifest = native._read_manifest(root)

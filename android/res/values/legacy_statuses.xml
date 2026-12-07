@@ -166,5 +166,7 @@
         <item>@string/waiting_to_sync</item>
         <item>@string/waiting_transfer_boundary</item>
         <item>@string/work_pending</item>
+        <item>@string/scan_retrying_folder</item>
+        <item>@string/scan_open_error_details</item>
     </array>
 </resources>

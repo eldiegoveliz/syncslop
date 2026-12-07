@@ -49,7 +49,7 @@ final class PeerTermuxAccess {
   return m.find()&&(Integer.parseInt(m.group(1))>0||Integer.parseInt(m.group(2))>=109);
  }
  // Termux puts the OpenSSL executable in openssl-tool; openssl is the library.
- static final String PREPARE = "if [ ! -x /data/data/com.termux/files/usr/bin/python ] || [ ! -x /data/data/com.termux/files/usr/bin/openssl ]; then /data/data/com.termux/files/usr/bin/pkg install -y python openssl-tool || exit $?; fi; test -x /data/data/com.termux/files/usr/bin/python && test -x /data/data/com.termux/files/usr/bin/openssl";
+ static final String PREPARE = "if [ ! -x /data/data/com.termux/files/usr/bin/python ] || [ ! -x /data/data/com.termux/files/usr/bin/openssl ]; then /data/data/com.termux/files/usr/bin/pkg install -y python openssl-tool || exit $?; fi; test -x /data/data/com.termux/files/usr/bin/python && test -x /data/data/com.termux/files/usr/bin/openssl && /data/data/com.termux/files/usr/bin/python -c 'import ssl,sqlite3,ctypes' && /data/data/com.termux/files/usr/bin/openssl version >/dev/null";
  static synchronized void send(Context context,String action) throws Exception {
   send(context,action,null,null,null);
  }

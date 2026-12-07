@@ -61,6 +61,19 @@ The installer uses the current user only, with no root privileges. App and priva
 state live in `$XDG_DATA_HOME/syncslop-desktop` (default
 `~/.local/share/syncslop-desktop`); the menu entry follows `$XDG_DATA_HOME` and
 login startup follows `$XDG_CONFIG_HOME`. Files default to `~/Syncslop Desktop/files`.
+For a new installation with a hidden data folder, use:
+
+```sh
+./Install\ Syncslop.sh --hidden-data
+```
+
+This stores files, bridge objects, and trash under `~/.Syncslop`. Show hidden
+files in your file manager to open it (usually **Ctrl+H**). The visible folder
+remains the default. `--hidden-data` and `--data-dir` cannot be combined.
+Rerunning setup retains the saved data location, even with `--hidden-data`.
+It never renames or moves existing data, and a new installation refuses a
+populated hidden folder.
+
 OpenSSL provides local TLS identities. Chromium is optional when a default browser
 is available. This is an architecture-independent Python source kit with a
 per-user installer, not a pacman package or a bundled Linux interpreter.

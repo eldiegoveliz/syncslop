@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from peer_engine import PeerEngine
 from peer_store import PeerError, RETENTION_SECONDS
@@ -14,6 +15,20 @@ from tools.verify_peer_lifecycle import laboratory
 
 
 class PeerRetentionTests(unittest.TestCase):
+    def test_phone_manual_deletion_skips_extra_copy_but_remote_delete_is_recoverable(self):
+        with laboratory() as lab, patch('peer_store.on_android', return_value=True):
+            lab.write('a', 'photo', b'photo bytes')
+            lab.scan('a')
+            lab.start('b')
+            lab.sync('a', 'b')
+            lab.file('a', 'photo').unlink()
+            lab.scan('a')
+            lab.sync('a', 'b')
+            self.assertEqual(lab.engines['a'].status()['trash'], [])
+            records = lab.engines['b'].status()['trash']
+            self.assertEqual([r['reason'] for r in records], ['sync-deletion'])
+            self.assertEqual((lab.engines['b'].store.trash / records[0]['payload']).read_bytes(), b'photo bytes')
+
     def test_expiry_releases_trash_and_superseded_object_but_preserves_tombstone(self):
         with laboratory() as lab:
             payload=b'expired recoverable bytes'*1000

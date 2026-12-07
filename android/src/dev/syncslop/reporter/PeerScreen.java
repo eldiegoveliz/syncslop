@@ -44,7 +44,8 @@ final class PeerScreen {
     private LinearLayout hero;
     private ImageView statusIcon;
     private LinearLayout rows;
-    private Button primary;
+    private Button primary, setupOpen, setupHelp;
+    private TextView setupSteps;
     private String renderedData;
 
     PeerScreen(MainActivity activity, String screen, Dock previousDock) {
@@ -348,6 +349,12 @@ final class PeerScreen {
                 activity.chooseMode(group.getCheckedRadioButtonId() == vault.getId() ? "vault" : "sync"));
         NativeUi.primary(activity, primary);
         add(content, primary, 24);
+        setupSteps = text(activity.getString(R.string.setupguide_steps), 14, colors.muted, false);
+        add(content, setupSteps, 20);
+        setupOpen = actionRow(activity, R.string.setupguide_open_termux, "", () -> SetupGuide.openTermux(activity));
+        add(content, setupOpen, 12);
+        setupHelp = actionRow(activity, R.string.setupguide_help, "", () -> SetupGuide.recovery(activity));
+        add(content, setupHelp, 4);
         group.setOnCheckedChangeListener((choices, id) -> enabled(primary, id != -1));
         String saved = prefs.getString("peer_setup_mode", "");
         if ("vault".equals(saved)) group.check(vault.getId());
@@ -407,8 +414,12 @@ final class PeerScreen {
     private void refreshInstall(boolean installed, boolean busy, String action) {
         boolean termux = activity.hasTermux();
         label(detail, installed ? "" : termux
-                ? activity.getString(R.string.grant_termux_folder)
-                : activity.getString(R.string.install_open_termux));
+                ? activity.getString(R.string.setupguide_ready)
+                : activity.getString(R.string.setupguide_install));
+        setupSteps.setVisibility(installed ? View.GONE : View.VISIBLE);
+        setupOpen.setVisibility(termux && !installed ? View.VISIBLE : View.GONE);
+        setupHelp.setVisibility(installed ? View.GONE : View.VISIBLE);
+        enabled(setupHelp, !busy);
         String status = prefs.getString("peer_status", "");
         int diagnostic = status.indexOf(" (");
         if (diagnostic >= 0) status = status.substring(0, diagnostic);
@@ -471,6 +482,12 @@ final class PeerScreen {
             String state = ready ? AppText.status(activity, folder.optString("state")) : activity.getString(R.string.status_unavailable);
             String last = ready ? AppText.status(activity, folder.optString("last_sync")) : "";
             String subtitle = last.isEmpty() ? state : state.isEmpty() ? last : state + " · " + last;
+            if (ready && !existing && folder.has("phase")) {
+                subtitle += "\n" + activity.getString(R.string.scan_progress_counts,
+                        folder.optLong("scanned"), folder.optLong("changed"));
+                if (folder.has("issue")) subtitle += "\n" + folder.optString("issue");
+                else if (folder.optInt("retries") > 0) subtitle += "\n" + activity.getString(R.string.scan_retry_count, folder.optInt("retries"));
+            }
             entry(name, subtitle, "tab_folders",
                     () -> activity.openDetail(true, folder.optString("id", folder.optString("name")), name, existing));
         }
@@ -507,7 +524,12 @@ final class PeerScreen {
             fact(activity.getString(R.string.last_successful_sync), AppText.status(activity, item.optString("synced_at", item.optString("last_sync"))));
             if (item.has("pending")) fact(activity.getString(R.string.pending_checks), String.valueOf(item.optInt("pending")));
             if (item.optInt("retries") > 0) fact(activity.getString(R.string.retries), String.valueOf(item.optInt("retries")));
-            if (item.optInt("scanned") > 0) fact(activity.getString(R.string.entries_checked), String.valueOf(item.optInt("scanned")));
+            if (item.has("phase")) {
+                fact(activity.getString(R.string.scan_phase), AppText.scanPhase(activity, item.optString("phase")));
+                fact(activity.getString(R.string.entries_checked), String.valueOf(item.optLong("scanned")));
+                fact(activity.getString(R.string.scan_changes_found), String.valueOf(item.optLong("changed")));
+                fact(activity.getString(R.string.scan_last_path), item.optString("scan_path"));
+            } else if (item.optInt("scanned") > 0) fact(activity.getString(R.string.entries_checked), String.valueOf(item.optInt("scanned")));
             if (item.has("mode")) fact(activity.getString(R.string.mode), "vault".equals(item.optString("mode")) ? activity.getString(R.string.vault_backup) : activity.getString(R.string.full_sync));
             if (!activity.detailExisting && item.has("mode") && !"Waiting for storage".equals(state)) {
                 boolean paused = "Paused".equals(state);
@@ -517,7 +539,48 @@ final class PeerScreen {
                 NativeUi.primary(activity, primary);
                 add(rows, primary, 18);
             }
-            if (item.has("issue")) fact(activity.getString(R.string.needs_attention), AppText.status(activity, item.optString("issue")));
+            if (item.has("issue")) {
+                fact(activity.getString(R.string.scan_error), AppText.status(activity, item.optString("issue")));
+                if (item.has("issue_path")) fact(activity.getString(R.string.scan_affected_path),
+                        item.optString("issue_path").isEmpty() ? activity.getString(R.string.scan_folder_root) : item.optString("issue_path"));
+                fact(activity.getString(R.string.scan_next_step), AppText.scanHint(activity, item.optString("issue")));
+            }
+            JSONArray scanIssues = item.optJSONArray("scan_issues");
+            if (scanIssues != null && scanIssues.length() > 0) {
+                section(activity.getString(R.string.current_file_issues));
+                for (int i = 0; i < scanIssues.length(); i++) {
+                    JSONObject issue = scanIssues.optJSONObject(i);
+                    if (issue == null) continue;
+                    fact(activity.getString(R.string.scan_affected_path), issue.optString("path").isEmpty()
+                            ? activity.getString(R.string.scan_folder_root) : issue.optString("path"));
+                    fact(activity.getString(R.string.scan_error), issue.optString("error"));
+                    fact(activity.getString(R.string.scan_next_step), AppText.scanHint(activity, issue.optString("error")));
+                    fact(activity.getString(R.string.scan_attempts), String.valueOf(issue.optInt("attempts")));
+                    long readyAt = issue.optLong("ready_at");
+                    fact(activity.getString(R.string.scan_automatic_retry), readyAt * 1000 <= System.currentTimeMillis()
+                            ? activity.getString(R.string.scan_retry_next_pass) : timeOf(readyAt));
+                }
+                if (item.optInt("retries") > scanIssues.length())
+                    add(rows, text(activity.getString(R.string.more_paths), 15, colors.muted, false), 7);
+            }
+            if (!activity.detailExisting && item.optBoolean("can_retry") && !"Paused".equals(state)) {
+                Button retry = actionRow(activity, R.string.scan_retry_now, "", () -> activity.nativeControls().run("retry", new JSONObject()));
+                enabled(retry, !activity.nativeControls().pending());
+                add(rows, retry, 18);
+            }
+            JSONArray sourceIssues = item.optJSONArray("source_issues");
+            if (sourceIssues != null && sourceIssues.length() > 0) {
+                section(activity.getString(R.string.current_file_issues));
+                for (int i = 0; i < sourceIssues.length(); i++) {
+                    JSONObject issue = sourceIssues.optJSONObject(i);
+                    if (issue == null) continue;
+                    fact(activity.getString(R.string.scan_affected_path), issue.optString("path"));
+                    fact(activity.getString(R.string.scan_error), issue.optString("error"));
+                    fact(activity.getString(R.string.scan_next_step), activity.getString(R.string.scan_reconnect_path));
+                }
+                if (item.optInt("source_issue_count") > sourceIssues.length())
+                    add(rows, text(activity.getString(R.string.more_paths), 15, colors.muted, false), 7);
+            }
             JSONArray issues = item.optJSONArray("issues");
             if (issues != null && issues.length() != 0) {
                 section(activity.getString(R.string.current_file_issues));
@@ -609,6 +672,13 @@ final class PeerScreen {
             return;
         }
         if ("home".equals(screen)) {
+            if (known && data.has("issue")) {
+                fact(activity.getString(R.string.scan_error), data.optString("issue"));
+                fact(activity.getString(R.string.scan_next_step), AppText.scanHint(activity, data.optString("issue")));
+            }
+            JSONArray localIssues = known ? data.optJSONArray("local_issues") : null;
+            for (int i = 0; localIssues != null && i < localIssues.length(); i++)
+                fact(activity.getString(R.string.scan_error), localIssues.optString(i));
             if (existingReady && !existing.optBoolean("phone_online")) fact(activity.getString(R.string.phone_sync_worker), activity.getString(R.string.not_responding));
             if (existingReady && existing.optInt("pending") > 0) fact(activity.getString(R.string.pending_checks), String.valueOf(existing.optInt("pending")));
             int directCount = folders == null ? 0 : folders.length();

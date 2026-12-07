@@ -258,17 +258,34 @@ def dashboard(settings):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def diagnostics_allowed(config, settings):
+    try:
+        current = json.loads(Path(config).read_bytes())
+        return (isinstance(current, dict) and bool(settings.get('server')) and bool(settings.get('token'))
+                and current.get('server') == current.get('diagnostic_server') == settings['server']
+                and current.get('token') == settings['token'])
+    except (OSError, ValueError):
+        return False
+
+
 def run(config):
     settings = json.loads(Path(config).read_bytes())
     device = settings.get('device', 'laptop')
     if device not in ('laptop', 'phone'):
         raise ValueError('Unknown reporter device')
-    collector = Collector()
+    collector = None
     updater = CompanionUpdater(settings['server'], config)
     manager = None
     while True:
         try:
-            post(settings['server'], '/api/report', collector.sample(Path.home(), platform='android' if device == 'phone' else 'linux'), settings['token'])
+            if diagnostics_allowed(config, settings):
+                if collector is None:
+                    collector = Collector()
+                report = collector.sample(Path.home(), platform='android' if device == 'phone' else 'linux')
+                if diagnostics_allowed(config, settings):
+                    post(settings['server'], '/api/report', report, settings['token'])
+            else:
+                collector = None
         except (OSError, ValueError) as error:
             print('Resource report deferred: ' + str(error), flush=True)
         try:
@@ -279,13 +296,15 @@ def run(config):
             if manager is None:
                 manager = DeviceManager(device, settings['server'])
             manager.ensure_ready()
-            result = post(settings['server'], '/api/management/report', manager.probe(), settings['token'])
-            if result.get('command'):
-                manager.execute(result['command'])
-                post(settings['server'], '/api/management/report', manager.probe(), settings['token'])
-                if manager.state.pop('restart_reporter', False):
-                    manager.save()
-                    subprocess.run(['systemctl', '--user', 'restart', 'syncslop-reporter.service'], check=True, timeout=30)
+            if diagnostics_allowed(config, settings):
+                result = post(settings['server'], '/api/management/report', manager.probe(), settings['token'])
+                if result.get('command') and diagnostics_allowed(config, settings):
+                    manager.execute(result['command'])
+                    if diagnostics_allowed(config, settings):
+                        post(settings['server'], '/api/management/report', manager.probe(), settings['token'])
+                    if manager.state.pop('restart_reporter', False):
+                        manager.save()
+                        subprocess.run(['systemctl', '--user', 'restart', 'syncslop-reporter.service'], check=True, timeout=30)
         except (OSError, ValueError) as error:
             print('Management connection deferred: ' + str(error), flush=True)
         time.sleep(60)
@@ -296,7 +315,18 @@ def main():
     parser.add_argument('--run', action='store_true')
     parser.add_argument('--config', type=Path)
     parser.add_argument('--dashboard', action='store_true')
+    parser.add_argument('--telemetry', choices=['on', 'off'], help='Send diagnostic reports to the paired private dashboard')
     args = parser.parse_args()
+    if args.telemetry:
+        path = args.config or Path.home() / '.config/syncslop-reporter/config.json'
+        settings = json.loads(path.read_bytes())
+        if args.telemetry == 'on':
+            settings['diagnostic_server'] = settings['server']
+        else:
+            settings.pop('diagnostic_server', None)
+        atomic_config(path, settings)
+        print('Private dashboard diagnostics ' + args.telemetry)
+        return
     if args.run:
         run(args.config)
         return

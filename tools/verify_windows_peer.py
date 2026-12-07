@@ -260,6 +260,60 @@ def check_vault_setup(base, mode):
             launcher(install, "stop", sys.executable)
 
 
+def check_public_bootstrap(base, embedded_archive):
+    """Run the exact signed kit's CMD entry, including options and errors."""
+    import peer_installer
+    from tools.verify_peer_installation import keypair
+    from tools.verify_peer_release import build_kit, kit_contents, verify_kit
+    private, public = keypair(base)
+    built = peer_installer.build_bundle(SOURCE, base / 'engine.zip', private, public, 1)
+    _, contents = kit_contents(peer_installer, SOURCE, Path(built['bundle_path']),
+        Path(built['metadata_path']), public, embedded_archive)
+    archive = base / 'public-windows.zip'
+    build_kit(peer_installer, archive, contents, 1, private)
+    verify_kit(peer_installer, archive, contents, public, 1)
+    import zipfile
+    kit = base / 'extracted public kit'
+    with zipfile.ZipFile(archive) as package:
+        package.extractall(kit)
+    assert (kit / 'README-Windows.md').read_bytes() == (SOURCE / 'docs/windows-install.md').read_bytes()
+    install, storage = base / 'private app', base / 'phone backups'
+    # CALL avoids cmd.exe's special handling of a command beginning in quotes.
+    command = ['cmd.exe', '/d', '/c', 'call', str(kit / 'Install-Syncslop.cmd'),
+        '-InstallDir', str(install), '-SyncslopRoot', str(storage), '-SetupMode', 'ReceiveVault',
+        '-NonInteractive', '-NoStartup', '-NoDesktopShortcut']
+    python_exe = None
+    try:
+        invoke(command, timeout=180)
+        activation = json.loads((install / 'activation.json').read_bytes())
+        python_exe = Path(activation['python'])
+        before = (install / 'state/config.json').read_bytes()
+        config = json.loads(before)
+        assert config['collections'] == [] and Path(config['syncslop_root']).samefile(storage)
+        assert status(install, python_exe)['engine_ready']
+        # The public wrapper must pass switches and custom paths through, and
+        # a rerun must preserve saved roots even with a new storage argument.
+        rerun = list(command)
+        ignored = base / 'ignored new storage'
+        rerun[rerun.index('-SyncslopRoot') + 1] = str(ignored)
+        invoke(rerun, timeout=180)
+        assert (install / 'state/config.json').read_bytes() == before
+        assert not ignored.exists()
+        # A double-click error is also visible to unattended callers, with a
+        # nonzero CMD exit status. Reject bad runtime bytes before app changes.
+        from tools.verify_peer_release import EMBEDDED_NAME
+        (kit / 'runtime' / EMBEDDED_NAME).write_bytes(b'altered runtime fixture')
+        failed = subprocess.run(command, cwd=SOURCE, capture_output=True, text=True, timeout=30)
+        assert failed.returncode != 0 and 'digest mismatch' in failed.stdout
+        assert (install / 'state/config.json').read_bytes() == before
+        assert status(install, python_exe)['device_id'] == config['device_id']
+        return {'cmd_entrypoint': True, 'signed_inventory': True, 'offline_runtime': True,
+                'options_forwarded': True, 'saved_config_preserved': True, 'error_exit': True}
+    finally:
+        if python_exe is not None:
+            launcher(install, 'stop', python_exe)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--embedded-archive", type=Path)
@@ -292,6 +346,8 @@ def main():
         if args.embedded_archive:
             with tempfile.TemporaryDirectory(prefix="syncslop-embedded-windows-") as directory:
                 evidence["embedded_installation"] = check_installed_peer(Path(directory), embedded_archive=args.embedded_archive)
+            with tempfile.TemporaryDirectory(prefix="syncslop-public-windows-") as directory:
+                evidence["public_bootstrap"] = check_public_bootstrap(Path(directory), args.embedded_archive)
     print(json.dumps(evidence, sort_keys=True))
     return 0
 

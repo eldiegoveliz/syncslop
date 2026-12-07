@@ -600,7 +600,8 @@ class PeerApplication:
                 return result
             raise ValueError('Unknown update control')
         if action == 'sync.retry':
-            self.open_backend()
+            if self.open_backend():
+                self.engine.retry_scans()
             return {'engine_ready': self.engine is not None, 'message': self.backend_error}
         if action in ('sync.pause', 'sync.resume'):
             if not self.engine:

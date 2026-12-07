@@ -98,8 +98,22 @@ public final class VerifyTermux {
  static String read(String path)throws Exception{return new String(Files.readAllBytes(Paths.get(path)),"UTF-8");}
  public static void main(String[] args)throws Exception{
   Context context=new Context();
+  context.values.put("token","fixture");
+  context.values.put("server","fixture-server");
+  if(args[0].equals("privacy")){
+   TermuxAccess.collect(context,null);
+   if(context.started!=null)throw new AssertionError("default consent");
+   context.values.put("diagnostic_server","different-server");
+   TermuxAccess.collect(context,null);
+   if(context.started!=null)throw new AssertionError("consent destination");
+   Bundle pending=new Bundle();pending.putString("stdout","{}");
+   new TermuxResult().onReceive(context,new Intent("result").putExtra("result",pending));
+   if(context.values.containsKey("termux_status"))throw new AssertionError("late callback");
+   System.out.println("{}");return;
+  }
+  context.values.put("diagnostic_server","fixture-server");
   if(args[0].equals("collect")){
-   context.assets=Paths.get(args[1]);context.values.put("server",read(args[2]));
+   context.assets=Paths.get(args[1]);context.values.put("server",read(args[2]));context.values.put("diagnostic_server",read(args[2]));
    String operation=args.length>4?read(args[4]):null;
    try{TermuxAccess.collect(context,operation);}catch(java.io.IOException error){
     if(!args[3].equals("oversized"))throw error;
@@ -165,7 +179,7 @@ def main():
         def compile_java(folder, access):
             folder.mkdir()
             run(['javac', '-J-Xmx64m', '--release', '8', '-cp', str(args.json_jar) + ':' + str(android),
-                 '-d', folder, *sorted(stubs.rglob('*.java')), access, java_source / 'TermuxResult.java'])
+                 '-d', folder, *sorted(stubs.rglob('*.java')), access, java_source / 'TermuxResult.java', java_source / 'DiagnosticConsent.java'])
 
         classes = root / 'classes'
         compile_java(classes, java_source / 'TermuxAccess.java')
@@ -204,7 +218,8 @@ def main():
             assert result['termux_running_until'] == 0
             return result
 
-        summary = {}
+        java("privacy")
+        summary = {"default_off_and_stale_consent": "passed"}
         summary.update(collect())
         result = python(root / 'fresh-home')
         assert result.returncode == 0

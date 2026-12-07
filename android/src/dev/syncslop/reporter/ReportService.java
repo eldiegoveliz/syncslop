@@ -73,23 +73,28 @@ public class ReportService extends Service {
   syncHandler.post(refreshNotification);
  }
  private void sendReport(){
+  SharedPreferences settings=prefs(this);
+  if(!settings.getBoolean("enabled",false))return;
+  Updater.check(this,false);
+  if(!DiagnosticConsent.allowed(settings))return;
+  String server=settings.getString("server",""),token=settings.getString("token","");
   String command=null;
   try{
    if(!prefs(this).getBoolean("enabled",false))return;
    JSONObject value=sample();
-   Net.post(prefs(this).getString("server",""),"/api/report",value,prefs(this).getString("token",null));
+   if(!server.equals(settings.getString("diagnostic_server",null)))return;
+   Net.post(server,"/api/report",value,token);
    prefs(this).edit().putString("status","Reporting. Last sent "+new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date())).apply();
   }catch(Exception e){prefs(this).edit().putString("status","Waiting to report: "+e.getMessage()).apply();}
   try{
    String management=prefs(this).getString("management_report",null);
-   if(management!=null&&System.currentTimeMillis()-prefs(this).getLong("management_at",0)<180000){
-    JSONObject result=Net.post(prefs(this).getString("server",""),"/api/management/report",new JSONObject(management),prefs(this).getString("token",null));
+   if(server.equals(settings.getString("diagnostic_server",null))&&management!=null&&System.currentTimeMillis()-prefs(this).getLong("management_at",0)<180000){
+    JSONObject result=Net.post(server,"/api/management/report",new JSONObject(management),token);
     if(!result.isNull("command"))command=result.getJSONObject("command").toString();
    }
   }catch(Exception e){prefs(this).edit().putString("termux_status","Management waiting: "+e.getMessage()).apply();}
   if(prefs(this).getBoolean("termux",false))try{TermuxAccess.collect(this,command);}
   catch(Exception e){prefs(this).edit().putString("termux_status",e.getMessage()).apply();}
-  Updater.check(this,false);
  }
  private JSONObject sample() throws Exception {
   ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();

@@ -21,6 +21,34 @@ final class AppText {
     private static final Pattern SETUP_FAILURE = Pattern.compile("Sync setup could not finish \\(([^)]+)\\)\\. Return to Syncslop and try Allow and set up again\\.");
     private static Map<String, Integer> legacy;
 
+    static String scanPhase(Context context, String phase) {
+        switch (phase) {
+            case "scanning": return context.getString(R.string.scan_checking_files);
+            case "retrying": return context.getString(R.string.scan_retrying_folder);
+            case "idle": return context.getString(R.string.scan_complete);
+            case "blocked": return context.getString(R.string.needs_attention);
+            case "paused": return context.getString(R.string.paused);
+            default: return context.getString(R.string.scan_waiting);
+        }
+    }
+
+    /** Local advice accompanies the exact engine/OS error, which stays selectable. */
+    static String scanHint(Context context, String error) {
+        String message = error.toLowerCase(Locale.ROOT);
+        int hint = R.string.scan_check_path_retry;
+        if (message.contains("case-colliding") || message.contains("not portable") || message.contains("unsafe component"))
+            hint = R.string.scan_rename_path;
+        else if (message.contains("permission") || message.contains("access denied") || message.contains("operation not permitted"))
+            hint = R.string.scan_allow_access;
+        else if (message.contains("changed") && !message.contains("identity"))
+            hint = R.string.scan_wait_for_file;
+        else if (message.contains("space") || message.contains("budget") || message.contains("size limit"))
+            hint = R.string.scan_free_space;
+        else if (message.contains("root") || message.contains("storage") || message.contains("unavailable") || message.contains("no such file"))
+            hint = R.string.scan_reconnect_path;
+        return context.getString(hint);
+    }
+
     static String status(Context context, String message) {
         if (message == null || message.isEmpty() || !"es".equals(AppLanguage.locale(context).getLanguage())) return message;
         if (message.contains(" · ")) {

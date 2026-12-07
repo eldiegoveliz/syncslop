@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import sys
+import time
 from urllib.parse import urlencode
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -29,6 +30,16 @@ def verify(fixture, browser, mode, width, captures):
     # Loopback cookies are shared across ports in one browser. The phone and
     # computer represent two physical devices with independent browser storage.
     other_context = browser.new_context(viewport={'width': 1024, 'height': 844})
+    # Substitute only the OS share/clipboard boundary. Exercise the real local
+    # page and verify the payload never contains its browser credential URL.
+    for target in (context, other_context):
+        target.add_init_script('''
+            Object.defineProperty(navigator, 'share', {value: async data => { window.pairflowShared = data; }});
+            Object.defineProperty(navigator, 'clipboard', {value: {
+                readText: async () => window.pairflowPaste || '',
+                writeText: async text => { window.pairflowCopied = text; }
+            }});
+        ''')
     phone, computer = context.new_page(), other_context.new_page()
     errors = []
     for page in (phone, computer):
@@ -54,13 +65,36 @@ def verify(fixture, browser, mode, width, captures):
         phone.locator('#create-pairing').click()
         expect(phone.locator('#invitation')).to_be_visible()
         invite = phone.locator('#invite-code').input_value()
+        phone.locator('#share-invite').click()
+        assert phone.evaluate('window.pairflowShared') == {'text': invite}
         computer.locator('[data-page=setup]').click()
         computer.locator('#join-pair-card summary').click()
-        computer.locator('#join-pairing textarea').fill(invite)
-        computer.locator('#join-pairing button').click()
+        from tests.test_peer_app import code_value, make_code
+        stale = code_value(invite)
+        stale['expires'] = int(time.time()) - 1
+        computer.locator('#join-pairing textarea').fill(make_code(stale))
+        computer.locator('#join-pairing button[type=submit]').click()
+        expect(computer.locator('#notice')).to_contain_text('expired')
+        assert not other.status()['peers'], 'Expired code must not pair a device'
+        computer.evaluate('(code) => window.pairflowPaste = code', invite)
+        computer.locator('#paste-pairing-invite').click()
+        expect(computer.locator('#invite-review')).to_contain_text('Device name in this code:')
+        assert not other.status()['peers'], 'Pasting must wait for explicit consent'
+        computer.locator('#join-pairing button[type=submit]').click()
         expect(computer.locator('#reply')).to_be_visible()
-        phone.locator('#confirm-pairing textarea').fill(computer.locator('#reply-code').input_value())
-        phone.locator('#confirm-pairing button').click()
+        reply = computer.locator('#reply-code').input_value()
+        computer.locator('#share-reply').click()
+        assert computer.evaluate('window.pairflowShared') == {'text': reply}
+        # Wrong-kind codes and local browser tickets never become actions.
+        phone.locator('#confirm-pairing textarea').fill(invite)
+        phone.locator('#confirm-pairing button[type=submit]').click()
+        expect(phone.locator('#notice')).to_contain_text('Paste the reply')
+        assert not source.status()['peers'], 'Reply confirmation is still required'
+        phone.evaluate('(code) => window.pairflowPaste = code', reply)
+        phone.locator('#paste-pairing-reply').click()
+        expect(phone.locator('#reply-review')).to_contain_text('Device name in this code:')
+        phone.locator('#confirm-pairing button[type=submit]').click()
+        expect(phone.locator('#invitation')).not_to_be_visible()
         expect(next_step).to_be_enabled()
         next_step.click()
         folder_title = 'Choose a folder to sync' if mode == 'sync' else 'Choose what to back up'
@@ -142,6 +176,8 @@ def verify(fixture, browser, mode, width, captures):
                 'real_folder_saved': mode == 'vault', 'real_file_transfer_bytes': True,
                 'edit_synced_back': mode == 'sync', 'real_restore_bytes': mode == 'vault',
                 'appearance_handoff': True, 'folder_and_device_routes': True,
+                'share_contains_code_only': True, 'paste_requires_confirmation': True,
+                'expired_and_wrong_kind_codes_rejected': True,
                 'javascript_errors': 0}
     finally:
         context.close()

@@ -144,11 +144,13 @@ class ReportsTest(unittest.TestCase):
                                              {'Content-Type': 'application/json', 'Origin': base}, method='POST')
             with urllib.request.urlopen(request) as response:
                 setup = json.load(response)
-            with zipfile.ZipFile(io.BytesIO(laptop_package(base, setup))) as bundle:
+            with patch('monitor.public_key', return_value=self.release_fixture.key):
+                package = laptop_package(base, setup)
+            with zipfile.ZipFile(io.BytesIO(package)) as bundle:
                 bundle.extractall(self.root / 'download')
             credential = post(base, '/api/enroll', {'code': setup['code']})
             config = self.root / 'config.json'
-            config.write_text(json.dumps({'server': base, **credential}))
+            config.write_text(json.dumps({'server': base, 'diagnostic_server': base, **credential}))
             worker = subprocess.Popen([sys.executable, self.root / 'download/Syncslop/syncslop-reporter.pyz',
                                        '--run', '--config', config], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             deadline = time.monotonic() + 5

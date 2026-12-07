@@ -139,6 +139,10 @@ class _FallbackLease:
         self.file.close()
 
 
+def on_android():
+    return hasattr(sys, 'getandroidapilevel') or sys.prefix.startswith(('/data/data/com.termux/', '/data/user/0/com.termux/'))
+
+
 class PeerStore:
     def __init__(self, config, *, platform=None, fault_hook=None):
         self._closed=False
@@ -958,7 +962,7 @@ class PeerStore:
                 self.db.execute('INSERT OR IGNORE INTO application_notices VALUES(?,?)',(peer,identity))
 
     def retain(self, version, reason, *, now=None):
-        if version['kind'] != 'file':
+        if version['kind'] != 'file' or (reason == 'manual-deletion' and on_android()):
             return None
         if not self.object_valid(version['digest'],version['size']):
             raise PeerError('Cannot protect deleted content: latest immutable version is unavailable')

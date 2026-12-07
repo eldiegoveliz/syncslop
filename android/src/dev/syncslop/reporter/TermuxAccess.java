@@ -55,6 +55,7 @@ final class TermuxAccess {
   return program;
  }
  static void collect(Context context,String operation) throws Exception {
+  if(!DiagnosticConsent.allowed(ReportService.prefs(context)))return;
   if(System.currentTimeMillis()<ReportService.prefs(context).getLong("termux_running_until",0))return;
   if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)
    throw new IOException("Enable Termux access in the reporter app.");

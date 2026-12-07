@@ -290,7 +290,7 @@ class InstallerTest(unittest.TestCase):
             staged = self.stage_laptop(['--public-key', str(fixture.root / 'public.json')])
             installed = self.laptop_home / '.local/share/syncslop-reporter/reporter.pyz'
             with zipfile.ZipFile(installed) as archive:
-                self.assertEqual(set(archive.namelist()), FILES)
+                self.assertEqual(set(archive.namelist()), FILES | {"LICENSE", "NOTICE"})
                 self.assertEqual(json.loads(archive.read('release_key.json')), fixture.key)
             verify = ('import sys;sys.path.insert(0,sys.argv[1]);import reporter;'
                       'sys.argv=[sys.argv[1]];'
@@ -303,6 +303,9 @@ class InstallerTest(unittest.TestCase):
             manager['desired'] = False  # The same durable state Stop sync writes.
             installer.save_json(manager_path, manager)
             settings = self.laptop_home / '.config/syncslop-reporter/config.json'
+            self.assertNotIn('diagnostic_server', installer.load(settings))
+            subprocess.run([sys.executable, str(installed), '--telemetry', 'on', '--config', str(settings)],
+                           check=True, capture_output=True)
             process = subprocess.Popen([sys.executable, str(installed), '--run', '--config', str(settings)],
                                        env={**os.environ, 'HOME': str(self.laptop_home), 'PYTHONDONTWRITEBYTECODE': '1'},
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

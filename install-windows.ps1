@@ -81,7 +81,7 @@ function Select-Folder([string]$Description) {
 function Select-SetupMode {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.Form
-    $dialog.Text = 'Set up Syncslop on this laptop'
+    $dialog.Text = 'Syncslop setup - 1 of 3: Choose how to use this laptop'
     $dialog.StartPosition = 'CenterScreen'
     $dialog.FormBorderStyle = 'FixedDialog'
     $dialog.MaximizeBox = $false
@@ -94,15 +94,24 @@ function Select-SetupMode {
     $choices.WrapContents = $false
     $choices.Padding = New-Object System.Windows.Forms.Padding(16)
     $dialog.Controls.Add($choices)
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Text = "What should this laptop do?`r`nYou will choose storage next. Pair your other device after installation."
+    $intro.AutoSize = $true
+    $intro.MaximumSize = New-Object System.Drawing.Size(560, 0)
+    $intro.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 16)
+    $choices.Controls.Add($intro)
     foreach ($role in @(
-        @{ Id = 'ReceiveVault'; Label = 'Receive and keep backups from my phone' },
-        @{ Id = 'SendDirect'; Label = 'Back up a laptop folder directly to another device' },
-        @{ Id = 'Sync'; Label = 'Synchronize a folder both ways' }
+        @{ Id = 'ReceiveVault'; Label = "Keep backups from my phone on this laptop`r`nChoose this for phone-to-laptop backup. No laptop folder is sent." },
+        @{ Id = 'SendDirect'; Label = "Back up a folder from this laptop`r`nChoose a laptop folder to send to another device as a backup." },
+        @{ Id = 'Sync'; Label = "Keep a folder the same on both devices`r`nChanges and deletions can travel in both directions." }
     )) {
         $button = New-Object System.Windows.Forms.Button
         $button.Text = $role.Label
         $button.Tag = $role.Id
-        $button.AutoSize = $true
+        $button.Size = New-Object System.Drawing.Size(560, 76)
+        $button.TextAlign = 'MiddleLeft'
+        $button.Padding = New-Object System.Windows.Forms.Padding(12, 0, 12, 0)
+        $button.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8)
         $button.Add_Click({
             param($sender, $eventArgs)
             $window = $sender.FindForm()
@@ -111,6 +120,12 @@ function Select-SetupMode {
         })
         $choices.Controls.Add($button)
     }
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = 'Cancel setup'
+    $cancel.AutoSize = $true
+    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $choices.Controls.Add($cancel)
+    $dialog.CancelButton = $cancel
     try {
         if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
             throw 'Installation canceled before configuration changed.'
@@ -148,9 +163,10 @@ $state = Set-PrivateDirectory (Join-Path $InstallDir 'state')
 $secrets = Set-PrivateDirectory (Join-Path $InstallDir 'secrets')
 $cache = Set-PrivateDirectory (Join-Path $InstallDir 'cache')
 $config = Join-Path $state 'config.json'
+$existingInstall = Test-Path -LiteralPath $config
 
 # Preserve configured collections/pairing on rerun. Dialogs are only first-use.
-if (-not (Test-Path -LiteralPath $config)) {
+if (-not $existingInstall) {
     if (-not $SetupMode) {
         $SetupMode = if ($NonInteractive -or $CollectionRoot) { 'Sync' } else { Select-SetupMode }
     }
@@ -159,24 +175,43 @@ if (-not (Test-Path -LiteralPath $config)) {
     }
     if (-not $SyncslopRoot) {
         if ($NonInteractive) { throw '-SyncslopRoot is required for an unattended first install.' }
-        $prompt = if ($SetupMode -eq 'ReceiveVault') { 'Choose where this laptop will keep received backups' }
-                  else { 'Choose separate Syncslop storage for the app' }
+        $prompt = if ($SetupMode -eq 'ReceiveVault') { 'Step 2 of 3: Choose where to keep phone backups. Pick a drive with room for them.' }
+                  else { 'Step 2 of 3: Choose Syncslop storage for transfer data and trash, separate from an existing source folder.' }
         $SyncslopRoot = Select-Folder $prompt
     }
     if ($SetupMode -eq 'SendDirect' -and -not $CollectionRoot) {
         if ($NonInteractive) { throw 'SendDirect requires -CollectionRoot for an unattended install.' }
-        $CollectionRoot = Select-Folder 'Choose the laptop folder to back up'
+        $CollectionRoot = Select-Folder 'Step 2 of 3: Choose the laptop folder to back up to the other device'
     }
     if ($SetupMode -eq 'Sync' -and -not $CollectionRoot) {
         $CollectionRoot = Join-Path $SyncslopRoot 'files'
         if (-not $NonInteractive) {
             Add-Type -AssemblyName System.Windows.Forms
             $answer = [System.Windows.Forms.MessageBox]::Show(
-                'Syncslop can use its files folder or an existing folder. Choose Yes to select an existing folder.',
+                "Choose Yes to synchronize an existing folder.`r`nChoose No to use a new files folder inside the storage location you selected.`r`nChanges and deletions can travel in both directions after pairing.",
                 'Choose synchronized files', [System.Windows.Forms.MessageBoxButtons]::YesNo)
             if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
                 $CollectionRoot = Select-Folder 'Choose the existing folder to synchronize'
             }
+        }
+    }
+    if (-not $NonInteractive) {
+        $role = switch ($SetupMode) {
+            'ReceiveVault' { 'Keep phone backups on this laptop' }
+            'SendDirect' { 'Back up a laptop folder to another device' }
+            'Sync' { 'Synchronize a folder in both directions' }
+        }
+        $summary = "Use: $role`r`n`r`nStorage: $SyncslopRoot"
+        if ($CollectionRoot) { $summary += "`r`nSource folder: $CollectionRoot" }
+        if ($SetupMode -eq 'ReceiveVault') { $summary += "`r`nNo laptop source folder will be shared." }
+        $summary += "`r`n`r`nApp: $InstallDir"
+        $summary += $(if ($NoStartup) { "`r`nStart at login: No" } else { "`r`nStart at login: Yes" })
+        $summary += "`r`n`r`nChoose OK to install. Next, open Syncslop to connect and pair your other device."
+        Add-Type -AssemblyName System.Windows.Forms
+        $answer = [System.Windows.Forms.MessageBox]::Show($summary, 'Syncslop setup - 3 of 3: Review',
+            [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information)
+        if ($answer -ne [System.Windows.Forms.DialogResult]::OK) {
+            throw 'Installation canceled before configuration changed.'
         }
     }
     if ($CollectionRoot) {
@@ -186,6 +221,8 @@ if (-not (Test-Path -LiteralPath $config)) {
     [void][System.IO.Directory]::CreateDirectory($SyncslopRoot)
     $SyncslopRoot = (Get-Item -LiteralPath $SyncslopRoot).FullName
 }
+Write-Host $(if ($existingInstall) { 'Updating Syncslop. Your folders, pairing, and settings will be kept.' }
+            else { 'Installing Syncslop. Preparing its private runtime and checking the app...' })
 
 if (-not $PythonExe) {
     # Fixed architecture/version hashes from the official release page:
@@ -356,7 +393,15 @@ if (-not $NoDesktopShortcut) {
     $desktopFolder = $(if ($ShortcutRoot) { Join-Path $ShortcutRoot 'Desktop' } else { [Environment]::GetFolderPath('Desktop') })
     Add-Shortcut $desktopFolder 'Syncslop'
 }
-Write-Output 'Syncslop is installed and running. Open the Syncslop desktop shortcut for its local dashboard.'
+Write-Output 'Syncslop is installed and running. Open the Syncslop shortcut to connect and pair your devices.'
+if (-not $NonInteractive) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $message = if ($existingInstall) { 'Syncslop is running. Your folders, paired devices, and settings were kept.' }
+               else { 'Syncslop is running. Open it, choose your connection, then pair your other device. No files transfer until devices are paired.' }
+    if (-not $NoDesktopShortcut) { $message += "`r`n`r`nUse the Syncslop shortcut on your desktop to open the app." }
+    [void][System.Windows.Forms.MessageBox]::Show($message, 'Syncslop setup complete',
+        [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+}
 } finally {
     $env:PSModulePath = $inheritedModulePath
 }

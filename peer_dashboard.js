@@ -412,7 +412,13 @@ function render(status){
   const peers=Object.values(status.peers||{}),collections=status.collections||[],archivePending=status.archive_pending_count||0;
   const pending=peers.reduce((sum,peer)=>sum+(peer.pending||0),0)+(status.pending_apply||0);
   const scanning=Object.values(status.progress||{}).some(value=>value.phase==='scanning'||value.phase==='not-scanned');
-  const needsAttention=Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.entries(status.errors||{}).some(([key])=>!status.peers?.[key])||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
+  const retry=status.archive_scan_retries?.[0];
+  const blocked=Object.entries(status.progress||{}).find(([,phase])=>phase.phase==='blocked');
+  const localIssue=Object.entries(status.local_errors||{})[0];
+  const cause=retry?[retry.collection,retry.path].filter(Boolean).join('/')+' · '+retry.error
+    :blocked?[blocked[0],blocked[1].blocked_path].filter(Boolean).join('/')+' · '+(blocked[1].error||'Check folder access.')
+    :status.runtime_error||(localIssue?localIssue.join(' · '):'');
+  const needsAttention=Boolean(retry)||Boolean(status.runtime_error)||Boolean(status.archive_discovery_unavailable_count)||Object.keys(status.local_errors||{}).length>0||Object.entries(status.errors||{}).some(([key])=>!status.peers?.[key])||Object.values(status.progress||{}).some(value=>value.phase==='blocked');
   const paused=pausedCollections(status),allPaused=collections.length>0&&paused.length===collections.length;
   const waiting=pending>0||peers.some(peer=>peer.waiting),missing=unconfiguredVaults(status),unshared=peers.some(peer=>peer.unshared_collections?.length),connectionError=Object.entries(status.peers||{}).some(([id,peer])=>peerError(id,peer,status));
   $('#pending-count').textContent=pending+archivePending;$('#pending-detail').hidden=!(pending||archivePending);$('#pending-detail').textContent=`${pending} sync changes · ${archivePending} items awaiting backup`;
@@ -426,7 +432,7 @@ function render(status){
     setText($('#scan-progress'),checked?checked+' files checked':'Checking files…');
   }
   $('#scan-progress').hidden=!scanning;$('#state-dot').classList.toggle('waiting',Boolean(waiting||archivePending||allPaused||needsAttention||missing.length||unshared||connectionError||status.conflict_count||status.conflicts?.length||status.held_deletion_count||status.held_deletions?.length));
-  if(needsAttention)summary('Sync needs attention','Review the affected files below. Other readable files can continue. Keep originals until their vault receipts are confirmed.','archives','Review backup details');
+  if(needsAttention)summary('Sync needs attention',cause||'Review the affected files below. Keep originals until their vault receipts are confirmed.','archives','Review backup details');
   else if(allPaused)summary('Sync paused','Transfers will continue when you resume. Keep original photos used for direct sending.','folders','Review paused folders');
   else if(missing.length)summary('Choose a vault to start backup',`No vault is selected for: ${missing.map(folder=>folder.id).join(', ')}. These folders are not backed up to another device. Choose the receiving laptop, then allow this source in Archives on that laptop.`,'folders','Choose a vault');
   else if(status.conflict_count||status.conflicts?.length)summary('Versions need your choice','Review the preserved versions before choosing which one to keep.','recovery','Review versions');
@@ -474,7 +480,7 @@ async function refresh(){
     }
   }
 }
-function renderAvailability(status){const missing=status.engine_ready===false;$('#retry-storage').hidden=!missing;$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){setText($('#sync-state'),'Waiting for this device storage');$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#state-dot').classList.remove('ready');$('#state-dot').replaceChildren(icon('attention'));$('#scan-progress').hidden=true;$('#pending-count').textContent='N/A';$('#pending-detail').hidden=false;$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='N/A';$('#trash-count').textContent='N/A';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
+function renderAvailability(status){const missing=status.engine_ready===false;const scanRetry=Boolean(status.archive_scan_retry_count||status.archive_scan_retries?.length||status.archive_discovery_unavailable_count||Object.values(status.progress||{}).some(progress=>progress.phase==='blocked'));$('#retry-storage').hidden=!(missing||scanRetry);setText($('#retry-storage'),missing?'Retry connected storage':'Retry scan');$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){setText($('#sync-state'),'Waiting for this device storage');$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#state-dot').classList.remove('ready');$('#state-dot').replaceChildren(icon('attention'));$('#scan-progress').hidden=true;$('#pending-count').textContent='N/A';$('#pending-detail').hidden=false;$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='N/A';$('#trash-count').textContent='N/A';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
 $('#retry-storage').addEventListener('click',async event=>{try{const result=await action('sync.retry',{},event.target);if(!result.engine_ready)notice(result.message||'Storage is still unavailable.',true);await refresh();}catch{}});
 $('#pause-all').addEventListener('click',async event=>{try{await action(event.target.textContent.startsWith('Resume')?'sync.resume':'sync.pause',{},event.target);await refresh();}catch{}});
 $('#purge-expired').addEventListener('click',async event=>{try{await action('trash.purge',{expired_only:true},event.target);await refresh();}catch{}});
@@ -498,10 +504,51 @@ $('#join-network').addEventListener('submit',async event=>{event.preventDefault(
 $('#create-network-invite').addEventListener('click',async event=>{try{const result=await action('network.invite',{},event.target);$('#network-invite-code').value=result.code;$('#network-server-address').textContent=result.server_url;$('#network-invitation').hidden=false;}catch{}});
 $('#approve-network').addEventListener('submit',async event=>{event.preventDefault();try{const result=await action('network.approve',{auth_id:new FormData(event.target).get('auth_id').trim()},$('button',event.target));if(result.approved){event.target.reset();notice('Device registration approved. Return to that device and pair its folders.');}}catch{}});
 $('#copy-network-invite').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#network-invite-code').value);notice('Network invitation copied.');}catch{$('#network-invite-code').select();notice('Select and copy this network invitation.');}});
-$('#create-pairing').addEventListener('click',async event=>{try{const result=await action('pairing.create',{},event.target);$('#invite-code').value=result.code;$('#invitation').hidden=false;}catch{}});
-$('#join-pairing').addEventListener('submit',async event=>{event.preventDefault();try{const result=await action('pairing.import',{code:new FormData(event.target).get('code').trim()},$('button',event.target));$('#reply-code').value=result.reply;$('#reply').hidden=false;await refresh();}catch{}});
-$('#confirm-pairing').addEventListener('submit',async event=>{event.preventDefault();try{await action('pairing.confirm',{code:new FormData(event.target).get('code').trim()},$('button',event.target));event.target.reset();notice('Devices paired. Continue to choose or check your folders.');await refresh();if(guideMode&&guideStep===0)focusGuide();}catch{}});
-for(const [buttonId,codeId]of[['copy-invite','invite-code'],['copy-reply','reply-code']])$('#'+buttonId).addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#'+codeId).value);notice('Pairing code copied.');}catch{$('#'+codeId).select();notice('Select and copy this pairing code.');}});
+// Pairing data stays in these local controls. Sharing always passes only the
+// selected code, never location.href (which may contain a browser login ticket).
+function pairflowCode(text,kind){
+  const code=text.trim();
+  if(code.length>16000||!/^syncslop1:[A-Za-z0-9_-]+$/.test(code))throw Error('Paste a complete Syncslop pairing code, not a browser address.');
+  let value;
+  try{const raw=code.slice(10).replace(/-/g,'+').replace(/_/g,'/');value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(raw+'='.repeat((4-raw.length%4)%4)),c=>c.charCodeAt(0))));}catch{throw Error('This code is incomplete. Copy or share the complete code again.');}
+  if(!value||value.version!==1||!['invite','reply'].includes(value.kind)||!/^([a-f0-9]{32})$/.test(value.ticket)||typeof value.device_name!=='string'||value.device_name.length>64||/[\u0000-\u001f\u007f]/.test(value.device_name))throw Error('This is not a supported pairing code.');
+  if(kind&&value.kind!==kind)throw Error(kind==='invite'?'Paste an invitation here. Put replies under Reply from the other device.':'Paste the reply to your invitation here.');
+  if(!Number.isInteger(value.expires)||value.expires<=Date.now()/1000||value.expires>Date.now()/1000+901)throw Error('This code expired. Create a new invitation and exchange its new reply.');
+  return {...value,code};
+}
+function pairflowPreview(input,target,kind){
+  if(!input.value.trim()){target.textContent=kind==='invite'?'Only accept an invitation from the person and device you expect.':'Review the reply from the device you invited, then finish pairing here.';return;}
+  try{const value=pairflowCode(input.value,kind);target.textContent='Device name in this code: '+(value.device_name||'Other device')+'. Continue only if this is the person and device you expect.';}catch(error){target.textContent=error.message;}
+}
+for(const [formId,kind,reviewId,pasteId]of[['join-pairing','invite','invite-review','paste-pairing-invite'],['confirm-pairing','reply','reply-review','paste-pairing-reply']]){
+  const form=$('#'+formId),input=$('[name=code]',form),review=$('#'+reviewId);
+  input.addEventListener('input',()=>pairflowPreview(input,review,kind));
+  $('#'+pasteId).addEventListener('click',async()=>{
+    try{const text=await navigator.clipboard.readText();if(text.length>16000)throw Error('The copied text is too long for a pairing code.');input.value=text;pairflowPreview(input,review,kind);input.focus();}
+    catch(error){input.focus();notice(error.name==='Error'?error.message:'Use Paste in the code field. Your browser could not read the clipboard.',true);}
+  });
+}
+function pairflowShow(id,code){
+  const value=pairflowCode(code,id==='invite'?'invite':'reply');
+  $('#'+id+'-code').value=value.code;
+  $('#'+id+'-expiry').textContent='Private code · expires at '+new Date(value.expires*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'. Share only with the device you want to pair.';
+  $('#'+(id==='invite'?'invitation':'reply')).hidden=false;
+  $('#share-'+id).hidden=typeof navigator.share!=='function';
+}
+$('#create-pairing').addEventListener('click',async event=>{try{pairflowShow('invite',(await action('pairing.create',{},event.target)).code);}catch(error){notice(error.message,true);}});
+$('#join-pairing').addEventListener('submit',async event=>{event.preventDefault();try{const {code}=pairflowCode(new FormData(event.target).get('code'),'invite');const result=await action('pairing.import',{code},$('[type=submit]',event.target));pairflowShow('reply',result.reply);event.target.reset();pairflowPreview($('[name=code]',event.target),$('#invite-review'),'invite');notice('Reply ready. Return it to the first device for confirmation.');await refresh();}catch(error){notice(error.message,true);}});
+$('#confirm-pairing').addEventListener('submit',async event=>{event.preventDefault();try{const {code}=pairflowCode(new FormData(event.target).get('code'),'reply');await action('pairing.confirm',{code},$('[type=submit]',event.target));event.target.reset();$('#invite-code').value='';$('#invitation').hidden=true;pairflowPreview($('[name=code]',event.target),$('#reply-review'),'reply');notice('Devices paired. Continue to choose or check your folders.');await refresh();if(guideMode&&guideStep===0)focusGuide();}catch(error){notice(error.message,true);}});
+for(const id of ['invite','reply']){
+  $('#copy-'+id).addEventListener('click',async()=>{
+    try{const {code}=pairflowCode($('#'+id+'-code').value);try{await navigator.clipboard.writeText(code);notice('Pairing code copied.');}catch{$('#'+id+'-code').select();notice('Select and copy this pairing code.');}}
+    catch(error){notice(error.message,true);}
+  });
+  $('#share-'+id).addEventListener('click',async()=>{
+    try{const {code}=pairflowCode($('#'+id+'-code').value);await navigator.share({text:code});}
+    catch(error){if(error.name!=='AbortError')notice('Sharing is unavailable. Use Copy '+(id==='invite'?'invitation':'reply')+'.',true);}
+  });
+}
+window.addEventListener('pagehide',()=>{for(const selector of ['#invite-code','#reply-code','#join-pairing [name=code]','#confirm-pairing [name=code]'])$(selector).value='';$('#invitation').hidden=true;$('#reply').hidden=true;});
 function showUpdate(result,args={}){const root=$('#update-status');root.replaceChildren(node('p',result.message||'Selected release verified.'));if(result.available)root.append(button('Install verified update',async b=>{await action('updates.install',args,b);notice('Installing update. Reopen Syncslop after its startup check.');}));}
 $('#check-updates').addEventListener('click',async event=>{try{showUpdate(await action('updates.check',{},event.target));}catch{}});
 $('#update-channel').addEventListener('submit',async event=>{event.preventDefault();try{const args={channel_url:new FormData(event.target).get('url')};showUpdate(await action('updates.check',args,$('button',event.target)),args);}catch{}});

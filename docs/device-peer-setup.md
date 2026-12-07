@@ -29,14 +29,33 @@ To choose an empty destination during the first install, pass
 `--data-root /absolute/path/Syncslop`. The selected destination must be writable.
 Rerunning the installer retains the saved destination and identity.
 
+To hide the data directory on a **new Linux installation**, run:
+
+```sh
+./install-peer.sh --hidden-data
+```
+
+This uses `~/.Syncslop` for files, bridge objects, and trash. Show hidden files
+in your file manager to open it (usually **Ctrl+H**). The default remains
+`~/Syncslop`. Choose either `--hidden-data` or `--data-root`, not both.
+The option does not rename or move an existing installation's data. On rerun,
+the saved destination stays in use. A populated hidden folder is refused for
+a new installation so an existing worker's files are not adopted.
+
 ## Install on Windows
 
 1. Obtain the reviewed x64 Windows release kit and verify its signed metadata
    with the external release public key.
 2. Extract the entire ZIP into a new folder.
 3. Open `Install-Syncslop.cmd`. Keep its companion files in the extracted folder.
-4. Choose how to use this laptop, then select a storage folder. For phone backups, choose **Receive and keep backups from my phone**. The laptop starts with an empty list of source folders.
-5. Open the local setup page after installation, choose a network, and pair the other device.
+4. Choose how to use this laptop, then select a storage folder. For phone backups, choose **Keep backups from my phone on this laptop**. The laptop starts with an empty list of source folders.
+5. Review the role, storage, and login-startup setting before installing.
+6. Open **Syncslop** from its desktop shortcut, choose a network, and pair the other device.
+
+The extracted kit includes `README-Windows.md` with the same steps and
+[installation without prompts](windows-install.md#install-without-prompts).
+If setup stops, its reason stays visible. Running setup again keeps an existing
+installation's saved folders, pairing, and settings.
 
 The kit includes the pinned embedded Python runtime and its pinned TLS
 dependencies. Installation creates a private per-user application, a desktop

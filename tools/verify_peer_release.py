@@ -34,6 +34,7 @@ WINDOWS_SOURCES = {
     "peer_windows_launcher.py": "desktop/peer_windows_launcher.py",
     "peer_windows_vendor.py": "desktop/peer_windows_vendor.py",
     "install-windows.ps1": "install-windows.ps1",
+    "README-Windows.md": "docs/windows-install.md",
 }
 MAX_KIT = 128 * 1024 * 1024
 
@@ -109,14 +110,36 @@ def core_proof(installer, source, bundle, metadata, public_key):
 
 
 def bootstrap_sources():
-    command = b'@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Install-Syncslop.ps1"\r\n'
-    script = ("$ErrorActionPreference = 'Stop'\n"
+    command = (b'@echo off\r\nsetlocal\r\n'
+               b'powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0Install-Syncslop.ps1" %*\r\n'
+               b'set "syncslop_exit=%ERRORLEVEL%"\r\n'
+               b'exit /b %syncslop_exit%\r\n')
+    script = ("[CmdletBinding()]\n"
+              "param(\n"
+              "    [string]$InstallDir, [string]$SyncslopRoot, [string]$CollectionRoot,\n"
+              "    [ValidateSet('Sync', 'ReceiveVault', 'SendDirect')][string]$SetupMode,\n"
+              "    [string]$PythonExe, [string]$ShortcutRoot,\n"
+              "    [switch]$NonInteractive, [switch]$NoStartup, [switch]$NoDesktopShortcut\n"
+              ")\n"
+              "$ErrorActionPreference = 'Stop'\n"
+              "try {\n"
+              "if ($env:OS -ne 'Windows_NT') { throw 'Run this installer on Windows after extracting the entire ZIP.' }\n"
               "if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { throw 'This release kit supports x64 Windows. Native ARM64 TLS is not included.' }\n"
-              "$install = Join-Path $env:LOCALAPPDATA 'Syncslop'\n"
               "$archive = Join-Path $PSScriptRoot 'runtime/" + EMBEDDED_NAME + "'\n"
               "if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '" + EMBEDDED_SHA256 + "') { throw 'Embedded runtime digest mismatch' }\n"
-              "& (Join-Path $PSScriptRoot 'install-windows.ps1') -SourceDir $PSScriptRoot -InstallDir $install -EmbeddedArchive $archive\n"
-              "if ($LASTEXITCODE -ne 0) { throw 'Syncslop installation did not finish' }\n")
+              "& (Join-Path $PSScriptRoot 'install-windows.ps1') -SourceDir $PSScriptRoot -EmbeddedArchive $archive @PSBoundParameters\n"
+              "if ($LASTEXITCODE -ne 0) { throw 'Syncslop installation did not finish' }\n"
+              "} catch {\n"
+              "Write-Host ('Syncslop setup stopped: ' + $_.Exception.Message)\n"
+              "if (-not $NonInteractive) {\n"
+              "    Add-Type -AssemblyName System.Windows.Forms\n"
+              "    [void][System.Windows.Forms.MessageBox]::Show(\n"
+              "        ($_.Exception.Message + \"`r`n`r`nKeep all files together in the extracted folder and run Install-Syncslop.cmd again. If Syncslop was already configured, its saved folders and pairing are kept.\"),\n"
+              "        'Syncslop setup stopped', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)\n"
+              "}\n"
+              "exit 1\n"
+              "}\n"
+              "exit 0\n")
     return {"Install-Syncslop.cmd": command, "Install-Syncslop.ps1": script.encode()}
 
 
