@@ -41,8 +41,7 @@ final class NativeUi {
         return states;
     }
 
-    static Drawable icon(MainActivity activity, String name, int tint, int size) {
-        int id = activity.getResources().getIdentifier(name, "drawable", activity.getPackageName());
+    static Drawable icon(MainActivity activity, int id, int tint, int size) {
         Drawable icon = activity.getDrawable(id).mutate();
         icon.setTint(tint);
         int px = Math.round(size * activity.getResources().getDisplayMetrics().density);
@@ -79,16 +78,16 @@ final class NativeUi {
         field.setLayoutParams(layout);
     }
 
-    static String actionIcon(int label) {
+    static int actionIcon(int label) {
         switch (label) {
-            case R.string.language: return "language_outline";
-            case R.string.shared_clipboard: return "clipboard_toolbar";
-            case R.string.choose_setup_data: return "tab_folders";
+            case R.string.language: return R.drawable.language_outline;
+            case R.string.shared_clipboard: return R.drawable.clipboard_toolbar;
+            case R.string.choose_setup_data: return R.drawable.tab_folders;
             case R.string.devices:
-            case R.string.check_device_status: return "tab_devices";
+            case R.string.check_device_status: return R.drawable.tab_devices;
             case R.string.appearance:
             case R.string.theme:
-            case R.string.accent_color: return "appearance_outline";
+            case R.string.accent_color: return R.drawable.appearance_outline;
             case R.string.updates:
             case R.string.app_version:
             case R.string.check_signed_update:
@@ -96,21 +95,21 @@ final class NativeUi {
             case R.string.restore_previous_release:
             case R.string.open_releases:
             case R.string.check_app_updates:
-            case R.string.check_bundled_engine: return "update_outline";
+            case R.string.check_bundled_engine: return R.drawable.update_outline;
             case R.string.connectivity:
             case R.string.private_server:
             case R.string.repair_termux:
             case R.string.connect_phone:
-            case R.string.enable_termux_reporting: return "link_outline";
+            case R.string.enable_termux_reporting: return R.drawable.link_outline;
             case R.string.stop_sync:
-            case R.string.stop_reporting: return "stop_outline";
+            case R.string.stop_reporting: return R.drawable.stop_outline;
             case R.string.start_sync:
-            case R.string.start_reporting: return "play_outline";
+            case R.string.start_reporting: return R.drawable.play_outline;
             case R.string.about:
             case R.string.diagnostics:
             case R.string.sync_diagnostics:
-            case R.string.license_and_notices: return "info_outline";
-            default: return "sync_mark";
+            case R.string.license_and_notices: return R.drawable.info_outline;
+            default: return R.drawable.sync_mark;
         }
     }
 

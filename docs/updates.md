@@ -2,7 +2,7 @@
 
 Download Android and Windows builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
-## Android 0.4.6.6
+## Android 0.4.6.7
 
 - [Download the signed APK](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk).
 - Add `https://github.com/eldiegoveliz/syncslop` as the GitHub source in Obtainium.
@@ -46,7 +46,7 @@ scripts for all devices. `syncslop-agent.zip`, `syncslop-web.zip`, and
 
 The Windows ZIP bootstraps a new installation. To update an existing signed
 Windows installation, open its local page, choose **Updates**, and upload
-the portable engine metadata followed by its matching ZIP. In 0.4.6.6 these are `syncslop-peer.json` and `syncslop-peer.zip`.
+the portable engine metadata followed by its matching ZIP. For this release these are `syncslop-peer.json` and `syncslop-peer.zip`.
 This portable engine update uses the existing Windows runtime and trust pin.
 Rerunning the original bootstrap keeps the active signed release in place.
 

@@ -70,9 +70,9 @@ final class PeerScreen {
         LinearLayout navigation = new LinearLayout(activity);
         navigation.setGravity(Gravity.CENTER_VERTICAL);
         if (!isRoot(screen)) {
-            Button back = actionRow(activity, activity.backLabel(), "", "nav_back", activity::goBack);
+            Button back = actionRow(activity, activity.backLabel(), "", R.drawable.nav_back, activity::goBack);
             back.setTextColor(colors.accent);
-            back.setCompoundDrawablesRelative(NativeUi.icon(activity, "nav_back", colors.accent, 20), null, null, null);
+            back.setCompoundDrawablesRelative(NativeUi.icon(activity, R.drawable.nav_back, colors.accent, 20), null, null, null);
             back.setPadding(0, dp(6), dp(12), dp(6));
             navigation.addView(back, new LinearLayout.LayoutParams(-2, -2));
         }
@@ -199,7 +199,7 @@ final class PeerScreen {
         return actionRow(activity, activity.getString(label), detail, NativeUi.actionIcon(label), action);
     }
 
-    private static Button actionRow(MainActivity activity, String label, String detail, String icon, Runnable action) {
+    private static Button actionRow(MainActivity activity, String label, String detail, int icon, Runnable action) {
         Button row = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         row.setAllCaps(false);
         row.setTextSize(16);
@@ -212,7 +212,7 @@ final class PeerScreen {
         row.setPadding(dp(activity, 4), dp(activity, 10), dp(activity, 4), dp(activity, 10));
         row.setCompoundDrawablePadding(dp(activity, 12));
         row.setCompoundDrawablesRelative(NativeUi.icon(activity, icon, activity.appearance.accent, 22),
-                null, NativeUi.icon(activity, "nav_forward", activity.appearance.muted, 16), null);
+                null, NativeUi.icon(activity, R.drawable.nav_forward, activity.appearance.muted, 16), null);
         row.setBackground(NativeUi.feedback(activity, null, 18));
         row.setStateListAnimator(null);
         row.setOnClickListener(v -> action.run());
@@ -229,8 +229,7 @@ final class PeerScreen {
         return copy;
     }
 
-    private static Drawable icon(MainActivity activity, String name, int color) {
-        int resource = activity.getResources().getIdentifier(name, "drawable", activity.getPackageName());
+    private static Drawable icon(MainActivity activity, int resource, int color) {
         Drawable drawable = activity.getDrawable(resource).mutate();
         drawable.setTint(color);
         return drawable;
@@ -264,10 +263,10 @@ final class PeerScreen {
             setBackgroundColor(colors.surface);
             strip = new LinearLayout(activity);
             addView(strip, new FrameLayout.LayoutParams(-1, -2));
-            addTab(0, "tab_overview");
-            addTab(1, "tab_folders");
-            addTab(2, "tab_devices");
-            addTab(3, "settings_gear");
+            addTab(0, R.drawable.tab_overview);
+            addTab(1, R.drawable.tab_folders);
+            addTab(2, R.drawable.tab_devices);
+            addTab(3, R.drawable.settings_gear);
         }
 
         void reserveSpace(LinearLayout content) {
@@ -286,7 +285,7 @@ final class PeerScreen {
             updateContentSpace();
         }
 
-        private void addTab(int index, String iconName) {
+        private void addTab(int index, int iconId) {
             String destination = destinations[index];
             String title = activity.getString(screenTitle(destination));
             LinearLayout tab = column(activity);
@@ -309,7 +308,7 @@ final class PeerScreen {
             tabs[index] = tab;
 
             ImageView image = new ImageView(activity);
-            image.setImageDrawable(icon(activity, iconName, activity.appearance.muted));
+            image.setImageDrawable(icon(activity, iconId, activity.appearance.muted));
             image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             FrameLayout indicator = new FrameLayout(activity);
@@ -349,12 +348,6 @@ final class PeerScreen {
                 activity.chooseMode(group.getCheckedRadioButtonId() == vault.getId() ? "vault" : "sync"));
         NativeUi.primary(activity, primary);
         add(content, primary, 24);
-        setupSteps = text(activity.getString(R.string.setupguide_steps), 14, colors.muted, false);
-        add(content, setupSteps, 20);
-        setupOpen = actionRow(activity, R.string.setupguide_open_termux, "", () -> SetupGuide.openTermux(activity));
-        add(content, setupOpen, 12);
-        setupHelp = actionRow(activity, R.string.setupguide_help, "", () -> SetupGuide.recovery(activity));
-        add(content, setupHelp, 4);
         group.setOnCheckedChangeListener((choices, id) -> enabled(primary, id != -1));
         String saved = prefs.getString("peer_setup_mode", "");
         if ("vault".equals(saved)) group.check(vault.getId());
@@ -384,7 +377,7 @@ final class PeerScreen {
 
     private void install() {
         ImageView phone = new ImageView(activity);
-        phone.setImageDrawable(icon(activity, "phone_outline", colors.accent));
+        phone.setImageDrawable(icon(activity, R.drawable.phone_outline, colors.accent));
         phone.setPadding(0, 0, 0, 0);
         phone.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams phoneSize = new LinearLayout.LayoutParams(dp(36), dp(36));
@@ -396,9 +389,15 @@ final class PeerScreen {
         note = text("", 14, colors.muted, false);
         note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(content, note, 8);
-        primary = actionRow(activity, "", "", "sync_mark", activity::beginSetup);
+        primary = actionRow(activity, "", "", R.drawable.sync_mark, activity::beginSetup);
         NativeUi.primary(activity, primary);
         add(content, primary, 24);
+        setupSteps = text(activity.getString(R.string.setupguide_steps), 14, colors.muted, false);
+        add(content, setupSteps, 20);
+        setupOpen = actionRow(activity, R.string.setupguide_open_termux, "", () -> SetupGuide.openTermux(activity));
+        add(content, setupOpen, 12);
+        setupHelp = actionRow(activity, R.string.setupguide_help, "", () -> SetupGuide.recovery(activity));
+        add(content, setupHelp, 4);
     }
 
     private static void enabled(Button button, boolean enabled) {
@@ -450,18 +449,18 @@ final class PeerScreen {
         add(rows, item, 0);
     }
 
-    private void entry(String title, String subtitle, String iconName, Runnable action) {
-        Button row = actionRow(activity, title, subtitle, iconName, action);
-        row.setCompoundDrawablesRelative(NativeUi.icon(activity, iconName, colors.muted, 22), null,
-                NativeUi.icon(activity, "nav_forward", colors.muted, 16), null);
+    private void entry(String title, String subtitle, int iconId, Runnable action) {
+        Button row = actionRow(activity, title, subtitle, iconId, action);
+        row.setCompoundDrawablesRelative(NativeUi.icon(activity, iconId, colors.muted, 22), null,
+                NativeUi.icon(activity, R.drawable.nav_forward, colors.muted, 16), null);
         add(rows, row, 0);
     }
 
-    private void empty(String title, String explanation, String iconName) {
+    private void empty(String title, String explanation, int iconId) {
         LinearLayout empty = column(activity);
         empty.setPadding(0, dp(12), 0, dp(12));
         ImageView image = new ImageView(activity);
-        image.setImageDrawable(icon(activity, iconName, colors.accent));
+        image.setImageDrawable(icon(activity, iconId, colors.accent));
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         empty.addView(image, new LinearLayout.LayoutParams(dp(32), dp(32)));
         add(empty, text(title, 21, colors.ink, true), 20);
@@ -488,7 +487,7 @@ final class PeerScreen {
                 if (folder.has("issue")) subtitle += "\n" + folder.optString("issue");
                 else if (folder.optInt("retries") > 0) subtitle += "\n" + activity.getString(R.string.scan_retry_count, folder.optInt("retries"));
             }
-            entry(name, subtitle, "tab_folders",
+            entry(name, subtitle, R.drawable.tab_folders,
                     () -> activity.openDetail(true, folder.optString("id", folder.optString("name")), name, existing));
         }
     }
@@ -498,7 +497,7 @@ final class PeerScreen {
             JSONObject device = devices.optJSONObject(i);
             if (device == null) continue;
             String name = nameOf(device, activity.getString(R.string.device));
-            entry(name, ready ? AppText.status(activity, device.optString("state")) : activity.getString(R.string.status_unavailable), "tab_devices",
+            entry(name, ready ? AppText.status(activity, device.optString("state")) : activity.getString(R.string.status_unavailable), R.drawable.tab_devices,
                     () -> activity.openDetail(false, device.optString("id", device.optString("name")), name, existing));
         }
     }
@@ -514,7 +513,7 @@ final class PeerScreen {
     private void detailPage(JSONArray list, boolean known, boolean folderPage) {
         JSONObject item = detailRow(list);
         if (item == null || !known) {
-            empty(activity.getString(R.string.waiting_for_status), activity.getString(R.string.pull_to_check_phone), folderPage ? "tab_folders" : "tab_devices");
+            empty(activity.getString(R.string.waiting_for_status), activity.getString(R.string.pull_to_check_phone), folderPage ? R.drawable.tab_folders : R.drawable.tab_devices);
             return;
         }
         title.setText(nameOf(item, activity.getString(folderPage ? R.string.folder : R.string.device)));
@@ -673,9 +672,9 @@ final class PeerScreen {
         }
         if ("home".equals(screen)) {
             if (installed && (data.optBoolean("review_changes") || "Review changes".equals(data.optString("title"))))
-                entry(activity.getString(R.string.review_file_changes), "", "folder_outline", activity::reviewPeerChanges);
+                entry(activity.getString(R.string.review_file_changes), "", R.drawable.tab_folders, activity::reviewPeerChanges);
             if (existing != null)
-                entry(activity.getString(R.string.review_dashboard_changes), "", "folder_outline", activity::openDashboard);
+                entry(activity.getString(R.string.review_dashboard_changes), "", R.drawable.tab_folders, activity::openDashboard);
             if (known && data.has("issue")) {
                 fact(activity.getString(R.string.scan_error), data.optString("issue"));
                 fact(activity.getString(R.string.scan_next_step), AppText.scanHint(activity, data.optString("issue")));
@@ -692,16 +691,16 @@ final class PeerScreen {
                 folderRows(existingFolders, true, existingReady);
                 folderRows(folders, false, known);
                 if (directCount > 3 || existingCount > 3)
-                    entry(activity.getString(R.string.all_folders), "", "tab_folders", () -> activity.showPeerScreen("folders"));
+                    entry(activity.getString(R.string.all_folders), "", R.drawable.tab_folders, () -> activity.showPeerScreen("folders"));
             } else if (existing != null || installed) {
-                entry(activity.getString(R.string.folders), "", "tab_folders", () -> activity.showPeerScreen("folders"));
+                entry(activity.getString(R.string.folders), "", R.drawable.tab_folders, () -> activity.showPeerScreen("folders"));
             }
             boolean hasDevices = (existingDevices != null && existingDevices.length() != 0)
                     || (devices != null && devices.length() != 0);
             if (hasDevices) section(activity.getString(R.string.devices));
             if (existingDevices != null && existingDevices.length() != 0) deviceRows(existingDevices, true, existingReady);
             if (devices != null && devices.length() != 0) deviceRows(devices, false, known);
-            entry(activity.getString(R.string.file_activity), "", "activity_outline", () -> activity.showPeerScreen("analytics"));
+            entry(activity.getString(R.string.file_activity), "", R.drawable.activity_outline, () -> activity.showPeerScreen("analytics"));
             if (installed && (storage || stopped) && existing != null) section(activity.getString(R.string.sync_between_devices));
         } else if ("folders".equals(screen)) {
             if (existing != null) {
@@ -713,7 +712,7 @@ final class PeerScreen {
             if ((known || !installed) && (folders == null || folders.length() == 0)
                     && (existingFolders == null || existingFolders.length() == 0) && existing == null)
                 empty(activity.getString(R.string.no_folders), installed ? activity.getString(R.string.choose_folder_to_share)
-                        : activity.getString(R.string.setup_to_share_folders), "tab_folders");
+                        : activity.getString(R.string.setup_to_share_folders), R.drawable.tab_folders);
         } else if ("devices".equals(screen)) {
             if (existingDevices != null && existingDevices.length() != 0) deviceRows(existingDevices, true, existingReady);
             if (existing != null && devices != null && devices.length() > 0) section(activity.getString(R.string.sync_between_devices));
@@ -721,7 +720,7 @@ final class PeerScreen {
             if ((known || !installed) && (devices == null || devices.length() == 0)
                     && (existingDevices == null || existingDevices.length() == 0))
                 empty(activity.getString(R.string.no_devices), installed ? activity.getString(R.string.connect_to_share)
-                        : activity.getString(R.string.setup_then_connect), "tab_devices");
+                        : activity.getString(R.string.setup_then_connect), R.drawable.tab_devices);
         }
 
         if (!installed) {
@@ -801,8 +800,8 @@ final class PeerScreen {
             }
             label(headline, AppText.status(activity, status));
             label(detail, AppText.status(activity, explanation));
-            String symbol = "ready".equals(tone) ? "status_check"
-                    : "attention".equals(tone) || "error".equals(tone) ? "status_attention" : "sync_mark";
+            int symbol = "ready".equals(tone) ? R.drawable.status_check
+                    : "attention".equals(tone) || "error".equals(tone) ? R.drawable.status_attention : R.drawable.sync_mark;
             statusIcon.setImageDrawable(icon(activity, symbol, colors.status(tone)));
         }
         String checkedAt = checked == 0 ? "" : activity.getString(R.string.checked_at, DateFormat.getTimeFormat(activity).format(new Date(checked)));
