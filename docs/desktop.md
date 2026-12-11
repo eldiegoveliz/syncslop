@@ -1,26 +1,34 @@
 # Syncslop desktop preview
 
-The Windows 10 x64 and Arch Linux kits run the actual standalone peer with the
-shared Syncslop dashboard. Edge, Chrome, or Chromium opens it in a separate app
-window. With other browsers, the dashboard opens in a normal browser window.
-Closing the window keeps syncing; use **Stop Syncslop** to stop the peer.
-No server deployment is needed.
+The app opens its own window using WebView2 on Windows and WebKitGTK on Linux.
+Closing the window keeps syncing. Use **Stop Syncslop** to stop the peer.
+
+## Review deletions
+
+Use **Recover** for deletions on this device. If you use the private server,
+choose **Review server deletions** on Home. Existing Linux reporter pairing
+is reused. To connect a different server, open **Devices → Private server**
+and enter its address and a fresh laptop setup code.
+
+Check the paths and destination devices on every page. Approve only if all
+items should be removed. An approval applies to that exact plan. Sync checks
+the files again and waits for both agents to confirm trash support. If the
+plan changed or the connection dropped, refresh and check its current state.
 
 These are unsigned, locally built preview kits. They establish no release update
-trust. The `0.4.6.2` filename identifies this UI preview; the shared engine's
+trust. The `0.4.6.8` filename identifies this UI preview; the shared engine's
 release identity comes from the integrated source, not this package label.
 
 ## Windows 10 x64
 
-1. Extract the whole `syncslop-0.4.6.2-windows-x64.zip` archive.
+1. Extract the whole `syncslop-0.4.6.8-windows-x64.zip` archive.
 2. Double-click **Install Syncslop.cmd**. No administrator access is needed.
 3. Reopen **Syncslop** from the desktop or Start menu. Pair a device and choose
    folders in the dashboard.
 
 The kit contains official CPython 3.13.16 embedded x64 and pinned TLS wheels;
 installation works offline. It installs into `%LOCALAPPDATA%\SyncslopDesktop`.
-Files use `%USERPROFILE%\Syncslop Desktop\files`. A separate private browser
-profile keeps the app window independent of your ordinary browsing session.
+Files use `%USERPROFILE%\Syncslop Desktop\files`. The desktop window needs the Microsoft Edge WebView2 Runtime. It uses a dedicated profile.
 
 Optional login startup and alternate locations, from PowerShell in the extracted
 **Syncslop Desktop** directory:
@@ -41,10 +49,10 @@ MSI, store registration, 32-bit, or ARM64 build is supplied.
 Install dependencies with your normal package manager:
 
 ```sh
-sudo pacman -S --needed python openssl chromium
+sudo pacman -S --needed python openssl python-gobject webkit2gtk-4.1
 ```
 
-Extract `syncslop-0.4.6.2-arch-linux.tar.gz`, open its **Syncslop Desktop**
+Extract `syncslop-0.4.6.8-arch-linux.tar.gz`, open its **Syncslop Desktop**
 directory, then run:
 
 ```sh
@@ -74,8 +82,7 @@ Rerunning setup retains the saved data location, even with `--hidden-data`.
 It never renames or moves existing data, and a new installation refuses a
 populated hidden folder.
 
-OpenSSL provides local TLS identities. Chromium is optional when a default browser
-is available. This is an architecture-independent Python source kit with a
+OpenSSL provides local TLS identities. The app window needs WebKitGTK 4.1 and Python GObject. This is an architecture-independent Python source kit with a
 per-user installer, not a pacman package or a bundled Linux interpreter.
 
 For alternate locations or a headless installation:

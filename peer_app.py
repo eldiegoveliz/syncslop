@@ -1,7 +1,7 @@
 """Offline local controls and a single-owner device peer runtime.
 
 Start: python -m peer_app --config PRIVATE_CONFIG start
-The installed launcher opens a private browser session without printing keys.
+The installed launcher opens private app controls without printing keys.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-import webbrowser
+import subprocess
 
 MAX_BODY = 64 * 1024
 HERE = Path(__file__).resolve().parent
@@ -36,6 +36,7 @@ ACTIONS = {'sync.pause', 'sync.resume', 'trash.restore', 'trash.purge',
 ACTIONS.update({'updates.check', 'updates.install', 'updates.stage'})
 ACTIONS.update({'sync.retry', 'folders.add'})
 ACTIONS.update({'archive.restore', 'archive.purge', 'archive.verify'})
+
 
 
 def encoded(value):
@@ -89,6 +90,63 @@ def _token(config):
     if len(value) != 64:
         raise ValueError('Local control identity is damaged')
     return value
+
+
+def gtk_window(url):
+    """Show a single, ephemeral WebKit view without an external navigation handler."""
+    import urllib.parse
+    try:
+        import gi
+        gi.require_version('Gtk', '3.0')
+        gi.require_version('WebKit2', '4.1')
+        from gi.repository import Gtk, WebKit2, GLib
+    except (ImportError, ValueError) as error:
+        raise RuntimeError('Install Python GObject and WebKitGTK 4.1 to open Syncslop.') from error
+    GLib.set_application_name('Syncslop')
+    origin = urllib.parse.urlsplit(url)
+    def decide(view, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            decision.ignore()
+            return True
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            target = urllib.parse.urlsplit(decision.get_navigation_action().get_request().get_uri())
+            if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
+                decision.ignore()
+                return True
+        return False
+    window = Gtk.Window(title='Syncslop')
+    window.set_default_size(1060, 760)
+    view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+    view.connect('decide-policy', decide)
+    view.connect('permission-request', lambda _, request: (request.deny(), True)[1])
+    view.get_context().connect('download-started', lambda _, download: download.cancel())
+    window.connect('destroy', Gtk.main_quit)
+    window.add(view)
+    window.show_all()
+    view.load_uri(url)
+    Gtk.main()
+
+
+def open_app_window(url, root):
+    """Pass the ticket over a pipe. No default browser or external URL handler."""
+    if os.name == 'nt':
+        host = Path(root) / 'webview' / 'window.ps1'
+        if not host.is_file():
+            raise ValueError('Install the Windows desktop kit to open Syncslop controls.')
+        command = [str(Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+                   '-NoProfile', '-STA', '-NonInteractive', '-File', str(host)]
+    else:
+        command = [sys.executable, '-B', str(HERE / 'peer_app.py'), '--window']
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=os.name != 'nt',
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    process.stdin.write((url + '\n').encode('ascii'))
+    process.stdin.close()
+    try:
+        if process.wait(timeout=0.5):
+            raise ValueError('Cannot open the app window. Check the installed WebView runtime.')
+    except subprocess.TimeoutExpired:
+        pass
+    return 'app-window'
 
 
 class CommandJournal:
@@ -187,6 +245,8 @@ class PeerApplication:
         self.backend_error = None
         self.last_backend_attempt = 0
         self.control = _token(self.config)
+        from peer_setup import CoordinatorClient
+        self.coordinator = CoordinatorClient(self.config)
         self.stop = threading.Event()
         self.journal = CommandJournal(self.private)
         self.tickets = {}
@@ -368,12 +428,19 @@ class PeerApplication:
                     import urllib.parse
                     try:
                         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                        offset = int(query.get('offset', ['0'])[0])
-                        if not 0 <= offset <= 10000000:
-                            raise ValueError('Invalid recovery page')
                         value = application.status()
-                        if offset:
-                            value['trash'] = application.engine.list_trash(limit=100, offset=offset) if application.engine else []
+                        engine = application.engine
+                        for key, field in (('offset','trash'), ('conflicts','conflicts'), ('holds','held_deletions')):
+                            offset = int(query.get(key, ['0'])[0])
+                            if not 0 <= offset <= 10000000:
+                                raise ValueError('Invalid recovery page')
+                            if offset and engine:
+                                if key == 'holds':
+                                    value[field] = engine.held_page(offset=offset)
+                                elif key == 'conflicts':
+                                    value[field] = engine.list_conflicts(offset=offset)
+                                else:
+                                    value[field] = engine.list_trash(offset=offset)
                         return self._reply(200, value)
                     except (ValueError, TypeError):
                         return self._reply(400, {'error': 'Invalid recovery page'})
@@ -435,6 +502,28 @@ class PeerApplication:
                         return self._reply(200, {'idle': application.drain_for_update()})
                     if self.path == '/api/ticket' and direct:
                         return self._reply(200, {'url': application.browser_url()})
+                    if self.path in ('/api/coordinator/deletions/list', '/api/coordinator/deletions/review',
+                                      '/api/coordinator/deletions/approve'):
+                        # Never persist a review or replay an approval after restart.
+                        try:
+                            return self._reply(200, application.coordinator.execute(
+                                self.path.removeprefix('/api/').replace('/', '.'), value))
+                        except ValueError as error:
+                            return self._reply(400, {'message': str(error)})
+                    if self.path in ('/api/coordinator/pair', '/api/coordinator/open'):
+                        # Pairing codes and one-use web tickets must never enter
+                        # the durable job journal or public runtime snapshots.
+                        try:
+                            if self.path.endswith('/pair'):
+                                result = application.coordinator.pair(value)
+                                application.refresh_status()
+                            else:
+                                if value:
+                                    raise ValueError('Invalid server tools request')
+                                result = application.coordinator.open_tools(application.dashboard_url)
+                            return self._reply(200, result)
+                        except ValueError as error:
+                            return self._reply(400, {'message': str(error)})
                     if self.path != '/api/actions' or value.get('action') not in ACTIONS or not isinstance(value.get('args', {}), dict):
                         return self._reply(400, {'error': 'Unknown local control'})
                     identifier = value.get('id', uuid.uuid4().hex)
@@ -482,6 +571,7 @@ class PeerApplication:
         value.update(self.health())
         value.update({'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None,
             'native_folder_add': True,
+            'coordinator': self.coordinator.public(),
             'device_name': self.config.get('device_name') or __import__('socket').gethostname(),
             'syncslop_root': self.config['syncslop_root'],
             'collections': [{**{k: v for k, v in collection.items() if k in ('id', 'root', 'excludes', 'archive_targets')},
@@ -809,6 +899,12 @@ def current_status(config_file, config):
 
 
 def main(argv=None):
+    if argv is None and sys.argv[1:] == ['--window']:
+        url = sys.stdin.readline(4096).strip()
+        if not re.fullmatch(r'http://127[.]0[.]0[.]1:[0-9]{1,5}/#ticket=[0-9a-f]{64}', url):
+            raise ValueError('Invalid local Syncslop window')
+        gtk_window(url)
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('action', choices=('run', 'start', 'stop', 'status'))
@@ -859,7 +955,7 @@ def main(argv=None):
                 raise RuntimeError('Syncslop did not become ready; its private startup log is retained')
         if config.get('open_browser', True):
             runtime = json.loads((private / 'runtime.json').read_text())
-            webbrowser.open(local_request(config, runtime, '/api/ticket', {})['url'])
+            open_app_window(local_request(config, runtime, '/api/ticket', {})['url'], private.parent)
         print(json.dumps(current))
         return 0
 

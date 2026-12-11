@@ -12,6 +12,10 @@ from pathlib import Path
 import re
 import secrets
 import socket
+import stat
+import threading
+import urllib.error
+import urllib.request
 import time
 import urllib.parse
 
@@ -334,3 +338,213 @@ class SetupController:
         if action == 'settings.save':
             return self.settings(args)
         raise ValueError('Unknown setup control')
+
+
+# Private server pairing and review share the existing signed setup module.
+class CoordinatorError(ValueError):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        raise CoordinatorError('The server redirected this request. Check its address before reconnecting.')
+
+
+def server_address(value):
+    if not isinstance(value, str) or len(value) > 2048 or any(ord(c) <= 32 for c in value):
+        raise CoordinatorError('Enter the private server address, including http:// or https://.')
+    try:
+        url = urllib.parse.urlsplit(value)
+        port = url.port
+        if (url.scheme not in ('http', 'https') or not url.hostname or url.username is not None
+                or url.password is not None or url.path not in ('', '/') or url.query or url.fragment):
+            raise ValueError()
+    except ValueError:
+        raise CoordinatorError('Use the server address without a path, login, or query.') from None
+    return urllib.parse.urlunsplit((url.scheme, url.netloc, '', '', ''))
+
+
+def private_http(server):
+    """HTTP credentials are allowed only on the existing private network."""
+    url = urllib.parse.urlsplit(server)
+    if url.scheme != 'http':
+        return
+    try:
+        addresses = {ipaddress.ip_address(item[4][0]) for item in
+                     socket.getaddrinfo(url.hostname, url.port or 80, type=socket.SOCK_STREAM)}
+    except (OSError, ValueError):
+        raise CoordinatorError('Cannot reach the server. Connect to its private network and retry.') from None
+    if not addresses or any(not ((address.is_private or address.is_loopback
+            or address in ipaddress.ip_network('100.64.0.0/10'))
+            and not (address.is_unspecified or address.is_multicast or address.is_reserved))
+            for address in addresses):
+        raise CoordinatorError('Use HTTPS for a public server, or connect through its private network address.')
+
+
+class CoordinatorClient:
+    def __init__(self, config):
+        self.config = config
+        self.lock = threading.RLock()
+        self.reviewed = {}
+        from peer_platform import SecureRoot, make_private_directory
+        self.root = SecureRoot(make_private_directory(config.get('secrets_dir',
+            Path(config['private_dir']) / 'secrets')))
+
+    def credentials(self):
+        explicit = self.config.get('coordinator_credentials')
+        paths = [self.root.path('coordinator.json'), Path(explicit) if explicit else
+            Path.home() / '.config/syncslop-reporter/config.json']
+        for path in paths:
+            if not path.exists() and not path.is_symlink():
+                continue
+            try:
+                from peer_platform import check_real_path, validate_root
+                validate_root(path.parent)
+                check_real_path(path.parent, path.name)
+                info = path.stat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_size > 65536 or os.name != 'nt'
+                        and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+                    raise ValueError()
+                value = json.loads(path.read_bytes())
+                if (not isinstance(value, dict) or value.get('device') != 'laptop'
+                        or not isinstance(value.get('token'), str)
+                        or not re.fullmatch(r'[A-Za-z0-9_-]{20,100}', value['token'])):
+                    raise ValueError()
+                return {'device': 'laptop', 'server': server_address(value.get('server')), 'token': value['token']}
+            except (OSError, ValueError):
+                raise CoordinatorError('The saved laptop pairing cannot be read safely. Reconnect the server in Devices.') from None
+        return None
+
+    def public(self):
+        try:
+            credentials = self.credentials()
+            return {'paired': bool(credentials), 'server': credentials['server'] if credentials else None}
+        except CoordinatorError as error:
+            return {'paired': False, 'server': None, 'message': str(error)}
+
+    def post(self, server, path, value, token=None):
+        server = server_address(server)
+        private_http(server)
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        request = urllib.request.Request(server + path,
+            json.dumps(value, allow_nan=False).encode(), headers, method='POST')
+        try:
+            # Never send device credentials via a system proxy or a redirect.
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+            with opener.open(request, timeout=10) as response:
+                body = response.read(2 * 1024 * 1024 + 1)
+                if len(body) > 2 * 1024 * 1024:
+                    raise ValueError()
+                result = json.loads(body)
+                if not isinstance(result, dict):
+                    raise ValueError()
+                return result
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            if path == '/api/enroll':
+                message = 'The setup code was not accepted. Check the private network and use a fresh laptop code.'
+            elif code in (401, 403):
+                message = 'Laptop pairing was not accepted. Check the private network or reconnect in Devices.'
+            elif path.endswith('/approve') and code in (400, 404, 409):
+                message = 'The deletion plan changed or expired. Refresh the list and review it again.'
+            elif path.endswith('/review') and code in (400, 404, 409):
+                message = 'This deletion plan is no longer available. Refresh the list.'
+            elif code == 404:
+                message = 'This server does not provide these app controls yet.'
+            else:
+                message = 'The server could not finish this request. Retry when it is available.'
+            raise CoordinatorError(message) from None
+        except (OSError, urllib.error.URLError):
+            raise CoordinatorError('Cannot reach the server. Check the private network and retry.') from None
+        except (ValueError, TypeError):
+            raise CoordinatorError('The server returned an invalid response. Refresh and retry.') from None
+
+    def paired_post(self, path, value):
+        credentials = self.credentials()
+        if not credentials:
+            raise CoordinatorError('Connect your private server in Devices to review its deletions.')
+        return self.post(credentials['server'], path, value, credentials['token'])
+
+    def pair(self, args):
+        with self.lock:
+            server = server_address(args.get('server'))
+            code = args.get('code')
+            if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9_-]{20,100}', code):
+                raise CoordinatorError('Enter a fresh laptop setup code.')
+            result = self.post(server, '/api/enroll', {'code': code})
+            if (result.get('device') != 'laptop' or not isinstance(result.get('token'), str)
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{20,100}', result['token'])):
+                raise CoordinatorError('This setup is not a laptop pairing. Use a laptop setup code.')
+            saved = {'server': server, 'device': 'laptop', 'token': result['token']}
+            self.root.atomic_write('coordinator.json', json.dumps(saved).encode())
+            self.reviewed.clear()
+            return {'paired': True, 'server': server}
+
+    def open_tools(self, return_url):
+        with self.lock:
+            credentials = self.credentials()
+            result = self.paired_post('/api/web-ticket', {})
+            ticket = result.get('ticket')
+            if not isinstance(ticket, str) or not re.fullmatch(r'[A-Za-z0-9_-]{20,100}', ticket):
+                raise CoordinatorError('The server did not issue an app session. Retry.')
+            return {'url': credentials['server'] + '/#login=' + ticket
+                + '&return=' + urllib.parse.quote(return_url, safe='')}
+
+    def execute(self, action, args):
+        with self.lock:
+            if action == 'coordinator.deletions.list':
+                self.reviewed.clear()
+                result = self.paired_post('/api/device/deletions/list', {})
+                names = result.get('collections')
+                if (not isinstance(names, list) or len(names) > 1000 or any(
+                        not isinstance(name, str) or not 1 <= len(name) <= 200 for name in names)):
+                    raise CoordinatorError('The server returned an invalid deletion list.')
+                return {'collections': names}
+            collection = args.get('collection')
+            if not isinstance(collection, str) or not 1 <= len(collection) <= 200:
+                raise CoordinatorError('Choose a server folder to review.')
+            if action == 'coordinator.deletions.review':
+                offset = args.get('offset', 0)
+                if type(offset) is not int or not 0 <= offset <= 10000000:
+                    raise CoordinatorError('Invalid deletion review page.')
+                result = self.paired_post('/api/device/deletions/review', {'collection': collection, 'offset': offset})
+                plan_id, sha = result.get('plan_id'), result.get('plan_sha256')
+                deletions, total, next_offset = result.get('deletions'), result.get('total'), result.get('next_offset')
+                if (result.get('collection') != collection or not isinstance(plan_id, str) or not 1 <= len(plan_id) <= 200
+                        or not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{64}', sha)
+                        or type(total) is not int or not 0 <= total <= 10000000 or type(result.get('approved')) is not bool
+                        or not isinstance(deletions, list) or len(deletions) > 1000
+                        or offset + len(deletions) > total
+                        or (next_offset is not None and (type(next_offset) is not int
+                            or next_offset != offset + len(deletions) or not offset < next_offset < total))
+                        or (next_offset is None and offset + len(deletions) != total)
+                        or any(not isinstance(item, dict) or any(not isinstance(item.get(key), str)
+                            for key in ('path', 'device', 'kind')) for item in deletions)):
+                    self.reviewed.pop(collection, None)
+                    raise CoordinatorError('The server returned an invalid deletion plan. Refresh the list.')
+                identity = (plan_id, sha, total, result['approved'])
+                old = self.reviewed.get(collection)
+                if offset and (not old or old['identity'] != identity or old['next'] != offset):
+                    self.reviewed.pop(collection, None)
+                    raise CoordinatorError('The deletion plan changed while paging. Start the review again.')
+                if offset == 0:
+                    self.reviewed[collection] = {'identity': identity, 'next': next_offset}
+                elif old and old['next'] == offset:
+                    old['next'] = next_offset
+                return {key: result[key] for key in ('collection', 'plan_id', 'plan_sha256', 'deletions', 'total', 'next_offset', 'approved')}
+            if action == 'coordinator.deletions.approve':
+                reviewed = self.reviewed.get(collection)
+                if (not reviewed or not reviewed['identity'][2] or reviewed['identity'][3]
+                        or reviewed['next'] is not None or reviewed['identity'][:2]
+                        != (args.get('plan_id'), args.get('plan_sha256')) or args.get('confirm') != args.get('plan_id')):
+                    raise CoordinatorError('Review every page of the current plan and confirm its plan ID before approving.')
+                self.reviewed.pop(collection, None)
+                result = self.paired_post('/api/device/deletions/approve', {key: args[key]
+                    for key in ('collection', 'plan_id', 'plan_sha256', 'confirm')})
+                if result.get('approved') is not True:
+                    raise CoordinatorError('The server did not confirm approval. Refresh and review the plan again.')
+                return {'approved': True, 'collection': collection, 'plan_id': args['plan_id']}
+            raise CoordinatorError('Unknown server control.')

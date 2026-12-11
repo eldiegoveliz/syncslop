@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.syncslop.reporter" android:versionCode="36" android:versionName="0.4.6.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.syncslop.reporter" android:versionCode="37" android:versionName="0.4.6.8">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
  <uses-permission android:name="android.permission.INTERNET" />
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -10,6 +10,7 @@
  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
  <queries><package android:name="com.termux" /></queries>
  <application android:label="Syncslop" android:icon="@drawable/icon" android:theme="@style/SyncslopTheme" android:usesCleartextTraffic="true" android:allowBackup="false" android:supportsRtl="true" android:localeConfig="@xml/locales">
+  <activity android:name=".EmbeddedPageActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden" />
   <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
    <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="text/plain" /></intent-filter>
    <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>

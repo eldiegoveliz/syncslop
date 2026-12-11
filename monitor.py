@@ -27,7 +27,7 @@ from automation import Coordinator, AutomationError, value_digest
 from management import Management, ManagementError
 from web_sessions import WebSessions, SessionError
 from settings_changes import SettingsChanges
-from cloud import CloudError
+from cloud import CloudError, valid_name
 from device_manager import public_key
 
 SERVICES = ('syncslop-scheduler', 'syncslop-queue', 'syncslop-monitor')
@@ -210,6 +210,78 @@ def pending_deletions(work, collection):
     ]}
 
 
+DELETION_PAGE_SIZE = 200
+
+
+def deletion_coordinator(work, collection):
+    if not isinstance(collection, str):
+        raise ManagementError('Invalid collection')
+    try:
+        valid_name(collection, 'collection')
+    except CloudError as error:
+        raise ManagementError('Invalid collection') from error
+    root = Path(work) / 'collections'
+    directory = root / collection
+    if root.is_symlink() or not root.is_dir() or directory.is_symlink() or not directory.is_dir():
+        raise ManagementError('Unknown collection')
+    return Coordinator(None, work, collection, initialize=False)
+
+
+def deletion_collections(work):
+    root = Path(work) / 'collections'
+    if not root.exists():
+        return {'collections': []}
+    if root.is_symlink() or not root.is_dir():
+        raise ManagementError('Invalid collection state')
+    names = []
+    for directory in sorted(root.iterdir()):
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        try:
+            valid_name(directory.name, 'collection')
+        except CloudError:
+            continue
+        pending = directory / 'pending-delete'
+        if (not pending.is_symlink() and pending.is_dir()
+                and all((pending / name).is_file() and not (pending / name).is_symlink()
+                        for name in ('plan.json', 'context.json'))):
+            names.append(directory.name)
+    return {'collections': names}
+
+
+def review_device_deletions(work, value):
+    if (set(value) != {'collection', 'offset'} or type(value['offset']) is not int
+            or value['offset'] < 0):
+        raise ManagementError('Use a collection and a non-negative integer offset')
+    coordinator = deletion_coordinator(work, value['collection'])
+    with coordinator.guard():
+        pending = coordinator.pending_deletions()
+    if pending['status'] == 'none':
+        raise AutomationError('There is no pending deletion plan')
+    offset = value['offset']
+    end = offset + DELETION_PAGE_SIZE
+    deletions = pending['deletions']
+    return {'collection': coordinator.collection, 'plan_id': pending['plan_id'],
+            'plan_sha256': pending['plan_sha256'],
+            'deletions': [{'path': item['path'], 'device': item['destination_device'], 'kind': item['kind']}
+                          for item in deletions[offset:end]],
+            'total': len(deletions), 'next_offset': end if end < len(deletions) else None,
+            'approved': pending['status'] == 'approval-valid'}
+
+
+def approve_deletion_plan(monitor, value):
+    if monitor.settings.operation and monitor.settings.operation['phase'] != 'completed':
+        raise ManagementError('Finish the folder change before reviewing deletions')
+    if (set(value) != {'collection', 'plan_id', 'plan_sha256', 'confirm'}
+            or any(not isinstance(value[key], str) for key in ('plan_id', 'plan_sha256', 'confirm'))
+            or not re.fullmatch('[0-9a-f]{32}', value['plan_id'])
+            or not re.fullmatch('[0-9a-f]{64}', value['plan_sha256'])):
+        raise ManagementError('Review the exact deletion plan before approving')
+    result = deletion_coordinator(monitor.work, value['collection']).approve_deletions(
+        value['plan_id'], value['confirm'], expected_hash=value['plan_sha256'])
+    return {'approved': True, **result}
+
+
 def service_status(scope='user'):
     if not shutil.which('systemctl'):
         return [{'name': name, 'scope': scope, 'state': 'unavailable', 'pid': 0} for name in SERVICES]
@@ -383,6 +455,44 @@ def laptop_package(server, pairing):
     return output.getvalue()
 
 
+APP_ENTRY = b"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Syncslop</title><style>
+:root{color-scheme:light dark;font:100% system-ui}main{max-width:32rem;margin:12vh auto;padding:1rem}
+button,a{font:inherit;margin:.25rem .5rem .25rem 0}output{display:block;overflow-wrap:anywhere}
+</style><main><h1>Syncslop</h1><p>Open Syncslop on your phone or computer to manage files.</p>
+<a href="/download/phone.apk">Android</a>
+<a href="https://github.com/eldiegoveliz/syncslop/releases/latest">Windows and Linux</a>
+<p id="open-status" role="status"></p><details><summary>Pair a new device</summary><p>Choose the device you are setting up. Enter its code in Syncslop within ten minutes.</p>
+<button data-device="phone">Phone code</button><button data-device="laptop">Computer code</button>
+<output role="status"></output></details></main>
+<script>
+async function enterApp(){
+  const fragment=new URLSearchParams(location.hash.slice(1));
+  if(!fragment.has('login'))return;
+  history.replaceState({},'',location.pathname);
+  const status=document.querySelector('#open-status');status.textContent='Opening Syncslop...';
+  try{
+    const response=await fetch('/api/web-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:fragment.get('login')})});
+    const result=await response.json();if(!response.ok)throw Error(result.error||'Could not open Syncslop');
+    fragment.delete('login');
+    const back=fragment.get('return');
+    location.replace('/app/'+(back?'#return='+encodeURIComponent(back):''));
+  }catch(error){status.textContent=error.message}
+}
+enterApp();
+for(const button of document.querySelectorAll('button[data-device]')) button.onclick=async()=>{
+  const output=document.querySelector('output');
+  button.disabled=true;output.textContent='Requesting code...';
+  try{
+    const response=await fetch('/api/pairing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:button.dataset.device})});
+    const result=await response.json();if(!response.ok)throw Error(result.error||'Pairing failed');
+    output.textContent=result.code;
+  }catch(error){output.textContent=error.message}finally{button.disabled=false}
+};
+</script></html>"""
+
+
 def handler_for(monitor, html, host, downloads=None):
     monitor.sessions.devices = monitor.devices
     download_root = Path(downloads) if downloads is not None else Path(__file__).with_name('downloads')
@@ -409,7 +519,14 @@ def handler_for(monitor, html, host, downloads=None):
                 return
             url = urlsplit(self.path)
             if url.path == '/':
-                self.reply(200, html, 'text/html; charset=utf-8')
+                self.reply(200, APP_ENTRY, 'text/html; charset=utf-8')
+            elif url.path == '/app/':
+                try:
+                    monitor.sessions.require(self.headers.get('Cookie'), self.client_address[0])
+                except SessionError:
+                    self.reply(200, APP_ENTRY, 'text/html; charset=utf-8')
+                else:
+                    self.reply(200, html, 'text/html; charset=utf-8')
             elif url.path == '/management.js':
                 self.reply(200, Path(__file__).with_name('management_ui.js').read_bytes(), 'text/javascript; charset=utf-8')
             elif url.path == '/api/status':
@@ -493,6 +610,22 @@ def handler_for(monitor, html, host, downloads=None):
                     if set(value) != {'code'} or not isinstance(value['code'], str):
                         raise ReportError('Invalid setup code')
                     result = monitor.devices.redeem(value['code'], self.client_address[0])
+                elif path in ('/api/device/deletions/list', '/api/device/deletions/review', '/api/device/deletions/approve'):
+                    auth = self.headers.get('Authorization', '')
+                    if not auth.startswith('Bearer '):
+                        raise SessionError('Device credential required')
+                    try:
+                        monitor.devices.authenticate(auth[7:], self.client_address[0])
+                    except ReportError as error:
+                        raise SessionError(str(error)) from error
+                    if path.endswith('/list'):
+                        if value:
+                            raise ManagementError('Deletion list request must be empty')
+                        result = deletion_collections(monitor.work)
+                    elif path.endswith('/review'):
+                        result = review_device_deletions(monitor.work, value)
+                    else:
+                        result = approve_deletion_plan(monitor, value)
                 elif path == '/api/report':
                     auth = self.headers.get('Authorization', '')
                     if not auth.startswith('Bearer ') or not 20 <= len(auth[7:]) <= 100:
@@ -544,12 +677,7 @@ def handler_for(monitor, html, host, downloads=None):
                             raise ManagementError('Wait for the folder change to finish')
                         result = monitor.management.enqueue(value['device'], value['action'], value['args'], owner['device'])
                     else:
-                        if monitor.settings.operation and monitor.settings.operation['phase'] != 'completed':
-                            raise ManagementError('Finish the folder change before reviewing deletions')
-                        if set(value) != {'collection', 'plan_id', 'plan_sha256', 'confirm'} or not re.fullmatch('[0-9a-f]{64}', str(value['plan_sha256'])):
-                            raise ManagementError('Review the exact deletion plan before approving')
-                        result = Coordinator(None, monitor.work, value['collection'], initialize=False).approve_deletions(
-                            value['plan_id'], value['confirm'], expected_hash=value['plan_sha256'])
+                        result = approve_deletion_plan(monitor, value)
                 else:
                     self.reply(404, b'Not found', 'text/plain')
                     return

@@ -1,5 +1,18 @@
 # Set up Syncslop on Android
 
+## Review file changes in Syncslop
+
+On Home, tap **Review server deletions** to see pending private-server folders.
+Choose one, check the destination devices and paths on each page, then tap
+**Approve listed deletions** and confirm. Approval authorizes the next sync
+to recheck the files and protect recoverable copies. Refresh after a connection
+problem to see whether approval was recorded.
+
+For standalone sync, tap **Review file changes** on Home when changes are held.
+Review the exact paths under **Deletions on this device**. These controls stay
+inside Syncslop. Use **Back to Syncslop** to return to Home.
+
+
 Start with your phone and one other device, such as your laptop. Keep both
 awake and on the same home Wi-Fi for your first test.
 
@@ -23,8 +36,7 @@ matching guide. It leaves any existing folder rules in place.
 5. Tap **Allow and set up**. Choose **Allow** if Android asks about Termux.
 6. If you see the folder picker, open its menu, choose **Termux**, then tap
    **Use this folder** and **Allow**. If Termux opens, return to Syncslop.
-7. Wait for **Phone ready**, then tap **Continue setup**. Pairing opens in
-   your browser on this phone.
+7. Wait for **Phone ready**, then tap **Continue setup**. Pair inside Syncslop.
 
 If package setup stops, tap **Setup help and recovery**. Choose **Python or OpenSSL did not install** to copy the package command and open Termux. Run it there, wait for the prompt, then return to **Allow and set up**.
 
@@ -90,8 +102,7 @@ and check the folder again. Camera locations can vary by phone or app.
 
 Open **Overview** for the latest status check and your folder and device counts.
 Tap **Refresh status** to check again. Use **Folders** and **Devices** to see
-their latest states. Tap a folder to open its browser controls. Use **Open device
-controls** for backup receipts and changes that need approval.
+their latest states. Tap a folder to open its settings. Home shows changes that need approval.
 
 - **Preparing your folders** means Syncslop is checking files before sending.
 - **Waiting for a device** means the devices need a working connection. Keep
@@ -113,4 +124,4 @@ A checked file can still be waiting to reach the laptop. Look for **Received by 
 In the Android app, open **Settings → Appearance**. Choose **System**,
 **Light**, or **Dark** under **Theme**. Under **Accent color**, choose
 **App icon blue**, **Plum**, or **Copper**. Syncslop remembers both choices and
-passes them to the browser controls in the matching peer bundle.
+uses them in the app.

@@ -251,7 +251,7 @@ legend { padding: 0; font-size: var(--small); font-weight: 700; }
   .nav-pages button { position: relative; }
   .nav-pages button.active { background: transparent; color: var(--ink); }
   .nav-pages button.active::before {
-    content: ""; position: absolute; width: min(62px, 100%); height: 44px;
+    content: ""; position: absolute; width: min(62px, 100%); height: 30px; top: 4px;
     border-radius: 22px; background: #e5e8eb;
   }
   :root[data-theme="dark"] .nav-pages button.active::before { background: #303439; }
@@ -300,6 +300,15 @@ legend { padding: 0; font-size: var(--small); font-weight: 700; }
 }
 
 @media (max-width: 700px) {
-  .nav-pages button span { display: none; }
+  .nav-pages button span { position: relative; font-size: 12px; }
   .nav-pages button { min-height: 52px; }
+}
+
+#pending-detail { color: var(--muted); font-size: var(--small); margin: 0 0 16px; }
+#server-review .path, #server-pair-state { overflow-wrap: anywhere; white-space: pre-wrap; }
+#server-review button { margin: 6px 8px 6px 0; }
+#server-section { scroll-margin-top: 16px; }
+@media(max-width: 700px) {
+  .metrics .label { min-height: 3em; }
+  .nav-pages button:focus-visible { outline: 2px solid var(--accent); }
 }

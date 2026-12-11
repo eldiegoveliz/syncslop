@@ -5,10 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
-import webbrowser
 
 # CPython's Windows embedded distribution deliberately ignores PYTHONPATH.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,46 +17,12 @@ def default_install_dir():
     return Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'syncslop-desktop'
 
 
-def browser_executable():
-    if os.name == 'nt':
-        for variable in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
-            base = os.environ.get(variable)
-            if base:
-                for relative in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'):
-                    candidate = Path(base) / relative
-                    if candidate.is_file():
-                        return str(candidate)
-    for name in ('chromium', 'chromium-browser', 'google-chrome-stable', 'google-chrome', 'microsoft-edge'):
-        candidate = shutil.which(name)
-        if candidate:
-            return candidate
-    return None
-
-
 def open_window(root, manifest):
-    from peer_platform import make_private_directory
-    # Import the activated release, including its optional native TLS vendor kit.
     sys.path[:0] = [manifest['app'], str(Path(manifest['app']) / 'vendor')]
-    from peer_app import load_config, local_request
+    from peer_app import load_config, local_request, open_app_window
     config = load_config(manifest['config'])
     runtime = json.loads((Path(config['private_dir']) / 'runtime.json').read_text())
-    url = local_request(config, runtime, '/api/ticket', {})['url']
-    executable = browser_executable()
-    if executable:
-        profile = make_private_directory(root / 'web-profile')
-        command = [executable, '--app=' + url, '--user-data-dir=' + str(profile),
-                   '--class=Syncslop', '--no-first-run', '--no-default-browser-check']
-        try:
-            flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, creationflags=flags,
-                             start_new_session=os.name != 'nt')
-            return 'app-window'
-        except OSError:
-            pass
-    if webbrowser.open(url):
-        return 'browser'
-    raise RuntimeError('No desktop browser opened. Install Chromium or set a default browser and reopen Syncslop.')
+    return open_app_window(local_request(config, runtime, '/api/ticket', {})['url'], root)
 
 
 def desktop_quote(value):

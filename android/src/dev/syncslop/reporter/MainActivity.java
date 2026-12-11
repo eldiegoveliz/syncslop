@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
   });
   button(legacy,R.string.start_reporting,()->startReporting());
   button(legacy,R.string.stop_reporting,()->{ReportService.prefs(this).edit().putBoolean("enabled",false).putString("status","Reporting stopped").apply();stopService(new Intent(this,ReportService.class));});
+  button(legacy,R.string.deletion_review,this::reviewServerChanges);
   button(legacy,R.string.open_dashboard,this::openDashboard);
   TextView termux=new TextView(this);termux.setText(getString(R.string.include_existing_worker));termux.setTextSize(16);termux.setPadding(0,24,0,8);legacy.addView(termux);
   TextView explanation=new TextView(this);explanation.setText(getString(R.string.select_termux_home));legacy.addView(explanation);
@@ -368,7 +369,7 @@ public class MainActivity extends Activity {
   String text=detail.toString();
   if(!text.contentEquals(issueDetails.getText()))issueDetails.setText(text);
  }
- private static String displayText(String text,int limit){
+ static String displayText(String text,int limit){
   String safe=text.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]"," ");
   return safe.length()>limit?safe.substring(0,limit)+"…":safe;
  }
@@ -574,14 +575,27 @@ public class MainActivity extends Activity {
   },"syncslop-device-control").start();
  }
 
+ private NativeDeletionReview deletionReview;
+ void reviewServerChanges(){
+  if(deletionReview!=null)deletionReview.close();
+  deletionReview=new NativeDeletionReview(this,ReportService.prefs(this));
+  deletionReview.show();
+ }
+ @Override protected void onDestroy(){
+  if(deletionReview!=null)deletionReview.close();
+  super.onDestroy();
+ }
+ private void showControls(String url,boolean peer){
+  if(isFinishing()||isDestroyed())return;
+  startActivity(new Intent(this,EmbeddedPageActivity.class).putExtra("url",url).putExtra("peer",peer));
+ }
  void reviewPeerChanges(){
   if(peerBusy()){message(getString(R.string.review_busy));return;}
   peerAction("open");
  }
  void openPeerPage(String url){
   if(PeerTermuxResult.foreground.get()!=this)return;
-  try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url+"&view=recovery")));}
-  catch(ActivityNotFoundException e){message(getString(R.string.review_browser_missing));}
+  showControls(url+"&view=recovery",true);
  }
  void openDashboard(){
   final String address=ReportService.prefs(this).contains("token")?ReportService.prefs(this).getString("server",""):server.getText().toString();
@@ -592,7 +606,7 @@ public class MainActivity extends Activity {
     destination+="/#login="+ticket.getString("ticket");
    }
    final String url=destination;
-   runOnUiThread(()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))));
+   runOnUiThread(()->showControls(url,false));
   }catch(Exception e){runOnUiThread(()->message(AppText.status(this,e.getMessage())));}}).start();
  }
  private void button(LinearLayout layout,int label,Runnable action){layout.addView(PeerScreen.actionRow(this,label,"",action));}

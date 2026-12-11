@@ -46,7 +46,7 @@ public class HomeStartupTest {
 
     @Test public void linkedDashboardOpensAtHome() {
         prefs.edit().putString("token", "fixture").commit();
-        assertPageContains(launch(), R.string.review_dashboard_changes);
+        assertPageContains(launch(), R.string.deletion_review);
     }
 
     @Test public void pendingDirectChangesOpenAtHome() {

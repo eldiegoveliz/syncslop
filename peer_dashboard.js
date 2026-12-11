@@ -90,7 +90,8 @@ function renderPeers(status){
     const label=error?'Connection needs attention':unshared.length?'Folder setup needed':backups?'Awaiting backup receipt':waiting?'Waiting for device':'Paired';
     const counts=[];
     if(peer.pending)counts.push(peer.pending+' sync changes waiting');
-    if(backups)counts.push(backups+' awaiting backup');
+    if(backups)counts.push(backups+' backup item'+(backups===1?'':'s')+' waiting');
+    if(unshared.length)counts.push('Folders not shared here: '+unshared.join(', '));
     if(peer.received)counts.push(peer.received+' received');
     const supporting=[label,...counts].join(' · ');
     function rowContent(){
@@ -203,7 +204,7 @@ function renderArchiveSummary(status){
   const captured=status.archive_captured_count??0,pending=status.archive_pending_count??0,archived=status.archive_archived_count??0;
   $('#archive-outbox-summary').textContent=`${pending} items awaiting backup (including files waiting to prepare) · ${status.archive_discovery_pending_count||0} waiting to prepare · ${captured} prepared versions · ${archived} received by every selected vault`;
   const root=$('#archive-setup'),missing=unconfiguredVaults(status);root.hidden=!missing.length;
-  if(missing.length)root.replaceChildren(node('h2','Choose a vault to start backup'),node('p',`No vault is selected for: ${missing.map(folder=>folder.id).join(', ')}. A sender copy alone is not a vault backup. Keep the originals.`),button('Choose vault in Folders',()=>page('folders')));
+  if(missing.length)root.replaceChildren(node('h2','Choose a vault to start backup'),node('p',`No vault is selected for: ${missing.map(folder=>folder.id).join(', ')}. A sender copy alone is not a vault backup. Keep the originals.`),button('Choose vault in Folders',()=>openFolder(missing[0].id)));
 }
 function archiveIntegrity(record){
   const state=record.integrity;
@@ -335,13 +336,121 @@ function trashRestore(record){
   form.append(label,node('p','Use a relative file path in this folder. Existing files are never overwritten.','muted'),node('button','Restore new copy'));
   form.addEventListener('submit',event=>{event.preventDefault();if(input.value.trim())restore(input.value.trim(),$('button',form));});details.append(form);controls.append(actions,details,result);return controls;
 }
+// A review remains bound to the paired server and the exact sequence of pages.
+let serverIdentity, reviewRequest=0, serverPages=[];
+const reviewBox=$('#server-review'), serverMessage=$('#server-message');
+function serverState(status){
+  const link=status.coordinator||{}, identity=link.paired?link.server:'';
+  const phone=/Android/i.test(navigator.userAgent);
+  $('#server-section').hidden=phone;
+  $('#server-link').hidden=phone;
+  if(identity===serverIdentity)return;
+  $('#server-refresh').disabled=false;
+  serverIdentity=identity; ++reviewRequest; serverPages=[];
+  reviewBox.replaceChildren(); serverMessage.textContent='';
+  $('#server-pair-state').textContent=identity?'Connected to '+identity:link.message||'Connect a private server to review its deletions here.';
+  $('#server-address').value=identity||'';
+  $('#server-code').value='';
+  $('#server-review-home').hidden=phone||!identity;
+  $('#server-refresh').hidden=!identity;
+  $('#server-connect').hidden=Boolean(identity);
+  $('#server-link').open=false;
+}
+function startServerReview(){
+  page('recovery',true);
+  $('#server-section').scrollIntoView({block:'start'});
+  serverRequest('list',{});
+}
+$('#server-review-home').addEventListener('click',startServerReview);
+$('#server-refresh').addEventListener('click',startServerReview);
+$('#server-connect').addEventListener('click',()=>{
+  page('setup',true);$('#server-link').open=true;$('#server-address').focus();
+});
+$('#server-pair').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const submit=$('button',event.target);
+  submit.disabled=true;
+  const result=$('#server-pair-message');
+  result.textContent='Connecting…';
+  try{
+    const paired=await api('/api/coordinator/pair',{server:$('#server-address').value.trim(),code:$('#server-code').value.trim()});
+    serverState({coordinator:paired});
+    result.textContent='Server connected.';
+    await refresh();startServerReview();
+  }catch(error){result.textContent=error.message;}
+  finally{submit.disabled=false;$('#server-code').value='';}
+});
+async function serverRequest(method,args){
+  const request=++reviewRequest;
+  const refreshButton=$('#server-refresh');
+  refreshButton.disabled=true;
+  reviewBox.replaceChildren();
+  serverMessage.textContent=method==='approve'?'Sending approval…':'Checking the server…';
+  try{
+    const data=await api('/api/coordinator/deletions/'+method,args);
+    if(request!==reviewRequest)return;
+    serverMessage.textContent='';
+    if(method==='list'){
+      serverPages=[];
+      if(!data.collections.length)serverMessage.textContent='No pending server deletions.';
+      for(const collection of data.collections){
+        reviewBox.append(button('Review '+collection,()=>serverRequest('review',{collection,offset:0})));
+      }
+    }else if(method==='review'){
+      if(!args.offset)serverPages=[];
+      serverPages.push(data);showServerPage(serverPages.length-1);
+    }else{
+      serverPages=[];
+      serverMessage.textContent='Approved for '+data.collection+'. The next sync will check these files again before deleting them.';
+    }
+  }catch(error){
+    if(request===reviewRequest){
+      serverPages=[];
+      serverMessage.textContent=(method==='approve'?'Approval could not be confirmed. Refresh before retrying. ':'')+error.message;
+    }
+  }finally{if(request===reviewRequest)refreshButton.disabled=false;}
+}
+function showServerPage(index){
+  const plan=serverPages[index], {collection,total,plan_id,plan_sha256}=plan;
+  reviewBox.replaceChildren(node('h3',collection,'path'));
+  const start=serverPages[index-1]?.next_offset||0;
+  serverMessage.textContent=plan.approved?'Already approved. Waiting for sync.':total?'Check each path and destination before approving the entire list.':'No files to delete.';
+  if(total)reviewBox.append(node('p',`${start+1}–${start+plan.deletions.length} of ${total}`));
+  for(const entry of plan.deletions)reviewBox.append(row(entry.path,entry.device+' · '+entry.kind));
+  const actions=node('div',undefined,'actions');
+  if(index)actions.append(button('Previous page',()=>showServerPage(index-1)));
+  if(plan.next_offset!==null){
+    actions.append(button('Next page',()=>serverPages[index+1]?showServerPage(index+1):serverRequest('review',{collection,offset:plan.next_offset})));
+  }else if(!plan.approved&&total){
+    actions.append(button('Approve listed deletions',()=>{
+      if(confirm(`Allow the next sync to delete all ${total} listed items in ${collection} on the devices shown?`))
+        return serverRequest('approve',{collection,plan_id,plan_sha256,confirm:plan_id});
+    }));
+  }
+  reviewBox.append(actions);
+  $('#server-section').scrollIntoView({block:'start'});
+}
+const recoveryOffsets={holds:0,conflicts:0};
+function recoveryPager(key,total){
+  const controls=$('#'+key+'-pages'),offset=recoveryOffsets[key];
+  controls.hidden=total<=100&&!offset;
+  if(controls.hidden)return;
+  const move=delta=>{recoveryOffsets[key]=Math.max(0,offset+delta);refresh();};
+  const prev=button('Previous',()=>move(-100)),next=button('Next',()=>move(100));
+  prev.disabled=!offset;next.disabled=offset+100>=total;
+  controls.replaceChildren(prev,node('span',offset>=total?'No more items':`${offset+1}–${Math.min(offset+100,total)} of ${total}`),next);
+}
+
 function renderRecovery(status){
+  serverState(status);
+  recoveryPager('holds',status.held_deletion_count||0);
+  recoveryPager('conflicts',status.conflict_count||0);
   const approvals=$('#deletion-approvals');
   if(recoveryChanged(approvals,(status.held_deletions||[]).map(batch=>batch.id))){
     const opened=new Set([...approvals.querySelectorAll('details[open]')].map(detail=>detail.dataset.id));
     if(!(status.held_deletions||[]).length)empty(approvals,'No deletion batches awaiting approval.');else{
       approvals.replaceChildren();for(const batch of status.held_deletions){
-        const item=row(batch.collection,`${batch.deletions.length} deletions paused for review`),detail=node('details');detail.dataset.id=batch.id;detail.open=opened.has(batch.id);detail.append(node('summary','Review exact paths'));
+        const item=row(batch.collection,`${batch.deletions.length} deletion${batch.deletions.length===1?"":"s"} paused for review`),detail=node('details');detail.dataset.id=batch.id;detail.open=opened.has(batch.id);detail.append(node('summary','Review exact paths'));
         for(const value of batch.deletions)detail.append(node('p',value.path,'path'));item.firstChild.append(detail);
         detail.append(button('Approve these deletions',async b=>{if(!confirm('Apply these exact deletions? Recoverable files will be kept in local trash.'))return;await action('deletions.approve',{id:batch.id},b);notice('Deletion batch approved.');await refresh();}));approvals.append(item);
       }
@@ -352,12 +461,12 @@ function renderRecovery(status){
     const selections=new Map([...conflicts.querySelectorAll('select')].map(select=>[select.dataset.key,select.value]));
     if(!(status.conflicts||[]).length)empty(conflicts,'No conflicting files.');else{
       conflicts.replaceChildren();for(const conflict of status.conflicts){
-        const item=row(conflict.path,'Both versions are preserved until you choose.'),controls=node('div',undefined,'actions'),select=node('select');
+        const item=row(conflict.collection+'/'+conflict.path,'All versions are preserved until you choose.'),controls=node('div',undefined,'actions'),select=node('select');
         select.dataset.key=JSON.stringify([conflict.collection,conflict.path]);select.setAttribute('aria-label','Version to keep for '+conflict.path);
         const placeholder=node('option','Choose a version…');placeholder.value='';select.append(placeholder);
         for(const version of conflict.versions){const option=node('option',`${version.kind==='deleted'?'Deletion':bytes(version.size)} · ${peerName(version.origin,status)}`);option.value=version.id;select.append(option);}
         select.value=conflict.versions.some(version=>version.id===selections.get(select.dataset.key))?selections.get(select.dataset.key):'';
-        const keep=button('Keep selected',async b=>{if(!select.value)return;if(!confirm('Keep '+select.selectedOptions[0].textContent+' for '+conflict.path+'? This choice will sync to devices sharing the folder.'))return;await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value,expected_versions:conflict.versions.map(version=>version.id)},b);await refresh();});
+        const keep=button('Keep selected',async b=>{if(!select.value)return;if(!confirm('Keep '+select.selectedOptions[0].textContent+' for '+conflict.collection+'/'+conflict.path+'? This choice will sync to devices sharing the folder.'))return;await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value,expected_versions:conflict.versions.map(version=>version.id)},b);await refresh();});
         keep.disabled=!select.value;select.addEventListener('change',()=>{keep.disabled=!select.value;});controls.append(select,keep);item.append(controls);conflicts.append(item);
       }
     }
@@ -451,6 +560,7 @@ function render(status){
     const captured=status.archive_captured_count||0,archived=status.archive_archived_count||0;
     summary(captured&&archived===captured?'Backups confirmed':captured?'Review backup receipts':'Ready to back up',`${archived} prepared versions have receipts from every selected vault. Only confirmed receipts establish a vault backup. Keep originals for any unconfirmed version.`,'archives','Review backup receipts');
   }else summary(peers.length?'Sync queue clear':'Connect a device',peers.length?'':'Choose your network and pair a phone or laptop.',peers.length?null:'setup','Connect a device');
+  if(missing.length&&next.textContent==='Choose a vault')next.onclick=()=>openFolder(missing[0].id);
   const confirmed=['Sync queue clear','Backups confirmed','Archive vault ready'].includes($('#sync-state').textContent);
   $('#state-dot').classList.toggle('ready',confirmed);
   $('#state-dot').replaceChildren(icon(confirmed?'check':$('#state-dot').classList.contains('waiting')?'attention':'folder'));
@@ -462,7 +572,10 @@ function setText(element,value){if(element.textContent!==value)element.textConte
 async function refresh(){
   const request=++statusRequest;
   try{
-    const status=await api('/api/status'+(trashOffset?'?offset='+trashOffset:''));
+    const params=new URLSearchParams();
+    if(trashOffset)params.set('offset',trashOffset);
+    for(const [key,value] of Object.entries(recoveryOffsets))if(value)params.set(key,value);
+    const status=await api('/api/status'+(params.toString()?'?'+params:''));
     if(request!==statusRequest)return;
     authenticated=true;
     $('#signed-out').hidden=true;
@@ -481,7 +594,7 @@ async function refresh(){
     }
   }
 }
-function renderAvailability(status){const missing=status.engine_ready===false;const scanRetry=Boolean(status.archive_scan_retry_count||status.archive_scan_retries?.length||status.archive_discovery_unavailable_count||Object.values(status.progress||{}).some(progress=>progress.phase==='blocked'));$('#retry-storage').hidden=!(missing||scanRetry);setText($('#retry-storage'),missing?'Retry connected storage':'Retry scan');$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){setText($('#sync-state'),'Waiting for this device storage');$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#state-dot').classList.remove('ready');$('#state-dot').replaceChildren(icon('attention'));$('#scan-progress').hidden=true;$('#pending-count').textContent='N/A';$('#pending-detail').hidden=false;$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='N/A';$('#trash-count').textContent='N/A';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
+function renderAvailability(status){const missing=status.engine_ready===false;const scanRetry=Boolean(status.archive_scan_retry_count||status.archive_scan_retries?.length||status.archive_discovery_unavailable_count||Object.values(status.progress||{}).some(progress=>progress.phase==='blocked'));$('#retry-storage').hidden=!(missing||scanRetry);setText($('#retry-storage'),missing?'Retry connected storage':'Retry scan');$('#pause-all').disabled=missing||!(status.collections||[]).length;$('#create-pairing').disabled=missing;if(missing){setText($('#sync-state'),'Waiting for this device storage');$('#sync-detail').textContent=status.runtime_error||'Reconnect the drive or storage card, then retry. Backup counts cannot be checked until storage returns.';$('#sync-next').hidden=true;$('#state-dot').classList.add('waiting');$('#state-dot').classList.remove('ready');$('#state-dot').replaceChildren(icon('attention'));$('#scan-progress').hidden=true;$('#pending-count').textContent='—';$('#pending-detail').hidden=false;$('#pending-detail').textContent='Reconnect storage to check waiting work.';$('#bridge-size').textContent='N/A';$('#trash-count').textContent='N/A';empty($('#trash'),'Reconnect storage to view recovery files.');delete $('#trash').dataset.signature;}}
 $('#retry-storage').addEventListener('click',async event=>{try{const result=await action('sync.retry',{},event.target);if(!result.engine_ready)notice(result.message||'Storage is still unavailable.',true);await refresh();}catch{}});
 $('#pause-all').addEventListener('click',async event=>{try{await action(event.target.textContent.startsWith('Resume')?'sync.resume':'sync.pause',{},event.target);await refresh();}catch{}});
 $('#purge-expired').addEventListener('click',async event=>{try{await action('trash.purge',{expired_only:true},event.target);await refresh();}catch{}});

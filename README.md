@@ -27,7 +27,7 @@
 ## Get started
 
 - **Android.** Install the signed APK and follow the [Android setup guide](docs/android-setup.md) to connect Termux and pair a device. Use [Obtainium](docs/updates.md#add-syncslop-to-obtainium) for updates.
-- **Windows x64.** Extract the ZIP, then run **Install-Syncslop.cmd**. Follow the [Windows setup guide](docs/device-peer-setup.md#install-on-windows) to pair a device.
+- **Windows x64.** Extract the ZIP, open **Syncslop Desktop**, and run **Install Syncslop.cmd**. See the [desktop guide](docs/desktop.md).
 - **Linux.** Follow the [device setup guide](docs/device-peer-setup.md#install-on-linux) or [build the desktop app](docs/desktop.md).
 
 Pair directly on the same Wi-Fi or Ethernet network. Tailscale is optional. See [network setup](docs/network-setup.md) for connecting across networks.

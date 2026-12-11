@@ -427,7 +427,7 @@ class Installer:
             self.unit('syncslop-reporter.service', [sys.executable, str(companion), '--run', '--config', str(credentials_path)])
             applications = self.home / '.local/share/applications'
             self.write_owned(applications / 'syncslop.desktop', '[Desktop Entry]\nType=Application\nName=Syncslop\n'
-                             'Comment=Open your private sync dashboard\nTerminal=false\nExec=' +
+                             'Comment=Open Syncslop\nTerminal=false\nExec=' +
                              ' '.join(desktop_quote(item) for item in [sys.executable, str(companion), '--dashboard', '--config', str(credentials_path)]) +
                              '\nIcon=utilities-system-monitor\n')
         else:
@@ -747,12 +747,11 @@ def main(argv=None):
             installer.uninstall(not args.no_start)
             return 0
         if args.command == 'dashboard':
-            config = load(installer.home / '.config/syncslop-reporter/config.json', {})
-            ticket = post(config['server'], '/api/web-ticket', {}, config['token'])['ticket']
-            address = config['server'] + '/#login=' + ticket
-            print(address)
-            if installer.home == Path.home().resolve() and shutil.which('xdg-open'):
-                subprocess.Popen(['xdg-open', address], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            companion = installer.home / '.local/share/syncslop-reporter/reporter.pyz'
+            credentials = installer.home / '.config/syncslop-reporter/config.json'
+            if not companion.is_file() or not credentials.is_file():
+                raise SetupError('Install and pair this laptop before opening Syncslop.')
+            subprocess.run([sys.executable, str(companion), '--dashboard', '--config', str(credentials)], check=True)
             return 0
         if args.command == 'rollback':
             installer.force_companion = True

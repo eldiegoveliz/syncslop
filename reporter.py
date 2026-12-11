@@ -247,15 +247,54 @@ def install(bundle, setup, home=None):
     applications = home / '.local/share/applications'
     applications.mkdir(parents=True, exist_ok=True)
     desktop_quote = lambda value: '"' + str(value).replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$').replace('%', '%%') + '"'
-    (applications / 'syncslop.desktop').write_text('[Desktop Entry]\nType=Application\nName=Syncslop\nComment=Open your private sync dashboard\nTerminal=false\nExec=' +
+    (applications / 'syncslop.desktop').write_text('[Desktop Entry]\nType=Application\nName=Syncslop\nComment=Open Syncslop\nTerminal=false\nExec=' +
         desktop_quote(sys.executable) + ' ' + desktop_quote(installed) + ' --dashboard --config ' + desktop_quote(config_path) + '\nIcon=utilities-system-monitor\n')
     return settings
 
 
+def gtk_window(url):
+    """Show a single, ephemeral WebKit view without an external navigation handler."""
+    import urllib.parse
+    try:
+        import gi
+        gi.require_version('Gtk', '3.0')
+        gi.require_version('WebKit2', '4.1')
+        from gi.repository import Gtk, WebKit2, GLib
+    except (ImportError, ValueError) as error:
+        raise RuntimeError('Install Python GObject and WebKitGTK 4.1 to open Syncslop.') from error
+    GLib.set_application_name('Syncslop')
+    origin = urllib.parse.urlsplit(url)
+    def decide(view, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            decision.ignore()
+            return True
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            target = urllib.parse.urlsplit(decision.get_navigation_action().get_request().get_uri())
+            if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
+                decision.ignore()
+                return True
+        return False
+    window = Gtk.Window(title='Syncslop')
+    window.set_default_size(1060, 760)
+    view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+    view.connect('decide-policy', decide)
+    view.connect('permission-request', lambda _, request: (request.deny(), True)[1])
+    view.get_context().connect('download-started', lambda _, download: download.cancel())
+    window.connect('destroy', Gtk.main_quit)
+    window.add(view)
+    window.show_all()
+    view.load_uri(url)
+    Gtk.main()
+
+
 def dashboard(settings):
+    desktop_root = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'syncslop-desktop'
+    launcher = desktop_root / 'peer_desktop.py'
+    if launcher.is_file():
+        subprocess.Popen([sys.executable, str(launcher), '--install-dir', str(desktop_root), 'open'])
+        return
     result = post(settings['server'], '/api/web-ticket', {}, settings['token'])
-    subprocess.Popen(['xdg-open', settings['server'].rstrip('/') + '/#login=' + result['ticket']],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    gtk_window(settings['server'].rstrip('/') + '/#login=' + result['ticket'])
 
 
 def diagnostics_allowed(config, settings):
@@ -339,13 +378,17 @@ def main():
         settings = install(bundle, setup)
         dashboard(settings)
     except Exception as error:
-        page = Path(tempfile.gettempdir()) / 'syncslop-reporter-setup.html'
-        page.write_text('<!doctype html><meta name="viewport" content="width=device-width">'
-                        '<title>Syncslop setup</title><body style="font:18px system-ui;padding:30px;max-width:650px">'
-                        '<h1>Syncslop needs one more step</h1><p>' + html.escape(str(error)) +
-                        '</p><p>Open the private network connection configured for this dashboard, then open Install Syncslop again. '
-                        'If the setup expired, download a fresh laptop installer from the dashboard.</p>')
-        subprocess.Popen(['xdg-open', str(page)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            import gi
+            gi.require_version('Gtk', '3.0')
+            from gi.repository import Gtk
+            dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR,
+                buttons=Gtk.ButtonsType.CLOSE, text='Syncslop setup could not finish')
+            dialog.format_secondary_text(str(error) + '\nCheck the private network and retry setup.')
+            dialog.run()
+            dialog.destroy()
+        except (ImportError, ValueError):
+            raise SystemExit('Install Python GObject and WebKitGTK 4.1 to open Syncslop.') from error
 
 
 if __name__ == '__main__':

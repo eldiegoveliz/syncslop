@@ -71,7 +71,10 @@ async function check(browser, width) {
     assert.equal(await page.locator('#pending-count').innerText(), '6', 'Discovery must not be counted twice');
     await visibleText('#pending-detail', '3 sync changes · 3 items awaiting backup');
     await visibleText('#peers', '3 backup items waiting');
-    await visibleText('#peers', 'ConnectionRefusedError');
+    await visibleText('#peers', 'Connection needs attention');
+    await page.locator('#peers [data-peer]').click();
+    await visibleText('#device-list', 'ConnectionRefusedError');
+    await page.locator('[data-page="overview"]').click();
     assert.equal(await page.locator('#peers').innerText().then(text => text.includes('Connected')), false);
     await screenshot('offline-vault');
     await page.locator('#sync-next').click();
@@ -100,6 +103,7 @@ async function check(browser, width) {
     await visibleText('#archive-outbox', '1 of 1 vault receipts confirmed');
     await screenshot('confirmed-receipt');
     await page.locator('[data-page="folders"]').click();
+    await page.locator('#folders .folder-settings summary').click();
     await page.locator('#folders select').selectOption('sync');
     page.once('dialog', dialog => dialog.dismiss());
     await page.getByRole('button', {name: 'Save folder settings', exact: true}).click();

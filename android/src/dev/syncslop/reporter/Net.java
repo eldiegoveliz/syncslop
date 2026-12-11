@@ -5,6 +5,10 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 
 final class Net {
+ static final class ResponseException extends IOException {
+  final int status;
+  ResponseException(int status,String message){super(message);this.status=status;}
+ }
  static String server(String value) throws Exception {
   URI uri = new URI(value);
   String host = uri.getHost();
@@ -25,11 +29,13 @@ final class Net {
    try(OutputStream output=connection.getOutputStream()){output.write(value.toString().getBytes(StandardCharsets.UTF_8));}
    int code=connection.getResponseCode();
    InputStream input=code==200?connection.getInputStream():connection.getErrorStream();
-   if(input==null) throw new IOException("Server returned "+code);
+   if(input==null) throw new ResponseException(code,"Server returned "+code);
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-   try(InputStream read=input){byte[] chunk=new byte[2048]; int size; while((size=read.read(chunk))!=-1){bytes.write(chunk,0,size); if(bytes.size()>65536)throw new IOException("Server response too large");}}
-   JSONObject result=new JSONObject(bytes.toString("UTF-8"));
-   if(code!=200)throw new IOException(result.optString("error","Could not connect"));
+   try(InputStream read=input){byte[] chunk=new byte[2048]; int size; while((size=read.read(chunk))!=-1){bytes.write(chunk,0,size); if(bytes.size()>(route.equals("/api/device/deletions/review")?2097152:65536))throw new IOException("Server response too large");}}
+   JSONObject result;
+   try{result=new JSONObject(bytes.toString("UTF-8"));}
+   catch(org.json.JSONException invalid){if(code!=200)throw new ResponseException(code,"Server returned "+code);throw invalid;}
+   if(code!=200)throw new ResponseException(code,result.optString("error","Could not connect"));
    return result;
   }finally{connection.disconnect();}
  }

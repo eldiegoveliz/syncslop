@@ -26,10 +26,12 @@
 <div class="sync-summary"><div class="status-card"><span id="state-dot" class="state-dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-5m5 0V2M4 17h5m-5 0v5M20 7a8 8 0 0 0-14-2M4 17a8 8 0 0 0 14 2"/></svg></span><div class="status-copy"><h2 id="sync-state" aria-live="polite">Opening Syncslop…</h2><p id="sync-detail">Checking folders and devices.</p><p id="status-checked" class="muted"></p><button id="sync-next" class="text-button" hidden></button><p id="scan-progress" hidden></p></div>
 </div>
 <button id="review-file-changes" class="secondary" data-go="recovery" hidden>Review file changes</button>
+<button id="server-review-home" class="secondary" hidden>Review server deletions</button>
 <div id="sync-issues" class="card" hidden></div>
 <button id="retry-storage" class="secondary" hidden>Retry connected storage</button>
-<div class="metrics" aria-label="Storage and queue totals"><div class="card"><span class="label">Queued</span><strong id="pending-count">N/A</strong><p id="pending-detail">Sync changes and items awaiting backup.</p></div><div class="card"><span class="label">Bridge storage</span><strong id="bridge-size">N/A</strong></div><div class="card"><span class="label">In trash</span><strong id="trash-count">N/A</strong></div></div>
+<div class="metrics" aria-label="Storage and queue totals"><div class="card"><span class="label">Queued</span><strong id="pending-count">N/A</strong></div><div class="card"><span class="label">Bridge storage</span><strong id="bridge-size">N/A</strong></div><div class="card"><span class="label">In trash</span><strong id="trash-count">N/A</strong></div></div>
 </div>
+<p id="pending-detail">Sync changes and items awaiting backup.</p>
 <div class="overview-grid"><div class="overview-primary"><div class="section-row"><h2>Folders <span id="folder-count" class="section-count">0</span></h2><button class="text-button" data-go="folders">See all</button></div><div id="folder-overview" class="folder-list"><p>Loading your folders…</p></div></div><div class="overview-secondary"><div class="section-row"><h2>Devices</h2><button class="text-button" data-go="setup">Add device</button></div><div id="peers" class="device-list"><p>No other devices paired yet.</p></div>
 </div></div>
 <details class="card" id="file-activity"><summary>File activity</summary>
@@ -41,9 +43,15 @@
 <div class="note"><strong id="storage-root">Syncslop storage</strong><p>The bridge and trash stay in this dedicated directory. They are excluded from synchronization. Private pairing keys stay in the app's private storage.</p></div>
 </section>
 <section data-panel="recovery" hidden>
-<h1>Trash &amp; conflicts</h1><p class="intro">Restore deleted files or choose between conflicting versions.</p>
-<h2>Deletions awaiting approval</h2><div id="deletion-approvals" class="card"><p>No deletion batches awaiting approval.</p></div>
+<h1>Recovery</h1><p class="intro">Restore deleted files or choose between conflicting versions.</p>
+<section id="server-section" class="card">
+<div class="section-row"><h2>Server deletions</h2><button id="server-refresh" class="secondary" hidden>Check server</button></div>
+<button id="server-connect" class="text-button">Connect private server</button>
+<p id="server-message" role="status"></p><div id="server-review"></div></section>
+<h2>Deletions on this device</h2><div id="deletion-approvals" class="card"><p>No deletion batches awaiting approval.</p></div>
+<div id="holds-pages" class="pagination" hidden></div>
 <h2>Choose a version</h2><div id="conflicts" class="card"><p>No conflicting files.</p></div>
+<div id="conflicts-pages" class="pagination" hidden></div>
 <div class="section-row"><h2>Local trash</h2><button id="purge-expired" class="secondary">Clean expired trash</button></div><div id="trash" class="card"><p>No retained files.</p></div><div class="pagination"><button id="trash-prev" class="secondary" disabled>Previous</button><span id="trash-page"></span><button id="trash-next" class="secondary" disabled>Next</button></div>
 </section>
 <section data-panel="archives" hidden>
@@ -65,6 +73,11 @@
 </section>
 <section data-panel="setup" hidden>
 <h1>Devices</h1><div id="device-list" class="device-details"></div>
+<details class="card" id="server-link"><summary>Private server</summary>
+<p id="server-pair-state"></p>
+<form id="server-pair"><label>Server address<input id="server-address" type="url" autocomplete="off" spellcheck="false" required placeholder="https://…"></label>
+<label>Laptop setup code<input id="server-code" type="password" autocomplete="off" spellcheck="false" required minlength="20" maxlength="100"></label>
+<button>Connect server</button><p id="server-pair-message" role="status"></p></form></details>
 <details class="card" id="reading-preferences"><summary>Appearance</summary>
 <label for="display-theme">Theme</label><select id="display-theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
 <label class="checkbox"><input type="checkbox" id="text-contrast">Higher text contrast</label>

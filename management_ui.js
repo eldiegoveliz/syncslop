@@ -185,6 +185,17 @@ window.SyncslopManage = (() => {
   async function init() {
     try {
       const fragment = new URLSearchParams(location.hash.slice(1));
+      const back = byId('back-to-device');
+      if (fragment.has('login')) sessionStorage.removeItem('deviceAppReturn');
+      const target = fragment.get('return') || sessionStorage.getItem('deviceAppReturn') || '';
+      if (back && /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/$/.test(target)) {
+        const port = Number(target.split(':').pop().slice(0, -1));
+        if (port > 0 && port <= 65535) {
+          sessionStorage.setItem('deviceAppReturn', target);
+          back.href = target;
+          back.hidden = false;
+        }
+      }
       if (fragment.has('login')) {
         const ticket = fragment.get('login'); history.replaceState({}, '', location.pathname + location.search);
         session = await post('/api/web-login', {ticket}, false);

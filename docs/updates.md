@@ -2,25 +2,25 @@
 
 Download Android and Windows builds from [Syncslop Releases](https://github.com/eldiegoveliz/syncslop/releases).
 
-## Android 0.4.6.7
+## Android 0.4.6.8
 
 - [Download the signed APK](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-android.apk).
 - Add `https://github.com/eldiegoveliz/syncslop` as the GitHub source in Obtainium.
 - The APK includes the matching Termux engine. Follow [Android setup](android-setup.md) to set it up.
 - Choose **Settings → Language → Español (Latinoamérica)** to use the app in Latin American Spanish.
 
-## Windows x64 0.4.6.6
+## Windows x64 0.4.6.8
 
 1. [Download the Windows x64 ZIP](https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-windows.zip).
-2. Extract the entire ZIP and double-click **Install-Syncslop.cmd**.
-3. Open the **Syncslop** desktop shortcut and follow the [Windows setup guide](device-peer-setup.md#install-on-windows).
+2. Extract the entire ZIP, open **Syncslop Desktop**, and double-click **Install Syncslop.cmd**.
+3. Open the **Syncslop** desktop shortcut and follow the [desktop guide](desktop.md).
 
-The kit includes its Python runtime and TLS dependencies. Verify the downloads against the [release checksums](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
+This unsigned desktop kit requires WebView2 and includes Python and TLS dependencies. It uses a separate installation from the older signed Windows bootstrap. Verify the downloads against the [release checksums](https://github.com/eldiegoveliz/syncslop/releases/latest/download/SHA256SUMS).
 See [Build and verify the alpha](build.md) for other build targets.
 
-## Arch Linux 0.4.6.6
+## Arch Linux 0.4.6.8
 
-Extract the [Arch desktop kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.6/syncslop-0.4.6.6-arch-linux.tar.gz) and run **Install Syncslop.sh**. For a new installation with hidden storage, see the [Linux desktop guide](desktop.md).
+Extract the [Arch desktop kit](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.8/syncslop-0.4.6.8-arch-linux.tar.gz) and run **Install Syncslop.sh**. For a new installation with hidden storage, see the [Linux desktop guide](desktop.md).
 
 ## Multi-platform build workflow
 

@@ -69,6 +69,10 @@ $arguments = @('-B', '-c', $bootstrap, $source, '--install-dir', $InstallDir, 'i
 & $PythonExe @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Desktop installation failed; state/runtime.log retains startup details.' }
 
+$webview = Private-Directory (Join-Path $InstallDir 'webview')
+foreach ($file in 'window.ps1','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "webview\$file") -Destination $webview -Force
+}
 $icon = Join-Path $InstallDir 'syncslop.ico'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'syncslop.ico') -Destination $icon -Force
 $shell = New-Object -ComObject WScript.Shell

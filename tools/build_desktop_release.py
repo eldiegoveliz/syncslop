@@ -65,6 +65,13 @@ def windows_dependencies(source, cache, download):
         runtime.write_bytes(data)
     if not runtime.is_file() or digest(runtime.read_bytes()) != PYTHON_SHA256:
         raise ValueError('Missing or modified embedded Python; use --download-dependencies with a clean external cache')
+    sdk = cache / 'webview2.nupkg'
+    if download and not sdk.exists():
+        url = 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg'
+        with urllib.request.urlopen(url, timeout=45) as response:
+            sdk.write_bytes(response.read(16 * 1024 * 1024))
+    if not sdk.is_file() or digest(sdk.read_bytes()) != 'ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74':
+        raise ValueError('Missing or modified WebView2 SDK. Use --download-dependencies with a clean cache.')
     vendor = cache / 'windows-tls'
     if download:
         subprocess.run([sys.executable, str(source / 'tools/fetch_windows_tls.py'), '--output', str(vendor)], check=True)
@@ -76,6 +83,11 @@ def windows_dependencies(source, cache, download):
         raise ValueError('Windows desktop requires the pinned offline TLS kit; use --download-dependencies')
     selected = [selected[name] for name in sorted(selected)]
     entries = {'runtime/' + PYTHON_NAME: runtime.read_bytes()}
+    entries['desktop/webview/window.ps1'] = public_file(source,'desktop/window.ps1')
+    with zipfile.ZipFile(sdk) as package:
+        for name in ('lib/net462/Microsoft.Web.WebView2.Core.dll', 'lib/net462/Microsoft.Web.WebView2.WinForms.dll',
+                     'runtimes/win-x64/native/WebView2Loader.dll', 'LICENSE.txt'):
+            entries['desktop/webview/' + Path(name).name] = package.read(name)
     entries['app/vendor/windows/manifest.json'] = (json.dumps({'schema': 1, 'wheels': [
         {'filename': item['filename'], 'sha256': item['sha256']} for item in selected
     ]}, sort_keys=True, indent=2) + '\n').encode()

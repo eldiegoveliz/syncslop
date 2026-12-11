@@ -96,6 +96,15 @@ class PeerEngine(VaultEngineMixin):
                 state TEXT NOT NULL DEFAULT 'pending',error TEXT,attempts INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(collection,path));
             CREATE TABLE IF NOT EXISTS held_versions(id TEXT PRIMARY KEY,batch TEXT,collection TEXT,path TEXT);
+            -- Keep the review requirement even when one sibling invalidates a batch.
+            CREATE TABLE IF NOT EXISTS review_required(id TEXT PRIMARY KEY);
+            CREATE TRIGGER IF NOT EXISTS remember_review AFTER INSERT ON held_versions BEGIN
+                INSERT OR IGNORE INTO review_required VALUES(NEW.id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS retire_review AFTER DELETE ON heads BEGIN
+                DELETE FROM review_required WHERE id=OLD.id;
+            END;
+            INSERT OR IGNORE INTO review_required SELECT id FROM held_versions;
             CREATE INDEX IF NOT EXISTS held_deletion_status ON held_deletions(status);
             CREATE INDEX IF NOT EXISTS held_version_paths ON held_versions(collection,path);
             CREATE INDEX IF NOT EXISTS held_version_batches ON held_versions(batch);
@@ -1065,9 +1074,17 @@ class PeerEngine(VaultEngineMixin):
                 AND NOT EXISTS (SELECT 1 FROM held_versions WHERE held_versions.id=heads.id)
                 AND heads.collection IN ('''+(','.join('?' for _ in active) or 'NULL')+')',tuple(active)))
             held = self._guard_deletions(paths)
+            # Blocked paths must not consume every pass of the local worker.
+            # Keep parent/child ordering within each pass and rotate the start.
             paths.sort(key=lambda item:(self.store.heads(*item)[0]['kind']=='deleted',
                 -len(item[1].split('/')) if self.store.heads(*item)[0]['kind']=='deleted' else len(item[1].split('/')),item))
             applied,conflicts,blocked = 0,0,0
+            if len(paths) > max_entries:
+                start = getattr(self, '_apply_cursor', 0) % len(paths)
+                self._apply_cursor = (start + max_entries) % len(paths)
+                paths = paths[start:] + paths[:start]
+            else:
+                self._apply_cursor = 0
             for collection,path in paths[:max_entries]:
                 if collection not in self.sync_collections() or not self.collections[collection]['root'] or self._excluded(collection,path):
                     continue
@@ -1145,9 +1162,12 @@ class PeerEngine(VaultEngineMixin):
                 continue
             total=self.store.db.execute('''SELECT count(*) FROM installed WHERE collection=?
                 AND instr(value,'"kind":"deleted"')=0''',(collection,)).fetchone()[0]
-            if len(candidates)>maximum or len(candidates)>total*fraction:
+            requires_review = any(self.store.db.execute(
+                'SELECT 1 FROM review_required WHERE id=?',(identity,)).fetchone()
+                for item in candidates for identity in item['ids'])
+            if requires_review or len(candidates)>maximum or len(candidates)>total*fraction:
                 value = {'collection':collection,'deletions':candidates,'total_entries':total,'created_at':int(time.time())}
-                identity = hashlib.sha256(canonical([collection,[(v['path'],v['ids']) for v in candidates]])).hexdigest()
+                identity = hashlib.sha256(canonical([collection,candidates])).hexdigest()
                 with self.store.db:
                     self.store.db.execute('INSERT OR REPLACE INTO held_deletions VALUES(?,?,?)',(identity,canonical(value).decode(),'held'))
                     for deletion in candidates:
@@ -1177,6 +1197,7 @@ class PeerEngine(VaultEngineMixin):
             with self.store.db:
                 for deletion in value['deletions']:
                     for identity in deletion['ids']:
+                        self.store.db.execute('DELETE FROM review_required WHERE id=?',(identity,))
                         self.store.db.execute('INSERT OR REPLACE INTO deletion_approvals VALUES(?,?)',(identity,canonical(deletion).decode()))
                 self.store.db.execute("UPDATE held_deletions SET status='approved' WHERE id=?",(batch_id,))
                 self.store.db.execute('DELETE FROM held_versions WHERE batch=?',(batch_id,))
@@ -1247,7 +1268,10 @@ class PeerEngine(VaultEngineMixin):
             if collection not in self.sync_collections():
                 raise PeerError('Conflict resolution requires a sync collection')
             relative_path(path)
-            heads = self.store.heads(collection,path)
+            before = self.store.heads(collection,path)
+            if self._observe(collection,path) or self.store.heads(collection,path) != before:
+                raise PeerError('A local file changed. Review the current versions before choosing.')
+            heads = before
             if expected_versions is not None and (not isinstance(expected_versions, list)
                     or not all(isinstance(value, str) for value in expected_versions)
                     or sorted(expected_versions) != sorted(head['id'] for head in heads)):
@@ -1257,11 +1281,14 @@ class PeerEngine(VaultEngineMixin):
             chosen = next((v for v in heads if v['id'] == version_id),None)
             if not deleted and chosen is None:
                 raise PeerError('Choose one of the current preserved conflict versions')
+            previous = self._entry(collection,path,hash_content=True)
+            installed = self.store.installed(collection,path)
+            if (installed and not self._same_value(previous,installed)) or (not installed and previous['kind']!='deleted'):
+                raise PeerError('A local file changed. Review the current versions before choosing.')
             version = self.store.local_version(collection,path,'deleted' if deleted else chosen['kind'],
                 None if deleted else chosen['digest'],0 if deleted else chosen['size'],resolve=True)
             # A resolution is a pending filesystem mutation, not an installed
             # edit. Restore the old baseline for stale-target protection.
-            previous = self._entry(collection,path,hash_content=True)
             with self.store.db:
                 baseline = {'kind':previous['kind'],'digest':previous['digest'],'size':previous['size'],'stat':previous['stat'],
                             'id':version['id'],'clock':version['clock']}
@@ -1284,6 +1311,11 @@ class PeerEngine(VaultEngineMixin):
             if current['kind'] != 'deleted':
                 raise PeerError('Restore target already exists; choose a new path')
             source = self.store.trash / record['payload']
+            # Legacy root record.json payloads collided with their metadata.
+            if (record['path'].casefold() == 'record.json' and
+                    source.parent == self.store.trash / collection / record_id and
+                    self.store.object_valid(record['digest'],record['size'])):
+                source = self.store.object_path(record['digest'])
             if source.is_symlink() or digest_file(source) != record['digest']:
                 raise PeerError('Trash content changed; preserving it for review')
             digest,size,identity = self.store.capture(source)
@@ -1307,6 +1339,16 @@ class PeerEngine(VaultEngineMixin):
     def collect_garbage(self, now=None):
         with self._filesystem_lock,self.lock:
             return self.store.collect_garbage(now=now)
+
+    def held_page(self, *, limit=100, offset=0):
+        self._pagination(limit, offset)
+        with self.lock:
+            ordinary = self.sync_collections()
+            selected = ','.join('?' for _ in ordinary) or 'NULL'
+            return [{'id':row[0], **json.loads(row[1])} for row in self.store.db.execute(
+                "SELECT id,value FROM held_deletions WHERE status='held' AND EXISTS "
+                "(SELECT 1 FROM held_versions WHERE batch=held_deletions.id AND collection IN ("
+                + selected + ")) ORDER BY id LIMIT ? OFFSET ?", (*ordinary,limit,offset))]
 
     def list_conflicts(self, *, limit=100, offset=0):
         self._pagination(limit,offset)
@@ -1388,8 +1430,7 @@ class PeerEngine(VaultEngineMixin):
                 'paused':dict(self.paused),
                 'conflicts':conflicts,'conflict_count':conflict_count,
                 'trash':self.list_trash(limit=limit,offset=offset) if include_records else [],'trash_count':trash_count,'bridge_bytes':usage,
-                'held_deletions':[{'id':row[0],**json.loads(row[1])} for row in self.store.db.execute(
-                    'SELECT id,value FROM held_deletions WHERE '+held_filter+' LIMIT ? OFFSET ?',(*ordinary,limit,offset))] if include_records else [],
+                'held_deletions':self.held_page(limit=limit,offset=offset) if include_records else [],
                 'held_deletion_count':held_count,'records_limit':limit,'records_offset':offset,
                 'storage_available':shutil.disk_usage(self.store.root).free,'storage_budget_bytes':self.store.storage_budget_bytes,
                 'progress':{k:dict(v) for k,v in self.progress.items()},'errors':dict(self._errors),

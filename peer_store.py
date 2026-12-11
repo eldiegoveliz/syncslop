@@ -970,9 +970,21 @@ class PeerStore:
         identity = hashlib.sha256(canonical([version['id'],reason])).hexdigest()
         columns=('id','collection','path','digest','size','reason','deleted_at','expires_at','payload','state')
         previous = self.db.execute('SELECT * FROM trash WHERE id=?', (identity,)).fetchone()
-        target = self.trash / version['collection'] / identity / version['path']
+        folder = self.trash / version['collection'] / identity
+        metadata = folder / 'record.json'
+        # Preserve existing records and interrupted writes in the old layout.
+        # Keep all new payloads outside the metadata namespace.
+        legacy = folder / version['path']
+        if previous:
+            target = self.trash / previous[columns.index('payload')]
+        elif metadata.is_file() and not metadata.is_symlink() and stat_path(metadata).st_size <= 65536:
+            saved = json.loads(metadata.read_bytes())
+            target = legacy if saved.get('payload') == legacy.relative_to(self.trash).as_posix() else folder / 'payload' / version['path']
+        elif legacy.is_file() and legacy != metadata:
+            target = legacy
+        else:
+            target = folder / 'payload' / version['path']
         ensure_directory(target.parent)
-        metadata = target.parents[len(PurePosixPath(version['path']).parts)-1] / 'record.json'
         record = {'id':identity,'collection':version['collection'],'path':version['path'],'digest':version['digest'],
                   'size':version['size'],'reason':reason,'deleted_at':now,'expires_at':now+RETENTION_SECONDS,
                   'payload':target.relative_to(self.trash).as_posix(),'state':'retained'}

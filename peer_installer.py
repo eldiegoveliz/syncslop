@@ -24,7 +24,6 @@ import urllib.parse
 import urllib.error
 import urllib.request
 import uuid
-import webbrowser
 import zipfile
 
 PACKAGE = 'syncslop-peer'
@@ -667,6 +666,16 @@ def _startup(state, manifest, *, activate=True):
     _json(Path(state) / 'installation.json', manifest)
 
 
+def _open_window(state, manifest):
+    source = Path(manifest['native']['app']) if 'native' in manifest else _verify_installed(state,manifest['active'])
+    sys.path.insert(0,str(source))
+    try:
+        from peer_app import open_app_window
+        return open_app_window(_local(state,manifest,'/api/ticket',{})['url'], state)
+    finally:
+        sys.path.pop(0)
+
+
 def control(state_dir, action):
     state = _plain(state_dir)
     if (state / 'peer-updates.json').exists():
@@ -685,8 +694,7 @@ def control(state_dir, action):
         _app(state, manifest, 'start')
         result = _probe(state, manifest, require_engine=False)
         if action == 'open':
-            url = _local(state, manifest, '/api/ticket', {})['url']
-            webbrowser.open(url)  # Never print or persist a one-use browser ticket.
+            _open_window(state, manifest)
         return {'running': result['running'], 'engine_ready': result.get('engine_ready', False),
             'release_version': manifest['active']['version']}
 
@@ -1077,7 +1085,7 @@ def _windows_control(state, action):
         raise InstallError('Native peer control failed')
     value = json.loads(result.stdout)
     if action == 'open':
-        value = {'running': True, 'browser_opened': webbrowser.open(_local(state, manifest, '/api/ticket', {})['url'])}
+        value = {'running': True, 'window': _open_window(state, manifest)}
     value['release_version'] = manifest['active']['version']
     return value
 
