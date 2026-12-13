@@ -992,6 +992,50 @@ class DirectCycleTest(unittest.TestCase):
             len(list((self.base / "phone/downloads").glob("seed-*.txt"))), 101
         )
 
+    def test_one_approval_across_device_inspection_and_recovery_chunks(self):
+        from scheduler import Scheduler
+        self.seed_files(205)
+        c = self.coordinator
+        c.baseline()
+        scheduler = Scheduler(c.transport, c.work, ['downloads'])
+        self.addCleanup(scheduler.close)
+        paths = [f"seed-{number:03}.txt" for number in range(205)]
+        for path in paths:
+            (self.agents[0].root / path).unlink()
+        scheduler.schedule_paths('downloads', [{'path': p, 'action': 'delete'} for p in paths], 0)
+        self.assertEqual(scheduler.next_paths('downloads'), paths)
+        held = c.cycle(execute=True, confirm='downloads', paths=paths)
+        self.assertEqual(held['status'], 'approval-required')
+        self.assertEqual(held['deletion_guard']['delete_entries'], 205)
+        self.assertEqual(len(c.pending_deletions()['deletions']), 205)
+        scheduler.schedule_paths('downloads', [{'path': 'existing.txt', 'action': 'delete'}], 0)
+        (self.agents[0].root / 'existing.txt').unlink()
+        c.approve_deletions(held['plan_id'], held['plan_id'], expected_hash=held['plan_sha256'])
+        self.assertEqual(scheduler.next_paths('downloads'), paths)
+        report = c.cycle(execute=True, confirm='downloads', paths=paths)
+        self.assertEqual(report['status'], 'converged')
+        self.assertEqual(report['verified']['paths'], 205)
+        self.assertEqual(len(report['trash_recovery']['laptop']), 205)
+        self.assertTrue((self.agents[1].root / 'existing.txt').exists())
+        scheduler.complete_paths('downloads', paths)
+        self.assertEqual(scheduler.next_paths('downloads'), ['existing.txt'])
+
+    def test_edit_on_second_page_invalidates_whole_review(self):
+        self.seed_files(201)
+        c = self.coordinator
+        c.baseline()
+        paths = [f"seed-{number:03}.txt" for number in range(201)]
+        for path in paths:
+            (self.agents[0].root / path).unlink()
+        held = c.cycle(execute=True, confirm='downloads', paths=paths)
+        c.approve_deletions(held['plan_id'], held['plan_id'], expected_hash=held['plan_sha256'])
+        changed = self.agents[1].root / paths[-1]
+        changed.write_text('keep this edit')
+        report = c.cycle(execute=True, confirm='downloads', paths=paths)
+        self.assertEqual(report['status'], 'approval-stale')
+        self.assertTrue(all((self.agents[1].root / p).exists() for p in paths))
+        self.assertEqual(changed.read_text(), 'keep this edit')
+
     def test_incremental_delete_batch_keeps_the_existing_guard(self):
         self.seed_files(101)
         self.coordinator.max_delete_entries = 100

@@ -9,7 +9,7 @@ import sqlite3
 import time
 from pathlib import Path, PurePosixPath
 
-from automation import AutomationError, Coordinator, LocalTransport
+from automation import MAX_REVIEW_PATHS, AutomationError, Coordinator, LocalTransport
 from cloud import CloudError, valid_name, valid_path
 from queue_worker import Queue, QueueError
 
@@ -216,8 +216,10 @@ class Scheduler:
                WHERE collection=? AND action='delete' AND ready_at<=?""",
             (collection, now),
         ).fetchone()[0]
-        if delete_count > 100:
-            limit = 200
+        # Collect a deletion burst before applying the guard so one approval
+        # covers the ready set. Do not expand normal file transfer batches.
+        if delete_count > limit:
+            limit = min(delete_count, MAX_REVIEW_PATHS)
         return [
             row[0] for row in self.db.execute(
                 """SELECT path FROM pending_paths

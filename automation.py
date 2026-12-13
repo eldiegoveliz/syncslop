@@ -33,6 +33,9 @@ class AutomationError(Exception):
 
 MAX_BATCH_BYTES = 600_000_000
 MAX_BATCH_FILES = 200
+# Approval covers a fixed snapshot. Device inspections and recovery transfers
+# still run in small chunks, independently of the number of paths reviewed.
+MAX_REVIEW_PATHS = 10_000
 MAX_DELETE_ENTRIES = 100
 MAX_DELETE_PERCENT = 10
 DELETE_APPROVAL_TTL = 86400
@@ -522,7 +525,7 @@ class Coordinator:
             or set(context) not in (required, required | {"requested_paths"})
             or (context.get("requested_paths") is not None and (
                 not isinstance(context["requested_paths"], list)
-                or not 1 <= len(context["requested_paths"]) <= 200
+                or not 1 <= len(context["requested_paths"]) <= MAX_REVIEW_PATHS
                 or any(not isinstance(path, str) or valid_path(path) != path
                        for path in context["requested_paths"])
             ))
@@ -725,22 +728,26 @@ class Coordinator:
             if baseline is None:
                 raise AutomationError("path inspection requires a baseline")
             requested = sorted({valid_path(path) for path in paths})
-            if not requested or len(requested) > 200:
-                raise AutomationError("incremental cycle requires 1 to 200 paths")
-            results = self.request_both("inspect-paths", {"paths": requested})
-            policies = {
-                device: validate_policy(value.get("policy"), self.collection)
-                for device, value in results.items()
-            }
-            if policies["laptop"] != policies["phone"]:
-                raise AutomationError("device scan policies do not match")
-            snapshots = {
-                device: snapshot_from_inspection(
-                    baseline, device, value, requested
-                )
-                for device, value in results.items()
-            }
-            return snapshots, policies["laptop"]
+            if not requested or len(requested) > MAX_REVIEW_PATHS:
+                raise AutomationError(f"incremental cycle requires 1 to {MAX_REVIEW_PATHS} paths")
+            snapshots = {device: baseline for device in ("laptop", "phone")}
+            policy = None
+            for offset in range(0, len(requested), 200):
+                batch = requested[offset:offset + 200]
+                results = self.request_both("inspect-paths", {"paths": batch})
+                policies = {
+                    device: validate_policy(value.get("policy"), self.collection)
+                    for device, value in results.items()
+                }
+                if (policies["laptop"] != policies["phone"] or
+                        policy is not None and policy != policies["laptop"]):
+                    raise AutomationError("device scan policies do not match")
+                policy = policies["laptop"]
+                snapshots = {
+                    device: snapshot_from_inspection(snapshots[device], device, value, batch)
+                    for device, value in results.items()
+                }
+            return snapshots, policy
 
         scan_timeout = min(self.timeout, 900)
         jobs = {
