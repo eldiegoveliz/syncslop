@@ -1,6 +1,7 @@
 """Small, content-free sync status shared by dashboard and device apps."""
 import datetime
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -20,6 +21,34 @@ ERROR_TEXT = {
     'blocked': 'Some changes need review',
     'retrying': 'Retrying changes that could not finish',
 }
+
+
+def review_detail(directory, hold, now):
+    """Only a verified run can identify a completed batch. Never expose its paths."""
+    plan = hold.get('plan_id', '')
+    count = hold.get('guard', {}).get('delete_entries')
+    if not isinstance(plan, str) or not re.fullmatch('[a-f0-9]{32}', plan):
+        return 'Deletion approval is needed'
+    label = f"batch {plan[:8]}"
+    if type(count) is int:
+        label += f" ({count} items)" if count != 1 else " (1 item)"
+    message = 'Review ' + label
+    latest = 0
+    for path in (directory / 'runs').glob('*/report.json'):
+        try:
+            info = path.stat()
+            if (path.is_symlink() or path.parent.is_symlink() or info.st_size > 2_000_000
+                    or info.st_mtime <= latest or not 0 <= now - info.st_mtime <= 86400):
+                continue
+            run = json.loads(path.read_bytes())
+            previous = run['approved_plan']['plan_id']
+            if (run['status'] == 'converged' and run['verified'] and run['summary']['delete'] > 0
+                    and re.fullmatch('[a-f0-9]{32}', previous) and previous != plan):
+                latest = info.st_mtime
+                message = f"Batch {previous[:8]} completed. Review new {label}."
+        except (KeyError, OSError, TypeError, ValueError):
+            continue
+    return message
 
 
 def sync_status(work, controls, snapshot, now=None):
@@ -90,11 +119,13 @@ def sync_status(work, controls, snapshot, now=None):
                 worst = max(problems, key=lambda x:x[1])
                 state = 'attention' if worst[1] >= 3 or worst[2] in ('space','permission','blocked') else 'retrying'
                 error = ERROR_TEXT.get(worst[2], ERROR_TEXT['retrying'])
-            if count and last_success and now - last_success > 900:
+            if count and last_success and now - last_success > 900 and not hold:
                 state = 'attention'
                 error = error or 'No verified sync progress in the last 15 minutes'
             if needs_approval:
-                state, error = 'attention', 'Deletion approval is needed'
+                state, error = 'attention', review_detail(work / 'collections' / name, hold, now)
+            elif hold and not error:
+                state, error = 'syncing', 'Approval saved. Waiting for both devices to finish.'
             if name in paused:
                 state, error = 'paused', 'This folder is paused'
             result['collections'].append({'name': name, 'state': state,
@@ -125,6 +156,10 @@ def sync_status(work, controls, snapshot, now=None):
             if state in ('attention', 'paused', 'retrying'):
                 detail = next((c['last_error'] for c in result['collections']
                                if c['state'] == state and c['last_error']), detail)
+            review = next((c for c in result['collections']
+                           if c['state'] == 'attention' and c['review'] == 'required'), None)
+            if review:
+                detail = review['name'] + ' · ' + review['last_error']
             if result['retrying_paths']:
                 detail += f" · {result['retrying_paths']:,} paths awaiting retry"
             if ignored:detail += f' · {ignored} large files excluded'
