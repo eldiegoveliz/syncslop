@@ -957,6 +957,8 @@ def _windows_launcher(state):
 
 def _inventory(root):
     root = _plain(root)
+    if sys.platform.startswith('linux') and not root.exists():
+        return {}  # Arch uses system OpenSSL and has no embedded Windows runtime.
     if not root.is_dir():
         raise InstallError('Windows crypto vendor directory is unavailable')
     result = {}
@@ -1137,7 +1139,7 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
                     raise InstallError('An interrupted native candidate has changed')
             if (app / 'peer_embedded_bootstrap.py').read_bytes() != bootstrap or _inventory(app / 'vendor') != saved['vendor']:
                 raise InstallError('An interrupted native candidate failed its runtime check')
-            native._probe_staged(Path(state), app, Path(current['python']), tls=True)
+            native._probe_staged(Path(state), app, Path(current['python']), tls=not sys.platform.startswith('linux'))
         else:
             staging = _private(Path(state) / 'releases' / ('update-staging-' + uuid.uuid4().hex))
             try:
@@ -1145,10 +1147,11 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
                 for name, content in data.items():
                     _write(app / name, content)
                 _write(app / 'peer_embedded_bootstrap.py', bootstrap)
-                shutil.copytree(old_app / 'vendor', app / 'vendor', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+                if (old_app / 'vendor').is_dir():
+                    shutil.copytree(old_app / 'vendor', app / 'vendor', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
                 if _inventory(app / 'vendor') != saved['vendor']:
                     raise InstallError('Copied Windows crypto vendor failed its byte check')
-                native._probe_staged(Path(state), app, Path(current['python']), tls=True)
+                native._probe_staged(Path(state), app, Path(current['python']), tls=not sys.platform.startswith('linux'))
                 os.replace(staging, directory)
             finally:
                 if staging.exists():

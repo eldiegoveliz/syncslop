@@ -22,7 +22,11 @@ def main():
     args = parser.parse_args()
     if args.version is None:
         from release_manifest import read_release
-        args.version = read_release(args.source)['version_code']
+        release = read_release(args.source)
+        args.version = release['version_code']
+        if args.bundle_url is None and args.output.name == 'syncslop-peer.zip':
+            args.bundle_url = ('https://github.com/eldiegoveliz/syncslop/releases/download/v'
+                               + release['version'] + '/syncslop-peer.zip')
     print(json.dumps(build_bundle(args.source, args.output, args.signing_key,
                                  args.public_key, args.version, bundle_url=args.bundle_url)))
 

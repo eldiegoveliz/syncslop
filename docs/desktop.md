@@ -46,6 +46,14 @@ MSI, store registration, 32-bit, or ARM64 build is supplied.
 
 ## Arch Linux
 
+### Enable updates on an existing 0.4.6.8 or 0.4.6.9 preview
+
+Close the desktop window. Download [the one-time update helper](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.9/syncslop-update.pyz) and run `python3 -I ~/Downloads/syncslop-update.pyz` as the same user who installed Syncslop. The helper targets the default per-user installation. It installs the signed 0.4.6.9 engine, pins its release key and restarts the worker. Existing folders, login preferences and pairing stay in place.
+
+Reopen Syncslop and use **Devices → App updates → Check for an update**. Choose **Install verified update** when a newer release is available. Reopen the app after the worker restarts. Updates require a click. Avoid rerunning the preview installer over an installation with signed updates enabled.
+
+### New installation
+
 Install dependencies with your normal package manager:
 
 ```sh
