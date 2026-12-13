@@ -231,6 +231,46 @@ class DeviceDeletionsTest(unittest.TestCase):
                                 for path in agent.trash.root.rglob('old ü.txt') if path.is_file()))
         self.assertEqual(self.request('list', {}), (200, {'collections': []}))
 
+    def test_approved_batch_survives_queue_rotation_and_restart(self):
+        from scheduler import Scheduler
+        c = self.coordinator
+        c.clear_pending_deletion()
+        batch = ['keep.txt', 'old ü.txt']
+        held = c.cycle(execute=True, confirm='documents', paths=batch)
+        self.assertEqual(held['status'], 'approval-required')
+        scheduler = Scheduler(c.transport, self.monitor.work, ['documents'])
+        scheduler.schedule_paths('documents', batch, 0)
+        scheduler.delay('documents', 30)
+        scheduler.schedule_paths('documents', ['another.txt'], 0)
+        scheduler.close()
+        scheduler = Scheduler(c.transport, self.monitor.work, ['documents'])
+        self.addCleanup(scheduler.close)
+        self.assertEqual(scheduler.next_paths('documents', now=1), [])
+        plan_id = held['plan_id']
+        self.assertEqual(self.request('approve', dict(self.approval, plan_id=plan_id,
+            confirm=plan_id, plan_sha256=held['plan_sha256']))[0], 200)
+        paths = scheduler.next_paths('documents', now=10**10)
+        self.assertEqual(paths, batch)
+        self.assertEqual(c.cycle(execute=True, confirm='documents', paths=paths)['status'], 'converged')
+        scheduler.complete_paths('documents', paths)
+        self.assertEqual(scheduler.next_paths('documents', now=10**10), ['another.txt'])
+
+    def test_legacy_review_rechecks_operation_paths_and_keeps_unrelated_work(self):
+        from scheduler import Scheduler
+        c = self.coordinator
+        legacy = dict(self.context)
+        del legacy['requested_paths']
+        atomic_json(c.pending_context_path, legacy)
+        scheduler = Scheduler(c.transport, self.monitor.work, ['documents'])
+        self.addCleanup(scheduler.close)
+        scheduler.schedule_paths('documents', ['another.txt', 'old ü.txt'], 0)
+        self.assertEqual(self.request('approve', self.approval)[0], 200)
+        paths = scheduler.next_paths('documents')
+        self.assertEqual(paths, ['old ü.txt'])
+        self.assertEqual(c.cycle(execute=True, confirm='documents', paths=paths)['status'], 'converged')
+        scheduler.complete_paths('documents', paths)
+        self.assertEqual(scheduler.next_paths('documents'), ['another.txt'])
+
     def test_snapshot_change_after_approval_requires_fresh_review(self):
         self.assertEqual(self.request('approve', self.approval)[0], 200)
         (self.agents[1].root / 'old ü.txt').write_text('new version must survive')

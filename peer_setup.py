@@ -493,7 +493,33 @@ class CoordinatorClient:
             return {'url': credentials['server'] + '/#login=' + ticket
                 + '&return=' + urllib.parse.quote(return_url, safe='')}
 
+    def sync_status(self):
+        # Poll independently of the review lock. A slow status request must
+        # never block an approval or reset the reviewed page sequence.
+        result = self.paired_post('/api/sync-status', {})
+        def select(item, keys):
+            if not isinstance(item, dict):
+                raise CoordinatorError('Invalid server status.')
+            return {key: item[key] for key in keys.split()
+                    if key in item and type(item[key]) in (str, int, bool)}
+        status = select(result, 'state title detail sampled_at pending_checks retrying_paths')
+        devices = result.get('devices')
+        folders = result.get('collections')
+        deliveries = result.get('deliveries', [])
+        if (not isinstance(devices, dict) or not isinstance(folders, list)
+                or not isinstance(deliveries, list) or not isinstance(status.get('title'), str)):
+            raise CoordinatorError('Invalid server status.')
+        status['devices'] = {name: select(devices[name], 'online worker_recent app_recent')
+                             for name in ('phone', 'laptop') if name in devices}
+        status['collections'] = [select(folder, 'name state pending_checks last_error review')
+                                 for folder in folders]
+        status['deliveries'] = [select(item, 'path source destination size state started ended')
+                                for item in deliveries[:12]]
+        return status
+
     def execute(self, action, args):
+        if action == 'coordinator.status':
+            return self.sync_status()
         with self.lock:
             if action == 'coordinator.deletions.list':
                 self.reviewed.clear()

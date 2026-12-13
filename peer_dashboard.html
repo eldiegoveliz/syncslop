@@ -29,16 +29,17 @@
 <button id="server-review-home" class="secondary" hidden>Review server deletions</button>
 <div id="sync-issues" class="card" hidden></div>
 <button id="retry-storage" class="secondary" hidden>Retry connected storage</button>
+<div id="server-overview" class="server-grid" hidden></div>
 <div class="metrics" aria-label="Storage and queue totals"><div class="card"><span class="label">Queued</span><strong id="pending-count">N/A</strong></div><div class="card"><span class="label">Bridge storage</span><strong id="bridge-size">N/A</strong></div><div class="card"><span class="label">In trash</span><strong id="trash-count">N/A</strong></div></div>
 </div>
 <p id="pending-detail">Sync changes and items awaiting backup.</p>
-<div class="overview-grid"><div class="overview-primary"><div class="section-row"><h2>Folders <span id="folder-count" class="section-count">0</span></h2><button class="text-button" data-go="folders">See all</button></div><div id="folder-overview" class="folder-list"><p>Loading your folders…</p></div></div><div class="overview-secondary"><div class="section-row"><h2>Devices</h2><button class="text-button" data-go="setup">Add device</button></div><div id="peers" class="device-list"><p>No other devices paired yet.</p></div>
+<div class="overview-grid"><div class="overview-primary"><div class="section-row"><h2><span id="folder-label">Folders</span> <span id="folder-count" class="section-count">0</span></h2><button class="text-button" data-go="folders">See all</button></div><div id="folder-overview" class="folder-list"><p>Loading your folders…</p></div></div><div class="overview-secondary"><div class="section-row"><h2>Devices</h2><button class="text-button" data-go="setup">Add device</button></div><div id="peers" class="device-list"><p>No other devices paired yet.</p></div>
 </div></div>
 <details class="card" id="file-activity"><summary>File activity</summary>
-<div id="activity-transfers"></div><h2>Recent file changes</h2><div id="activity-files"></div></details>
+<div id="server-activity" hidden></div><div id="activity-transfers"></div><h2>Recent file changes</h2><div id="activity-files"></div></details>
 </section>
 <section data-panel="folders" hidden>
-<div class="title-row"><div><h1>Folders</h1></div><button id="open-add-folder" class="add-button">Add folder</button></div><div id="folders"></div>
+<div class="title-row"><div><h1>Folders</h1></div><button id="open-add-folder" class="add-button">Add folder</button></div><div id="server-folders" hidden></div><div id="folders"></div>
 <details class="card" id="add-folder-card"><summary>Add an existing folder</summary><form id="add-folder"><label>Folder name<input name="id" required pattern="[A-Za-z0-9_-]+" maxlength="64" placeholder="photos"></label><label>Folder on this device<input name="root" required placeholder="Full folder path"></label><label>Folder use<select name="mode"><option value="vault">Vault backup only</option><option value="sync">Full sync (two-way)</option></select></label><label class="checkbox"><input type="checkbox" name="sender_bridge"><span>Keep a sender bridge copy</span></label><p id="add-folder-mode-help" class="muted"></p><fieldset id="add-folder-targets"><legend>Back up versions to</legend></fieldset><p class="muted">On each vault, allow this device under Archives. Choose these settings before adding the folder; they apply from its first scan.</p><button>Add folder</button></form></details>
 <div class="note"><strong id="storage-root">Syncslop storage</strong><p>The bridge and trash stay in this dedicated directory. They are excluded from synchronization. Private pairing keys stay in the app's private storage.</p></div>
 </section>
@@ -72,7 +73,7 @@
 <div class="pagination" aria-label="Outgoing version pages"><button id="archive-outbox-prev" class="secondary" disabled>Previous</button><span id="archive-outbox-page"></span><button id="archive-outbox-next" class="secondary" disabled>Next</button></div>
 </section>
 <section data-panel="setup" hidden>
-<h1>Devices</h1><div id="device-list" class="device-details"></div>
+<h1>Devices</h1><div id="server-devices" hidden></div><div id="device-list" class="device-details"></div>
 <details class="card" id="server-link"><summary>Private server</summary>
 <p id="server-pair-state"></p>
 <form id="server-pair"><label>Server address<input id="server-address" type="url" autocomplete="off" spellcheck="false" required placeholder="https://…"></label>

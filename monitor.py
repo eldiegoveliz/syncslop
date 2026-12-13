@@ -22,6 +22,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+from sync_status import sync_status, recent_deliveries
 from device_reports import DeviceReports, ReportError
 from automation import Coordinator, AutomationError, value_digest
 from management import Management, ManagementError
@@ -187,7 +188,8 @@ def collection_status(work):
             item['hold'] = {
                 'plan_id': value['plan_id'], 'created_at': value['created_at'],
                 'guard': value['guard'],
-                'approval_present': (context.parent / 'approval.json').exists(),
+                'approval_present': Coordinator(None, work, directory.name, initialize=False)
+                    .approval_state({'context': value})[0] == 'valid',
             }
         collections.append(item)
     return collections
@@ -372,6 +374,7 @@ class Monitor:
         self.service_scope = service_scope
         self.lock = threading.Lock()
         self.snapshot = {}
+        self.sync_clients = {}
         self.stopped = threading.Event()
         self.management_address = '127.0.0.1'
         self.devices = DeviceReports(report_root or self.work / 'monitor-state', addresses)
@@ -389,7 +392,7 @@ class Monitor:
                            ('services', lambda: service_status(self.service_scope)), ('peers', peer_status)):
             try:
                 value[name] = read()
-            except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+            except (OSError, ValueError, KeyError, AutomationError, sqlite3.Error, subprocess.SubprocessError) as error:
                 value[name] = None
                 problems.append(name + ': ' + str(error))
         try:
@@ -610,6 +613,23 @@ def handler_for(monitor, html, host, downloads=None):
                     if set(value) != {'code'} or not isinstance(value['code'], str):
                         raise ReportError('Invalid setup code')
                     result = monitor.devices.redeem(value['code'], self.client_address[0])
+                elif path == '/api/sync-status':
+                    auth = self.headers.get('Authorization', '')
+                    if not auth.startswith('Bearer '):
+                        raise ReportError('Device credential required')
+                    device = monitor.devices.authenticate(auth[7:], self.client_address[0])
+                    if value:
+                        raise ReportError('Sync status request must be empty')
+                    with monitor.lock:
+                        monitor.sync_clients[device] = int(time.time())
+                        clients = dict(monitor.sync_clients)
+                    snapshot = dict(monitor.read(), sync_status_clients=clients)
+                    result = sync_status(monitor.work, monitor.devices.root, snapshot)
+                    if result['state'] != 'unknown':
+                        try:
+                            result = {**result, 'deliveries': recent_deliveries(monitor.queue)}
+                        except (OSError, ValueError, sqlite3.Error):
+                            pass
                 elif path in ('/api/device/deletions/list', '/api/device/deletions/review', '/api/device/deletions/approve'):
                     auth = self.headers.get('Authorization', '')
                     if not auth.startswith('Bearer '):

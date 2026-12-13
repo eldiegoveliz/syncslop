@@ -186,6 +186,25 @@ class Scheduler:
 
     def next_paths(self, collection, now=None):
         now = time.time() if now is None else now
+        # A held plan owns its original inspection batch until revalidation.
+        # Queue priority and retry order may have changed since the review.
+        if (self.work / 'collections' / collection / 'pending-delete').exists():
+            coordinator = Coordinator(self.transport, self.work, collection, initialize=False)
+            pending = coordinator.load_pending_deletion()
+            if pending:
+                scope = pending['context'].get('requested_paths')
+                if 'requested_paths' not in pending['context']:
+                    # Older holds did not record the scope. Recover a bounded
+                    # candidate and still require both original snapshot hashes.
+                    candidate = sorted({op['path'] for op in pending['plan']['operations']})
+                    if 0 < len(candidate) <= 200:
+                        scope = candidate
+                if scope:
+                    ready = dict(self.db.execute(
+                        'SELECT path,ready_at FROM pending_paths WHERE collection=?', (collection,)))
+                    if any(ready.get(path, 0) > now for path in scope):
+                        return []
+                    return scope
         row = self.db.execute(
             "SELECT step FROM batch_state WHERE collection=?", (collection,)
         ).fetchone()
@@ -330,7 +349,13 @@ def main():
             ready = scheduler.ready()
             reports = []
             for collection in ready:
-                paths = scheduler.next_paths(collection)
+                try:
+                    paths = scheduler.next_paths(collection)
+                except (AutomationError, CloudError, OSError, sqlite3.Error) as error:
+                    scheduler.delay(collection, 30)
+                    print(json.dumps({"collection": collection, "status": "retrying",
+                                      "error": str(error)}), flush=True)
+                    continue
                 if not paths:
                     continue
                 try:

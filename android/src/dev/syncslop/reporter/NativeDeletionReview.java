@@ -123,7 +123,8 @@ final class NativeDeletionReview {
             }
         } else if (review != null) {
             DeletionReview.Page page = review.pages().get(pageIndex);
-            text(activity.getString(R.string.deletion_summary, page.total, page.collection), true);
+            text(activity.getString(R.string.deletion_summary, page.total, page.collection,
+                    page.id.substring(0, Math.min(8, page.id.length()))), true);
             if (approved || page.approved) text(activity.getString(R.string.deletion_approved), true);
             else text(activity.getString(R.string.deletion_review_help), false);
             if (!page.entries.isEmpty()) {

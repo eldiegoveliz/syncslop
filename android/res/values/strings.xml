@@ -574,8 +574,8 @@
     <string name="deletion_review_again">Review again</string>
     <string name="deletion_none">No server deletions are waiting for approval.</string>
     <string name="deletion_choose">Select a folder to review its pending changes.</string>
-    <string name="deletion_summary">Items to delete in %2$s · %1$d</string>
-    <string name="deletion_approved">Approved. The next sync will check the files again before deleting them.</string>
+    <string name="deletion_summary">Items to delete in %2$s · %1$d · Batch %3$s</string>
+    <string name="deletion_approved">Approval saved for this batch. Sync will recheck the files. A different batch needs its own review.</string>
     <string name="deletion_review_help">Check each path and destination device before approving the whole list.</string>
     <string name="deletion_range">%1$d–%2$d of %3$d</string>
     <string name="deletion_destination">On %1$s · %2$s</string>

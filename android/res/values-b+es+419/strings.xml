@@ -574,8 +574,8 @@
     <string name="deletion_review_again">Revisar de nuevo</string>
     <string name="deletion_none">No hay eliminaciones pendientes de aprobación.</string>
     <string name="deletion_choose">Selecciona una carpeta para revisar sus cambios pendientes.</string>
-    <string name="deletion_summary">Elementos por eliminar en %2$s · %1$d</string>
-    <string name="deletion_approved">Aprobado. La próxima sincronización verificará los archivos antes de eliminarlos.</string>
+    <string name="deletion_summary">Elementos por eliminar en %2$s · %1$d · Lote %3$s</string>
+    <string name="deletion_approved">Aprobación guardada para este lote. Se verificarán los archivos al sincronizar. Cada lote requiere su propia revisión.</string>
     <string name="deletion_review_help">Revisa cada ruta y dispositivo de destino antes de aprobar toda la lista.</string>
     <string name="deletion_range">%1$d–%2$d de %3$d</string>
     <string name="deletion_destination">En %1$s · %2$s</string>

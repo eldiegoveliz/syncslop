@@ -16,12 +16,12 @@ the files again and waits for both agents to confirm trash support. If the
 plan changed or the connection dropped, refresh and check its current state.
 
 These are unsigned, locally built preview kits. They establish no release update
-trust. The `0.4.6.8` filename identifies this UI preview; the shared engine's
+trust. The `0.4.6.9` filename identifies this UI preview; the shared engine's
 release identity comes from the integrated source, not this package label.
 
 ## Windows 10 x64
 
-1. Extract the whole `syncslop-0.4.6.8-windows-x64.zip` archive.
+1. Extract the whole `syncslop-0.4.6.9-windows-x64.zip` archive.
 2. Double-click **Install Syncslop.cmd**. No administrator access is needed.
 3. Reopen **Syncslop** from the desktop or Start menu. Pair a device and choose
    folders in the dashboard.
@@ -52,7 +52,7 @@ Install dependencies with your normal package manager:
 sudo pacman -S --needed python openssl python-gobject webkit2gtk-4.1
 ```
 
-Extract `syncslop-0.4.6.8-arch-linux.tar.gz`, open its **Syncslop Desktop**
+Extract `syncslop-0.4.6.9-arch-linux.tar.gz`, open its **Syncslop Desktop**
 directory, then run:
 
 ```sh

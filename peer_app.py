@@ -502,7 +502,7 @@ class PeerApplication:
                         return self._reply(200, {'idle': application.drain_for_update()})
                     if self.path == '/api/ticket' and direct:
                         return self._reply(200, {'url': application.browser_url()})
-                    if self.path in ('/api/coordinator/deletions/list', '/api/coordinator/deletions/review',
+                    if self.path in ('/api/coordinator/status', '/api/coordinator/deletions/list', '/api/coordinator/deletions/review',
                                       '/api/coordinator/deletions/approve'):
                         # Never persist a review or replay an approval after restart.
                         try:

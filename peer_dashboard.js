@@ -339,16 +339,90 @@ function trashRestore(record){
 // A review remains bound to the paired server and the exact sequence of pages.
 let serverIdentity, reviewRequest=0, serverPages=[];
 const reviewBox=$('#server-review'), serverMessage=$('#server-message');
+let serverSync=null, serverError='', serverPoll=0, polling=false, lastPoll=0;
+function hasServer(status){
+  return Boolean(status.coordinator?.paired&&status.coordinator.server&&!/Android/i.test(navigator.userAgent));
+}
+async function pollServer(identity){
+  const request=++serverPoll;
+  polling=true;lastPoll=Date.now();
+  try{
+    const data=await api('/api/coordinator/status',{});
+    if(request!==serverPoll)return;
+    serverSync=data;serverError='';
+  }catch(error){
+    if(request!==serverPoll)return;
+    serverSync=null;serverError=error.message;
+  }finally{
+    if(request===serverPoll){
+      polling=false;
+      if(latest?.coordinator?.server===identity)render(latest);
+    }
+  }
+}
+function renderServer(status){
+  const active=hasServer(status), only=active&&!Object.keys(status.peers||{}).length;
+  const home=$('#server-overview'),folders=$('#server-folders'),devices=$('#server-devices'),activity=$('#server-activity');
+  for(const section of [home,folders,devices,activity])section.hidden=!active;
+  $('#device-list').hidden=only;
+  $('#peers').closest('.overview-secondary').hidden=only;
+  $('#pending-count').closest('.metrics').hidden=only&&!status.trash_count&&!status.pending_apply&&!status.archive_pending_count&&!status.bridge_bytes;
+  setText($('#folder-label'),active?'Local folders':'Folders');
+  if(!active)return;
+  const pause=$('#pause-all');
+  if(!pause.disabled)pause.textContent=pause.textContent.startsWith('Resume')?'Resume local folders':'Pause local folders';
+  const data=serverSync;
+  const waiting=serverError||'Checking private server…';
+  const reviews=data?.collections.filter(folder=>folder.review==='required')||[];
+  setText($('#server-review-home'),reviews.length?'Review deletions · '+reviews.map(f=>f.name).join(', '):'Review server deletions');
+  $('#server-review-home').classList.toggle('secondary',!reviews.length);
+  const signature=JSON.stringify([serverIdentity,serverError,data]);
+  if(home.dataset.signature===signature)return;
+  home.dataset.signature=signature;
+  const group=node('section'),links=node('section');
+  group.append(node('h2','Server folders'));
+  links.append(node('h2','Private network'));
+  if(!data?.collections.length)group.append(node('p',data?.detail||waiting));
+  for(const folder of data?.collections||[]){
+    const state=folder.review==='approved'?'Approval saved · waiting for sync':
+      folder.last_error||String(folder.state||'unknown').replaceAll('_',' ');
+    const count=folder.pending_checks;
+    group.append(row(folder.name,state+(count?' · '+count+' pending checks':'')));
+  }
+  if(!data)links.append(node('p',waiting));
+  for(const [key,label] of [['phone','Phone'],['laptop','Laptop']]){
+    const device=data?.devices[key];
+    if(!device)continue;
+    links.append(row(label,device.worker_recent?'Connected · sync worker active':
+      device.app_recent?'App connected · waiting for sync worker':device.online?'Connected':'No recent contact'));
+  }
+  home.replaceChildren(group,links);
+  folders.replaceChildren(group.cloneNode(true),node('h2','Local folders'));
+  devices.replaceChildren(links.cloneNode(true));
+  activity.replaceChildren(node('h2','Server transfers'));
+  if(!data?.deliveries.length)activity.append(node('p',data?'No recent server transfers reported.':waiting));
+  for(const item of data?.deliveries||[]){
+    const when=item.ended||item.started;
+    activity.append(row(item.path,item.source+' → '+item.destination+' · '+item.state+
+      (when?' · '+new Date(when*1000).toLocaleString():'')));
+  }
+  activity.append(node('h2','Local transfers'));
+}
+
 function serverState(status){
   const link=status.coordinator||{}, identity=link.paired?link.server:'';
   const phone=/Android/i.test(navigator.userAgent);
   $('#server-section').hidden=phone;
   $('#server-link').hidden=phone;
+  if(identity!==serverIdentity){
+    serverSync=null; serverError=''; ++serverPoll; polling=false; lastPoll=0;
+  }
+  if(identity&&!phone&&!polling&&Date.now()-lastPoll>=9000)pollServer(identity);
   if(identity===serverIdentity)return;
   $('#server-refresh').disabled=false;
   serverIdentity=identity; ++reviewRequest; serverPages=[];
   reviewBox.replaceChildren(); serverMessage.textContent='';
-  $('#server-pair-state').textContent=identity?'Connected to '+identity:link.message||'Connect a private server to review its deletions here.';
+  $('#server-pair-state').textContent=identity?'Paired with '+identity:link.message||'Connect a private server to review its deletions here.';
   $('#server-address').value=identity||'';
   $('#server-code').value='';
   $('#server-review-home').hidden=phone||!identity;
@@ -401,7 +475,8 @@ async function serverRequest(method,args){
       serverPages.push(data);showServerPage(serverPages.length-1);
     }else{
       serverPages=[];
-      serverMessage.textContent='Approved for '+data.collection+'. The next sync will check these files again before deleting them.';
+      serverMessage.textContent='Approval saved for '+data.collection+' · Batch '+data.plan_id.slice(0,8)+'. Sync will recheck this batch. A different batch needs its own review.';
+      lastPoll=0;
     }
   }catch(error){
     if(request===reviewRequest){
@@ -412,7 +487,7 @@ async function serverRequest(method,args){
 }
 function showServerPage(index){
   const plan=serverPages[index], {collection,total,plan_id,plan_sha256}=plan;
-  reviewBox.replaceChildren(node('h3',collection,'path'));
+  reviewBox.replaceChildren(node('h3',collection+' · Batch '+plan_id.slice(0,8),'path'));
   const start=serverPages[index-1]?.next_offset||0;
   serverMessage.textContent=plan.approved?'Already approved. Waiting for sync.':total?'Check each path and destination before approving the entire list.':'No files to delete.';
   if(total)reviewBox.append(node('p',`${start+1}–${start+plan.deletions.length} of ${total}`));
@@ -559,12 +634,15 @@ function render(status){
   else if(collections.every(folder=>folder.mode==='vault')){
     const captured=status.archive_captured_count||0,archived=status.archive_archived_count||0;
     summary(captured&&archived===captured?'Backups confirmed':captured?'Review backup receipts':'Ready to back up',`${archived} prepared versions have receipts from every selected vault. Only confirmed receipts establish a vault backup. Keep originals for any unconfirmed version.`,'archives','Review backup receipts');
+  }else if(hasServer(status)&&!peers.length){
+    summary(serverSync?.title||(serverError?'Private server unavailable':'Checking private server'),
+      serverSync?.detail||serverError||'Checking phone and laptop activity…');
   }else summary(peers.length?'Sync queue clear':'Connect a device',peers.length?'':'Choose your network and pair a phone or laptop.',peers.length?null:'setup','Connect a device');
   if(missing.length&&next.textContent==='Choose a vault')next.onclick=()=>openFolder(missing[0].id);
   const confirmed=['Sync queue clear','Backups confirmed','Archive vault ready'].includes($('#sync-state').textContent);
   $('#state-dot').classList.toggle('ready',confirmed);
   $('#state-dot').replaceChildren(icon(confirmed?'check':$('#state-dot').classList.contains('waiting')?'attention':'folder'));
-  renderPeers(status);renderFolders(status);renderFolderOverview(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);
+  renderPeers(status);renderFolders(status);renderFolderOverview(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);renderServer(status);
 }
 let statusRequest=0;
 const staleStatusMessage='Syncslop is temporarily unavailable. Reopen it from the phone if this continues.';

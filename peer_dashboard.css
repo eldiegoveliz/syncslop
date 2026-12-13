@@ -312,3 +312,9 @@ legend { padding: 0; font-size: var(--small); font-weight: 700; }
   .metrics .label { min-height: 3em; }
   .nav-pages button:focus-visible { outline: 2px solid var(--accent); }
 }
+
+.server-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 24px; margin: 24px 0; }
+.server-grid section, #server-folders section, #server-devices section { min-width: 0; padding: 18px; border: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); border-radius: 12px; }
+.server-grid h2, #server-folders section h2, #server-devices section h2 { margin: 0 0 8px; }
+.server-grid .row, #server-folders .row, #server-devices .row { padding: 10px 0; overflow-wrap: anywhere; }
+.server-grid .path, #server-folders .path, #server-devices .path { font-weight: 600; }

@@ -476,7 +476,7 @@ class Coordinator:
             shutil.rmtree(self.pending_delete)
 
     def save_pending_deletion(
-        self, plan, baseline, snapshots, policy_value, guard, run_id, deferred,
+        self, plan, baseline, snapshots, policy_value, guard, run_id, deferred, requested_paths=None,
     ):
         self.clear_pending_deletion()
         self.pending_delete.mkdir(mode=0o700)
@@ -491,6 +491,7 @@ class Coordinator:
             "run_id": run_id,
             "guard": guard,
             "deferred": deferred,
+            "requested_paths": requested_paths,
             "policy": policy_value,
             "snapshots": {
                 device: snapshot_identity(snapshot)
@@ -518,7 +519,13 @@ class Coordinator:
         }
         if (
             not isinstance(context, dict)
-            or set(context) != required
+            or set(context) not in (required, required | {"requested_paths"})
+            or (context.get("requested_paths") is not None and (
+                not isinstance(context["requested_paths"], list)
+                or not 1 <= len(context["requested_paths"]) <= 200
+                or any(not isinstance(path, str) or valid_path(path) != path
+                       for path in context["requested_paths"])
+            ))
             or context["version"] != 1
             or context["collection"] != self.collection
             or context["plan_id"] != plan["id"]
@@ -1000,6 +1007,11 @@ class Coordinator:
         requested_paths = None
         if paths is not None:
             requested_paths = sorted({valid_path(path) for path in paths})
+        if pending and "requested_paths" in pending["context"]:
+            reviewed = pending["context"]["requested_paths"]
+            if reviewed is not None and requested_paths is not None and reviewed != requested_paths:
+                raise AutomationError("pending review requires its original path batch")
+            requested_paths = reviewed
         current, scan_policy = self.scan_both(requested_paths, baseline)
         migrated_paths = 0
         expected_meta = {"version": 1, "policy": scan_policy}
@@ -1102,7 +1114,7 @@ class Coordinator:
             )
             if guard["blocked"]:
                 context = self.save_pending_deletion(
-                    plan, baseline, current, scan_policy, guard, run_id, deferred,
+                    plan, baseline, current, scan_policy, guard, run_id, deferred, requested_paths,
                 )
                 report["plan_id"] = plan["id"]
                 report["summary"] = plan["summary"]
