@@ -48,6 +48,11 @@
     <string name="bridge_service_stopped">The server sync service is not running</string>
     <string name="bridge_sync_catching_up">Sync is catching up</string>
     <string name="bridge_sync_current">Sync is up to date</string>
+    <string name="bridge_in_sync">Devices connected and in sync</string>
+    <string name="bridge_folders_current">All your folders are up to date</string>
+    <string name="bridge_devices_connected">Devices connected</string>
+    <string name="bridge_quiet_phone">No files exchanged with phone in the last day. New changes will sync automatically.</string>
+    <string name="bridge_quiet_laptop">No files exchanged with laptop in the last day. New changes will sync automatically.</string>
     <string name="bridge_sync_retrying">Sync is retrying some changes</string>
     <string name="bridge_transfer">Waiting for a device file transfer. Sync will retry automatically.</string>
     <string name="bridge_wait_both">Waiting for phone and laptop</string>

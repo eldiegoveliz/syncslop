@@ -30,6 +30,11 @@
         <item>@string/bridge_service_stopped</item>
         <item>@string/bridge_sync_catching_up</item>
         <item>@string/bridge_sync_current</item>
+        <item>@string/bridge_in_sync</item>
+        <item>@string/bridge_folders_current</item>
+        <item>@string/bridge_devices_connected</item>
+        <item>@string/bridge_quiet_phone</item>
+        <item>@string/bridge_quiet_laptop</item>
         <item>@string/bridge_sync_retrying</item>
         <item>@string/bridge_transfer</item>
         <item>@string/bridge_wait_both</item>

@@ -48,6 +48,11 @@
     <string name="bridge_service_stopped">El servicio de sincronización del servidor está detenido</string>
     <string name="bridge_sync_catching_up">Sincronizando cambios pendientes</string>
     <string name="bridge_sync_current">La sincronización está al día</string>
+    <string name="bridge_in_sync">Dispositivos conectados y sincronizados</string>
+    <string name="bridge_folders_current">Todas tus carpetas están al día</string>
+    <string name="bridge_devices_connected">Dispositivos conectados</string>
+    <string name="bridge_quiet_phone">No se han intercambiado archivos con el teléfono en el último día. Los cambios nuevos se sincronizarán automáticamente.</string>
+    <string name="bridge_quiet_laptop">No se han intercambiado archivos con la computadora en el último día. Los cambios nuevos se sincronizarán automáticamente.</string>
     <string name="bridge_sync_retrying">Se están reintentando algunos cambios</string>
     <string name="bridge_transfer">En espera de una transferencia. La sincronización se reintentará automáticamente.</string>
     <string name="bridge_wait_both">En espera del teléfono y la computadora</string>

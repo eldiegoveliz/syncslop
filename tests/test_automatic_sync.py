@@ -128,14 +128,25 @@ class CalmStatusTest(unittest.TestCase):
         with unittest.mock.patch('scheduler.time.time', return_value=self.now - 7200):
             self.scheduler.progress('documents', 'syncing', success=True)
 
-    def state(self):
+    def status(self, **changes):
         stamp = datetime.datetime.fromtimestamp(self.now, datetime.timezone.utc).isoformat()
         return sync_status(self.root, self.root, {
             'sampled_at': stamp, 'collections': [{'name': 'documents'}],
             'management': {'devices': {name: {'stale': False, 'report': {'running': True}}
                                        for name in ('phone', 'laptop')}},
             'services': [{'name': name, 'state': 'active'}
-                         for name in ('bridge-scheduler', 'bridge-queue')]}, now=self.now)['state']
+                         for name in ('bridge-scheduler', 'bridge-queue')], **changes}, now=self.now)
+
+    def state(self):
+        return self.status()['state']
+
+    def test_idle_connected_devices_are_in_sync(self):
+        for silence, expected in ((3600, ('up_to_date', 'Devices connected and in sync')),
+                                  (86401, ('waiting', 'Devices connected'))):
+            result = self.status(
+                management={}, sync_status_clients={'phone': self.now, 'laptop': self.now},
+                queue={'worker_activity': {'agent-phone': self.now - silence, 'agent-laptop': self.now}})
+            self.assertEqual((result['state'], result['title']), expected)
 
     def test_new_file_in_a_quiet_folder_is_syncing_until_it_stalls(self):
         self.scheduler.schedule_paths('documents', ['new'], self.now)

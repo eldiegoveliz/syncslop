@@ -12,6 +12,9 @@ CONNECTION_TEXT = {
     'connection-phone': 'Waiting for the phone to complete a file transfer. Sync will retry automatically.',
 }
 
+# An idle worker sends nothing, so silence shorter than this is normal.
+QUIET_WORKER_SECONDS = 86400
+
 # Retries back off from 5 seconds to 15 minutes, reaching this after about 20.
 PERSISTENT_ATTEMPTS = 8
 
@@ -57,7 +60,7 @@ def review_detail(directory, hold, now):
 def sync_status(work, controls, snapshot, now=None):
     now = time.time() if now is None else now
     work = Path(work)
-    devices = {}
+    devices, confirmed = {}, set()
     for name in ('phone', 'laptop'):
         item = snapshot.get('management', {}).get('devices', {}).get(name, {})
         report = item.get('report', {})
@@ -70,6 +73,8 @@ def sync_status(work, controls, snapshot, now=None):
         poll = snapshot.get('sync_status_clients', {}).get(name)
         app_recent = poll is not None and 0 <= now - poll <= 120
         worker_recent = bool(healthy_report or transfer_is_newer)
+        if worker_recent or last_transfer is not None and 0 <= now - last_transfer <= QUIET_WORKER_SECONDS:
+            confirmed.add(name)
         devices[name] = {'online': worker_recent or app_recent,
                          'app_recent': app_recent, 'worker_recent': worker_recent}
     result = {'version': 1, 'state': 'unknown', 'title': 'Checking sync',
@@ -165,9 +170,9 @@ def sync_status(work, controls, snapshot, now=None):
             state = min((c['state'] for c in result['collections']), key=order.index)
             titles = {'attention':'Some changes need attention','paused':'Sync is paused',
                       'retrying':'Sync is retrying some changes','unknown':'Checking sync',
-                      'syncing':'Sync is catching up','up_to_date':'Sync is up to date'}
+                      'syncing':'Sync is catching up','up_to_date':'Devices connected and in sync'}
             detail = f"{result['pending_checks']:,} queued change checks"
-            if state == 'up_to_date':detail = 'All synced folders have no pending changes'
+            if state == 'up_to_date':detail = 'All your folders are up to date'
             if state in ('attention', 'paused', 'retrying'):
                 detail = next((c['last_error'] for c in result['collections']
                                if c['state'] == state and c['last_error']), detail)
@@ -178,11 +183,11 @@ def sync_status(work, controls, snapshot, now=None):
             if result['retrying_paths']:
                 detail += f" · {result['retrying_paths']:,} paths awaiting retry"
             if ignored:detail += f' · {ignored} large files excluded'
-            unconfirmed = [name for name, device in devices.items() if not device['worker_recent']]
+            unconfirmed = [name for name in devices if name not in confirmed]
             if unconfirmed and state in ('up_to_date', 'syncing', 'retrying'):
-                # An idle worker sends nothing, so this needs no user action.
-                result.update(state='waiting', title='Apps connected',
-                              detail='Waiting for file activity from ' + ' and '.join(unconfirmed) + '.')
+                result.update(state='waiting', title='Devices connected',
+                              detail='No files exchanged with ' + ' and '.join(unconfirmed)
+                              + ' in the last day. New changes will sync automatically.')
             else:
                 result.update(state=state,title=titles[state],detail=detail)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
