@@ -162,7 +162,9 @@ class LocalTrash:
                     reserve = min(1024 * 1024 * 1024, max(64 * 1024 * 1024, shutil.disk_usage(self.root).total // 100))
                     if shutil.disk_usage(self.root).free < before.st_size + reserve:
                         raise TrashError('Not enough local space for the recovery copy; sync deletion remains pending')
-                    temporary = target.with_name('.' + target.name + '.' + uuid.uuid4().hex + '.tmp')
+                    # Keep this independent of the file name, which may already
+                    # be close to the filesystem's 255-byte limit.
+                    temporary = target.with_name('.' + uuid.uuid4().hex + '.tmp')
                     copy_staged_file(source, temporary, before.st_size, sha256, 0o600)
                     os.replace(temporary, target)
                 fsync_directory(target.parent)

@@ -168,3 +168,14 @@ python3 tools/request_local_update.py --socket /run/syncslop-monitor/update.sock
 The local socket stays private to the coordinator. This request enqueues the
 same signed device update used by the dashboard; an active folder change or
 first merge blocks it. It does not grant remote access or change release trust.
+
+## Apply deletions without review
+
+By default, the coordinator holds a batch that deletes more than 100 entries or
+10% of a collection until you approve it. To apply these batches automatically,
+add `--auto-approve-deletions COLLECTION` to the scheduler service command and
+restart the service. Repeat the option for each collection.
+
+Every batch is still checked against both devices before it is applied, and
+deleted files stay in each device's trash for 30 days. An accidental bulk
+deletion also propagates without a prompt, so restore it within that time.

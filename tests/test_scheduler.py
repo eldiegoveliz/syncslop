@@ -12,7 +12,7 @@ from queue_worker import Queue
 from cloud import CloudError, file_digest
 from device_agent import MultiAgent, load_config
 from scheduler import (
-    Scheduler, SchedulerError, report_delay, retry_delay, validate_event,
+    Scheduler, SchedulerError, report_delay, validate_event,
 )
 from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
@@ -125,16 +125,6 @@ class SchedulerTest(unittest.TestCase):
             finally:
                 scheduler.close()
 
-    def test_deterministic_path_error_uses_six_hour_retry(self):
-        self.assertEqual(
-            retry_delay("case-insensitive path collision: 'A' and 'a'"), 21600
-        )
-        self.assertEqual(
-            retry_delay("refusing to delete non-empty directory: folder"), 21600
-        )
-        self.assertEqual(retry_delay("offline"), 300)
-        self.assertEqual(retry_delay("cannot hash example.pdf: Permission denied"), 300)
-
     def test_unfinished_copy_remains_pending_then_retries_after_five_seconds(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -150,7 +140,7 @@ class SchedulerTest(unittest.TestCase):
             try:
                 scheduler.schedule_paths("downloads", ["example.pdf"], 0)
                 with patch("scheduler.time.time", return_value=1000):
-                    scheduler.delay("downloads", retry_delay(error))
+                    scheduler.recover_failure("downloads", ["example.pdf"], error)
             finally:
                 scheduler.close()
 

@@ -16,12 +16,12 @@ the files again and waits for both agents to confirm trash support. If the
 plan changed or the connection dropped, refresh and check its current state.
 
 These are unsigned, locally built preview kits. They establish no release update
-trust. The `0.4.6.10` filename identifies this UI preview; the shared engine's
+trust. The `0.4.6.11` filename identifies this UI preview; the shared engine's
 release identity comes from the integrated source, not this package label.
 
 ## Windows 10 x64
 
-1. Extract the whole `syncslop-0.4.6.10-windows-x64.zip` archive.
+1. Extract the whole `syncslop-0.4.6.11-windows-x64.zip` archive.
 2. Double-click **Install Syncslop.cmd**. No administrator access is needed.
 3. Reopen **Syncslop** from the desktop or Start menu. Pair a device and choose
    folders in the dashboard.
@@ -48,7 +48,7 @@ MSI, store registration, 32-bit, or ARM64 build is supplied.
 
 ### Enable updates on an existing 0.4.6.8 or 0.4.6.9 preview
 
-Close the desktop window. Download [the one-time update helper](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.10/syncslop-update.pyz) and run `python3 -I ~/Downloads/syncslop-update.pyz` as the same user who installed Syncslop. The helper targets the default per-user installation. It installs the signed 0.4.6.10 engine, pins its release key and restarts the worker. Existing folders, login preferences and pairing stay in place.
+Close the desktop window. Download [the one-time update helper](https://github.com/eldiegoveliz/syncslop/releases/download/v0.4.6.11/syncslop-update.pyz) and run `python3 -I ~/Downloads/syncslop-update.pyz` as the same user who installed Syncslop. The helper targets the default per-user installation. It installs the signed 0.4.6.11 engine, pins its release key and restarts the worker. Existing folders, login preferences and pairing stay in place.
 
 Reopen Syncslop and use **Devices → App updates → Check for an update**. Choose **Install verified update** when a newer release is available. Reopen the app after the worker restarts. Updates require a click. Avoid rerunning the preview installer over an installation with signed updates enabled.
 
@@ -60,7 +60,7 @@ Install dependencies with your normal package manager:
 sudo pacman -S --needed python openssl python-gobject webkit2gtk-4.1
 ```
 
-Extract `syncslop-0.4.6.10-arch-linux.tar.gz`, open its **Syncslop Desktop**
+Extract `syncslop-0.4.6.11-arch-linux.tar.gz`, open its **Syncslop Desktop**
 directory, then run:
 
 ```sh

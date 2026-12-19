@@ -31,6 +31,12 @@ class AutomationError(Exception):
     pass
 
 
+class DirectoryRecovery(AutomationError):
+    def __init__(self, path, children):
+        self.path, self.children = path, children
+        super().__init__('Directory contents changed; reconciling children first')
+
+
 MAX_BATCH_BYTES = 600_000_000
 MAX_BATCH_FILES = 200
 # Approval covers a fixed snapshot. Device inspections and recovery transfers
@@ -706,6 +712,24 @@ class Coordinator:
                 path.unlink(missing_ok=True)
                 (self.jobs / f"{job['id']}.json").unlink(missing_ok=True)
                 if not value["ok"]:
+                    recovery = value.get('recovery')
+                    if recovery is not None:
+                        if (job['action'] != 'apply-plan' or not isinstance(recovery, dict)
+                                or set(recovery) != {'kind', 'path', 'children'}
+                                or recovery['kind'] != 'directory-not-empty'):
+                            raise AutomationError('Invalid recovery detail')
+                        parent = valid_path(recovery['path'])
+                        planned = job['payload'].get('plan', {}).get('operations', [])
+                        if not any(x['path'] == parent and x['action'] == 'quarantine'
+                                   and x['destination_device'] == job['device']
+                                   and x['destination_kind'] == 'directory' for x in planned):
+                            raise AutomationError('Recovery path is outside the deletion plan')
+                        children = recovery['children']
+                        if (not isinstance(children, list) or len(children) > 200 or
+                                any(not isinstance(x, str) or valid_path(x) != x or
+                                    str(Path(x).parent) != parent for x in children)):
+                            raise AutomationError('Invalid recovery children')
+                        raise DirectoryRecovery(parent, sorted(set(children)))
                     raise AutomationError(
                         f"{job['device']} {job['action']} failed: {value.get('error', 'unknown error')}"
                     )
@@ -732,8 +756,18 @@ class Coordinator:
                 raise AutomationError(f"incremental cycle requires 1 to {MAX_REVIEW_PATHS} paths")
             snapshots = {device: baseline for device in ("laptop", "phone")}
             policy = None
-            for offset in range(0, len(requested), 200):
-                batch = requested[offset:offset + 200]
+            # New files may arrive before their directory events. Inspect their
+            # unknown ancestors too, so missing folders are explicitly planned.
+            known = {item["path"] for item in baseline["entries"]}
+            inspect = set(requested)
+            for path in requested:
+                while "/" in path:
+                    path = path.rsplit("/", 1)[0]
+                    if path not in known:
+                        inspect.add(path)
+            inspect = sorted(inspect)
+            for offset in range(0, len(inspect), 200):
+                batch = inspect[offset:offset + 200]
                 results = self.request_both("inspect-paths", {"paths": batch})
                 policies = {
                     device: validate_policy(value.get("policy"), self.collection)
@@ -972,6 +1006,13 @@ class Coordinator:
                     raise AutomationError('Trash placement was not confirmed; sync deletion remains pending')
                 receipts[device].extend(records)
         return receipts
+
+    def forget_directory(self, path):
+        """Stop tracking a directory that one device must keep locally."""
+        with self.guard():
+            baseline = json.loads(self.baseline_path.read_bytes())
+            atomic_json(self.baseline_path,
+                        advance_baseline(baseline, {'laptop': {'entries': []}}, [path]))
 
     def cycle(self, execute=False, confirm=None, paths=None):
         with self.guard():

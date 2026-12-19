@@ -21,6 +21,7 @@ from bridge_client import Client, ClientError
 from local_trash import LocalTrash
 from cloud import (
     CloudError,
+    DirectoryNotEmpty,
     Entry,
     State,
     apply_plan,
@@ -991,6 +992,27 @@ class Agent:
             raise AgentError("mutate-test payload is invalid")
         return self.mutate_test(payload["operations"])
 
+    def recovery_detail(self, error):
+        if not isinstance(error, DirectoryNotEmpty):
+            return None
+        self.check_root_identity()
+        path = valid_path(error.path)
+        # Only list direct children of the failed, validated directory. Each
+        # child will undergo ordinary two-device inspection before any change.
+        target = local_path(self.root, path)
+        item = safe_lstat(self.root, path)
+        if item is None or not stat.S_ISDIR(item.st_mode):
+            return {'kind': 'directory-not-empty', 'path': path, 'children': []}
+        children = []
+        with os.scandir(target) as entries:
+            for entry in entries:
+                child = valid_path(path + '/' + entry.name)
+                if not is_excluded_path(child, self.excludes) and not entry.is_symlink():
+                    children.append(child)
+                    if len(children) == 200:
+                        break
+        return {'kind': 'directory-not-empty', 'path': path, 'children': sorted(children)}
+
     def process_once(self):
         if self.trash is not None:
             self.trash.cleanup()
@@ -1025,6 +1047,12 @@ class Agent:
                         "version": 1, "job_id": job["id"], "device": self.device,
                         "action": job["action"], "ok": False, "error": str(error),
                     }
+                    try:
+                        detail = self.recovery_detail(error)
+                        if detail is not None:
+                            response['recovery'] = detail
+                    except (OSError, CloudError, AgentError):
+                        pass  # Preserve the original failure if inspection also fails.
                 result_path = self.results / f"{job['id']}.json"
                 atomic_json(result_path, response)
                 self.client.send(
@@ -1701,6 +1729,12 @@ class MultiAgent:
                         "version": 1, "job_id": job["id"], "device": self.device,
                         "action": job["action"], "ok": False, "error": str(error),
                     }
+                    try:
+                        detail = handler.recovery_detail(error)
+                        if detail is not None:
+                            response['recovery'] = detail
+                    except (OSError, CloudError, AgentError):
+                        pass  # Preserve the original failure if inspection also fails.
                 result_path = self.results / f"{job['id']}.json"
                 atomic_json(result_path, response)
                 self.client.send(

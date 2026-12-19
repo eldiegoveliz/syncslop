@@ -12,6 +12,9 @@ CONNECTION_TEXT = {
     'connection-phone': 'Waiting for the phone to complete a file transfer. Sync will retry automatically.',
 }
 
+# Retries back off from 5 seconds to 15 minutes, reaching this after about 20.
+PERSISTENT_ATTEMPTS = 8
+
 ERROR_TEXT = {
     'directory': 'Reconciling folder contents before deletion',
     'changing': 'Waiting for a changing file to settle',
@@ -80,7 +83,10 @@ def sync_status(work, controls, snapshot, now=None):
             return result
         db = sqlite3.connect(f'file:{work / "scheduler.sqlite"}?mode=ro', uri=True, timeout=2)
         try:
-            pending = dict(db.execute('SELECT collection,count(*) FROM pending_paths GROUP BY collection'))
+            pending, oldest_ready = {}, {}
+            for name, count, ready_at in db.execute(
+                    'SELECT collection,count(*),min(ready_at) FROM pending_paths GROUP BY collection'):
+                pending[name], oldest_ready[name] = count, ready_at
             tables = {x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             progress = {r[0]:r[1:] for r in db.execute('SELECT * FROM sync_progress')} if 'sync_progress' in tables else {}
             failures = {}
@@ -117,9 +123,18 @@ def sync_status(work, controls, snapshot, now=None):
                 state, error = 'retrying', CONNECTION_TEXT[row[3]]
             if problems:
                 worst = max(problems, key=lambda x:x[1])
-                state = 'attention' if worst[1] >= 3 or worst[2] in ('space','permission','blocked') else 'retrying'
+                # Ordinary retries resolve themselves. Ask for help only when
+                # the user can act, or when backoff has clearly not worked.
+                stuck = [x for x in problems if x[2] in ('space','permission','blocked')
+                         or x[1] >= PERSISTENT_ATTEMPTS and x[2] != 'changing']
+                if stuck:
+                    worst = max(stuck, key=lambda x:x[1])
+                state = 'attention' if stuck else 'retrying'
                 error = ERROR_TEXT.get(worst[2], ERROR_TEXT['retrying'])
-            if count and last_success and now - last_success > 900 and not hold:
+            # A quiet folder has an old last success. Only work that has itself
+            # been ready for 15 minutes shows that sync has stalled.
+            if (count and last_success and now - last_success > 900
+                    and now - oldest_ready[name] > 900 and not hold):
                 state = 'attention'
                 error = error or 'No verified sync progress in the last 15 minutes'
             if needs_approval:
@@ -165,7 +180,8 @@ def sync_status(work, controls, snapshot, now=None):
             if ignored:detail += f' · {ignored} large files excluded'
             unconfirmed = [name for name, device in devices.items() if not device['worker_recent']]
             if unconfirmed and state in ('up_to_date', 'syncing', 'retrying'):
-                result.update(state='attention', title='Apps connected',
+                # An idle worker sends nothing, so this needs no user action.
+                result.update(state='waiting', title='Apps connected',
                               detail='Waiting for file activity from ' + ' and '.join(unconfirmed) + '.')
             else:
                 result.update(state=state,title=titles[state],detail=detail)
