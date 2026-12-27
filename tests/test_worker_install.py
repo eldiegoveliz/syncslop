@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 import zipfile
@@ -36,7 +37,8 @@ class WorkerSourceTest(unittest.TestCase):
     def test_agent_and_manager_versions_move_together(self):
         agent = version_of(WORKER / 'device_agent.py', 'AGENT_VERSION')
         self.assertEqual(agent, version_of(WORKER / 'device_manager.py', 'MANAGED_VERSION'))
-        self.assertGreaterEqual(agent, 32, 'devices already run 31 and skip equal versions')
+        # 31 runs on devices; a v32 bundle without replacement retention was signed and briefly served.
+        self.assertGreaterEqual(agent, 33, 'devices skip equal versions')
 
     def test_bundle_is_reproducible_and_complete(self):
         key = WORKER / 'release_key.json'
@@ -86,6 +88,12 @@ class LocalInstallTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix='syncslop-worker-home-')
         self.home = Path(self.temporary.name)
         self.managers = []
+        # Workers and their children resolve Path.home(); keep them out of the real home.
+        environment = {name: value for name, value in os.environ.items() if not name.startswith('XDG_')}
+        environment['HOME'] = str(self.home)
+        patcher = mock.patch.dict(os.environ, environment, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         code = (WORKER / 'device_manager.py').read_text()
         self.module = {'__name__': 'syncslop_test_manager', 'SYNCSLOP_RELEASE_KEY': self.key,
                        'SYNCSLOP_MANAGER_SOURCE': code}
@@ -203,6 +211,7 @@ class LocalInstallTest(unittest.TestCase):
         self.assertEqual(current.state['argv'][current.state['argv'].index('--host') + 1], '127.0.0.1')
         self.assertTrue(current.state['desired'])
         self.assertIn('conflict_copy', (Path(current.state['bundle']) / 'device_agent.py').read_text())
+        self.assertTrue((self.home / '.local/state/syncslop-transfer').is_dir(), 'worker used the test home')
 
     def test_paused_worker_stays_paused(self):
         self.installed(31, running=False, desired=False)
@@ -291,6 +300,186 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class InterruptedInstallTest(LocalInstallTest):
+    """SIGKILL the installer between stopping the worker and starting it again."""
+
+    KILLER = """
+import json, os, signal, sys
+code = open(sys.argv[1]).read()
+m = {'__name__': 'syncslop_killed_install', 'SYNCSLOP_RELEASE_KEY': json.loads(open(sys.argv[2]).read()),
+     'SYNCSLOP_MANAGER_SOURCE': code}
+exec(compile(code, 'device_manager.py', 'exec'), m)
+point, calls = sys.argv[5], []
+manager = m['DeviceManager']
+if point == 'install_startup':
+    manager.install_startup = lambda self: os.kill(os.getpid(), signal.SIGKILL)
+else:
+    real = manager.start
+    def start(self):
+        calls.append(1)
+        if point == 'start' or len(calls) == 2:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real(self)
+    manager.start = start
+m['fetch'] = None
+m['install_local']('phone', 'http://127.0.0.1:9', json.loads(open(sys.argv[3]).read()), open(sys.argv[4], 'rb').read())
+"""
+
+    def killed(self, metadata, data, point):
+        work = Path(tempfile.mkdtemp(prefix='syncslop-killed-', dir=self.keys.name))
+        (work / 'key.json').write_text(json.dumps(self.key))
+        (work / 'metadata.json').write_text(json.dumps(metadata))
+        (work / 'bundle.zip').write_bytes(data)
+        result = subprocess.run([sys.executable, '-c', self.KILLER, str(WORKER / 'device_manager.py'),
+                                 str(work / 'key.json'), str(work / 'metadata.json'), str(work / 'bundle.zip'), point],
+                                capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, -9, result.stderr)
+        return self.manager()
+
+    def test_kill_before_restart_is_recovered_by_the_next_install(self):
+        self.installed(31)
+        manager = self.killed(*self.release(32), 'start')
+        self.assertTrue(manager.state['resume'])
+        self.assertFalse(manager.state['desired'])
+        self.assertFalse(manager.probe()['running'])
+        result = self.install(*self.release(32))
+        self.assertEqual((result['result'], result['running'], result['desired']), ('current', True, True), result)
+        self.assertNotIn('resume', self.manager().state)
+
+    def test_kill_before_boot_entry_is_recovered_by_diagnostics(self):
+        self.installed(31)
+        manager = self.killed(*self.release(32), 'install_startup')
+        self.assertTrue(manager.state['resume'])
+        manager.ensure_ready()
+        self.assertTrue(manager.probe()['running'])
+        self.assertTrue(manager.state['desired'])
+        self.assertNotIn('resume', manager.state)
+
+    def test_kill_before_restart_is_recovered_at_boot(self):
+        self.installed(31)
+        manager = self.killed(*self.release(32), 'start')
+        boot = manager.phone_startup_path()
+        self.assertIn('state.get("resume")', boot.read_text())
+        subprocess.Popen([sys.executable, str(boot)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        current = self.manager()
+        deadline = time.monotonic() + 30
+        while not current.probe()['running'] and time.monotonic() < deadline:
+            time.sleep(.2)
+        self.assertTrue(current.probe()['running'])
+        self.assertEqual(current.probe()['agent_version'], 32)
+        current.state = json.loads(current.path.read_bytes())
+        self.assertTrue(current.state['desired'])
+        self.assertNotIn('resume', current.state)
+
+    def test_boot_supervisor_stands_back_during_a_live_install(self):
+        self.installed(31)
+        manager = self.killed(*self.release(32), 'start')
+        with open(manager.root / 'manager.lock', 'a+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            subprocess.run([sys.executable, str(manager.phone_startup_path())], timeout=30, check=False,
+                           stdin=subprocess.DEVNULL, capture_output=True)
+        current = self.manager()
+        self.assertFalse(current.probe()['running'])
+        self.assertTrue(current.state['resume'])
+
+    def test_paused_worker_stays_paused_after_a_kill(self):
+        self.installed(31, running=False, desired=False)
+        manager = self.killed(*self.release(32), 'install_startup')
+        self.assertNotIn('resume', manager.state)
+        result = self.install(*self.release(32))
+        self.assertEqual((result['result'], result['running'], result['desired']), ('current', False, False), result)
+
+    def test_kill_during_rollback_restores_the_previous_worker(self):
+        self.installed(31)
+        manager = self.killed(*self.release(34, broken=True), 'rollback')
+        self.assertEqual(manager.probe()['agent_version'], 31)
+        self.assertTrue(manager.state['resume'])
+        result = self.install(*self.release(31))
+        self.assertEqual((result['result'], result['agent_version'], result['running']), ('current', 31, True), result)
+
+    def test_interrupted_broken_candidate_falls_back_and_does_not_wedge_installs(self):
+        self.installed(31)
+        manager = self.killed(*self.release(34, broken=True), 'start')
+        self.assertEqual(manager.probe()['agent_version'], 34)
+        self.assertEqual(Path(manager.state['previous']['bundle']).name.split('-')[0], '31')
+        # The same broken APK again: recovery returns to the last good worker, the retry rolls back.
+        with self.assertRaises(ValueError):
+            self.install(*self.release(34, broken=True))
+        current = self.manager()
+        self.assertEqual((current.probe()['agent_version'], current.probe()['running']), (31, True))
+        self.assertNotIn('previous', current.state)
+        # A newer good APK still upgrades.
+        result = self.install(*self.release(35))
+        self.assertEqual((result['result'], result['agent_version'], result['running']), ('installed', 35, True), result)
+
+    def test_broken_candidate_started_at_boot_does_not_block_a_good_update(self):
+        self.installed(31)
+        manager = self.killed(*self.release(34, broken=True), 'start')
+        subprocess.Popen([sys.executable, str(manager.phone_startup_path())], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(2)
+        result = self.install(*self.release(35))
+        self.assertEqual((result['agent_version'], result['running'], result['desired']), (35, True, True), result)
+        self.assertNotIn('previous', self.manager().state)
+
+    def test_interrupted_good_candidate_is_kept(self):
+        self.installed(31)
+        self.killed(*self.release(32), 'start')
+        result = self.install(*self.release(32))
+        self.assertEqual((result['result'], result['agent_version'], result['running']), ('current', 32, True), result)
+        self.assertNotIn('previous', self.manager().state)
+
+    def test_deliberate_stop_clears_a_pending_restart(self):
+        self.installed(31)
+        manager = self.killed(*self.release(32), 'start')
+        manager.execute({'id': '0' * 32, 'action': 'stop', 'args': {}, 'requested_at': int(time.time()),
+                         'expires_at': int(time.time()) + 60})
+        self.assertNotIn('resume', manager.state)
+        result = self.install(*self.release(32))
+        self.assertEqual((result['running'], result['desired']), (False, False), result)
+
+
+class AppManagedUpdatesTest(LocalInstallTest):
+    """With the app installing the worker, the manager never pulls one from the server."""
+
+    def test_installed_manager_keeps_the_flag_and_refuses_server_updates(self):
+        self.installed(32)
+        fetch = mock.Mock(side_effect=AssertionError('fetched from the server'))
+        code = (WORKER / 'device_manager.py').read_text()
+        namespace = {'__name__': 'syncslop_app_manager', 'SYNCSLOP_RELEASE_KEY': self.key,
+                     'SYNCSLOP_MANAGER_SOURCE': code, 'SYNCSLOP_LOCAL_UPDATES': True}
+        exec(compile(code, 'device_manager.py', 'exec'), namespace)
+        installed_code = (Path(self.manager().state['bundle']) / 'device_manager.py').read_text()
+        self.assertIn('MANAGED_VERSION = 32', installed_code, 'equal-version installed manager')
+        namespace['MANAGED_VERSION'] = 32
+        original_exec = exec
+        def guarded(code, scope, *rest):
+            scope['fetch'] = fetch
+            return original_exec(code, scope, *rest)
+        with mock.patch('builtins.exec', guarded):
+            manager = namespace['manager_for']('phone', OFFLINE, self.home)
+        self.managers.append(manager)
+        self.assertNotEqual(type(manager).__module__, 'syncslop_app_manager', 'loaded the installed manager')
+        manager.state.pop('next_bootstrap', None)
+        manager.ensure_ready()
+        manager.execute({'id': '1' * 32, 'action': 'update', 'args': {}, 'requested_at': int(time.time()),
+                         'expires_at': int(time.time()) + 60})
+        self.assertFalse(manager.state['last_result']['ok'])
+        self.assertIn('Syncslop app', manager.state['last_result']['error'])
+        fetch.assert_not_called()
+
+    def test_older_installed_worker_is_not_bootstrapped_from_the_server(self):
+        self.installed(31)
+        fetch = mock.Mock(side_effect=AssertionError('fetched from the server'))
+        with mock.patch.dict(self.module, {'fetch': fetch, 'SYNCSLOP_LOCAL_UPDATES': True}):
+            manager = self.module['manager_for']('phone', OFFLINE, self.home)
+            self.managers.append(manager)
+            manager.ensure_ready()
+        fetch.assert_not_called()
+        self.assertEqual(manager.probe()['agent_version'], 31)
+
+
 def app_program():
     """The exact Python the app hands Termux, read from its Java source."""
     java = (SOURCE / 'android/src/dev/syncslop/reporter/WorkerTermuxInstall.java').read_text()
@@ -367,3 +556,5 @@ class AppProgramTest(LocalInstallTest):
 
 for name in [name for name in dir(LocalInstallTest) if name.startswith('test_')]:
     setattr(AppProgramTest, name, None)
+    setattr(InterruptedInstallTest, name, None)
+    setattr(AppManagedUpdatesTest, name, None)

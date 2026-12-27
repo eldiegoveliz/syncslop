@@ -202,6 +202,8 @@ public class WorkerInstallTest {
         WorkerTermuxInstall.maybe(app, true);
         deliver(failed);
         assertEquals("exit", prefs.getString("worker_install_reason", ""));
+        assertTrue("a killed installer is retried on the next launch within a minute",
+                prefs.getLong("worker_install_next_at", 0) <= System.currentTimeMillis() + WorkerTermuxInstall.RETRY_DIED);
         assertFalse(prefs.getAll().toString().contains(secret));
     }
 

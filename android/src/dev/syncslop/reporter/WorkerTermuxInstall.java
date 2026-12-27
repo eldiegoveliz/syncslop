@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class WorkerTermuxInstall {
  static final String PERMISSION="com.termux.permission.RUN_COMMAND";
- static final long RUN_WINDOW=4*60*1000L, RETRY_BUSY=2*60*1000L, RETRY_FAILED=10*60*1000L, RETRY_ABSENT=24*60*60*1000L;
+ static final long RUN_WINDOW=4*60*1000L, RETRY_BUSY=2*60*1000L, RETRY_FAILED=10*60*1000L, RETRY_DIED=60*1000L, RETRY_ABSENT=24*60*60*1000L;
  static final String PROGRAM="import base64,hashlib,json,socket,sys\nfrom pathlib import Path\n"+
   "def fail(stage,error):\n"+
   " kind=type(error).__name__\n"+
@@ -203,6 +203,9 @@ final class WorkerTermuxInstall {
     }
    }
   }catch(Exception error){reason="report";}
+  // A killed installer may have stopped the worker; the manager restarts it on the next run,
+  // so the next launch should not wait long.
+  if(reason.equals("exit")||reason.equals("command")||reason.equals("report"))next=now+RETRY_DIED;
   edit.putString("worker_install_state",state).putLong("worker_install_next_at",next);
   if(!reason.isEmpty())edit.putString("worker_install_reason",reason);
   edit.apply();

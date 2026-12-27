@@ -24,7 +24,7 @@ import zipfile
 FILES = {'device_agent.py', 'cloud.py', 'bridge_client.py', 'local_trash.py',
          'device_manager.py', 'reporter.py', 'resource_report.py', 'release_key.json', '__main__.py'}
 LAPTOP_UNITS = ('bridge-agent.service', 'bridge-agent-laptop.service')
-MANAGED_VERSION = 32
+MANAGED_VERSION = 33
 
 
 def atomic(path, value):
@@ -245,6 +245,11 @@ class DeviceManager:
                 'collections': folders, 'last_result': self.state.get('last_result'), 'error': error}
 
     def ensure_ready(self):
+        try:
+            self.resume_interrupted()
+        except Exception as error:
+            self.state['bootstrap_error'] = str(error)[:240]
+            self.save()
         report = self.probe()
         if report['available'] and (report['agent_version'] or 0) >= MANAGED_VERSION:
             failed = False
@@ -288,6 +293,9 @@ class DeviceManager:
             return
         if not report['available'] or self.state.get('next_bootstrap', 0) > time.time():
             return
+        if globals().get('SYNCSLOP_LOCAL_UPDATES'):
+            # The app carries a signed worker and installs it under the same lock.
+            return
         self.state['next_bootstrap'] = time.time() + 300
         self.save()
         try:
@@ -323,7 +331,7 @@ class DeviceManager:
         code = '#!' + sys.executable + '\n# Managed by Syncslop\nimport json,os,sys\nfrom pathlib import Path\n'
         code += 'path=Path(' + repr(str(self.path)) + ')\n'
         code += 'if path.exists():\n state=json.loads(path.read_bytes())\n'
-        code += ' if state.get("desired"):\n'
+        code += ' if state.get("desired") or state.get("resume"):\n'
         argv = [sys.executable, None, '--device', self.device, '--server', self.server, '--state-home', str(self.home), '--supervise']
         code += '  argv=' + repr(argv) + '\n  argv[1]=str(Path(state["bundle"])/"device_manager.py")\n  os.execv(sys.executable,argv)\n'
         temporary = boot.with_suffix('.new')
@@ -363,6 +371,67 @@ class DeviceManager:
         self.state['unit'] = name
         self.save()
         return name
+
+    def hold_restart(self, was_running):
+        """Record before stopping that the worker must come back, even if this process dies."""
+        if was_running:
+            self.state['resume'] = True
+            self.save()
+
+    def release_restart(self):
+        changed = self.state.pop('resume', None) is not None
+        changed = self.state.pop('previous', None) is not None or changed
+        if changed:
+            self.save()
+
+    def settle_candidate(self):
+        """After an interrupted switch, keep the new worker if it runs, else go back to the last good one."""
+        try:
+            if self.running() is None:
+                self.start()
+            healthy = self.probe()['running']
+        except Exception:
+            healthy = False
+        if healthy:
+            self.release_restart()
+            return
+        try:
+            self.stop()
+        except Exception:
+            pass
+        previous = self.state.pop('previous')
+        unit = previous.pop('unit', None)
+        self.state.update(previous)
+        self.state['resume'] = True
+        self.save()
+        if self.device == 'phone':
+            self.install_startup()
+        elif unit is not None:
+            (self.home / '.config/systemd/user' / self.laptop_unit()).write_text(unit)
+            subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True, capture_output=True, timeout=15)
+        self.start()
+        self.release_restart()
+
+    def resume_interrupted(self):
+        """Finish a restart an interrupted update or settings change left undone.
+
+        Only a worker that was running or meant to run carries the mark, so a
+        paused worker stays paused. A switch that died before its new worker was
+        confirmed falls back to the last good worker kept on disk. Call with the
+        manager lock held.
+        """
+        if self.state.get('previous') and (self.state.get('resume') or self.state.get('desired')):
+            self.settle_candidate()
+            return True
+        if not self.state.get('resume'):
+            return False
+        if self.running() is None:
+            self.start()
+        elif not self.state.get('desired'):
+            self.state['desired'] = True
+        self.state.pop('resume', None)
+        self.save()
+        return True
 
     def stop(self):
         pid = self.running()
@@ -507,6 +576,9 @@ class DeviceManager:
             raise ValueError('Sync did not start' + (' (' + diagnostic + ')' if diagnostic else '') + '. Check its resource and management status.')
 
     def update(self):
+        if globals().get('SYNCSLOP_LOCAL_UPDATES'):
+            # The app installs its signed worker under the manager lock; never race it from the server.
+            raise ValueError('This phone gets worker updates from the Syncslop app')
         current = agent_version(self.state['bundle'])
         metadata = json.loads(fetch(self.server, '/api/agent-update', 16384))
         release = verify_release(metadata)
@@ -566,6 +638,14 @@ class DeviceManager:
         old_unit = unit.read_bytes() if unit is not None and unit.exists() else None
         boot = self.phone_startup_path()
         old_boot = boot.read_bytes() if self.device == 'phone' and boot.exists() else None
+        # Keep the last good worker on disk until the new one is confirmed running.
+        previous = {name: old_state[name] for name in ('bundle', 'config', 'argv')}
+        if old_unit is not None:
+            previous['unit'] = old_unit.decode()
+        self.state['previous'] = previous
+        if was_running:
+            self.state['resume'] = True
+        self.save()
         self.stop()
         try:
             config = self.home / '.config/syncslop-agent/config.json'
@@ -590,12 +670,15 @@ class DeviceManager:
                 subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True, capture_output=True, timeout=15)
             if was_running:
                 self.start()
+            self.release_restart()
         except Exception as failure:
             try:
                 self.stop()
             except Exception:
                 pass
             self.state = old_state
+            if was_running:
+                self.state['resume'] = True
             self.save()
             if self.device == 'phone':
                 if old_boot is not None:
@@ -611,6 +694,7 @@ class DeviceManager:
                     self.start()
                 except Exception as rollback:
                     raise ValueError('Sync update failed and the old worker needs a restart: ' + str(rollback)) from failure
+            self.release_restart()
             raise
         return True
 
@@ -658,12 +742,14 @@ class DeviceManager:
         if any(left == right or left in right.parents or right in left.parents for index, left in enumerate(roots) for right in roots[index + 1:]):
             raise ValueError('Synced folders must not overlap')
         was_running = self.running() is not None
+        self.hold_restart(was_running)
         self.stop()
         try:
             shutil.copy2(path, self.root / ('config-before-' + str(int(time.time())) + '.json'))
             atomic(path, config)
             if was_running:
                 self.start()
+            self.release_restart()
         except Exception as failure:
             self.stop()
             path.write_bytes(raw)
@@ -673,6 +759,7 @@ class DeviceManager:
                     self.start()
                 except Exception as rollback:
                     raise ValueError('Folder change failed and the previous sync worker needs a restart: ' + str(rollback)) from failure
+            self.release_restart()
             raise
         finally:
             candidate.unlink(missing_ok=True)
@@ -695,11 +782,16 @@ class DeviceManager:
                 raise ValueError('This operation cannot run extra commands')
             elif action == 'start':
                 self.start()
+                self.release_restart()
             elif action == 'stop':
+                # A deliberate stop overrides a restart an interrupted operation left pending.
+                self.state.pop('resume', None)
                 self.stop()
             elif action == 'restart':
+                self.hold_restart(True)
                 self.stop()
                 self.start()
+                self.release_restart()
             elif action == 'update':
                 self.update()
             else:
@@ -716,6 +808,19 @@ class DeviceManager:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        state = json.loads(self.path.read_bytes())
+        if state.get('resume') and not state.get('desired'):
+            # Started at boot after an update or settings change died between stop and start.
+            # A live operation holds the manager lock and restarts the worker itself.
+            with open(self.root / 'manager.lock', 'a+') as guard:
+                try:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+                state['desired'] = True
+                state.pop('resume', None)
+                self.state = state
+                self.save()
         (self.root / 'supervisor.pid').write_text(str(os.getpid()))
         child = None
         def stop(_signal, _frame):
@@ -763,6 +868,11 @@ def install_local(device, server, metadata, data, home=None):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {'result': 'busy'}
+        try:
+            manager.resume_interrupted()
+        except Exception:
+            # A failed recovery must not block a newer worker; installing it restarts the worker.
+            pass
         before = manager.probe()
         if not before['available'] or not manager.state.get('bundle'):
             return {'result': 'absent'}
@@ -794,6 +904,8 @@ def manager_for(device, server, home=None):
         if manager_version(code) < MANAGED_VERSION:
             return manager
         namespace = {'__name__': 'syncslop_installed_manager', 'SYNCSLOP_RELEASE_KEY': public_key(), 'SYNCSLOP_MANAGER_SOURCE': code}
+        if globals().get('SYNCSLOP_LOCAL_UPDATES'):
+            namespace['SYNCSLOP_LOCAL_UPDATES'] = True
         exec(compile(code, str(source), 'exec'), namespace)
         return namespace['DeviceManager'](device, server, manager.home)
     return manager
@@ -817,7 +929,10 @@ def main():
     except BlockingIOError:
         raise SystemExit('Another device operation is running')
     if args.command:
-        manager.execute(json.loads(base64.b64decode(args.command, validate=True)))
+        command = json.loads(base64.b64decode(args.command, validate=True))
+        if not (isinstance(command, dict) and command.get('action') == 'stop'):
+            manager.resume_interrupted()
+        manager.execute(command)
     print(json.dumps(manager.probe()))
 
 

@@ -21,6 +21,9 @@ final class TermuxAccess {
   return "base64.b64decode('"+Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8))+"').decode('utf-8')";
  }
  static String program(String manager,String resources,String key,String server,String operation) throws IOException {
+  return program(manager,resources,key,server,operation,false);
+ }
+ static String program(String manager,String resources,String key,String server,String operation,boolean localUpdates) throws IOException {
   String program="import base64,json,time\nfrom pathlib import Path\n"+
    "def diagnostic(stage,error):\n"+
    " kind=type(error).__name__\n"+
@@ -33,7 +36,7 @@ final class TermuxAccess {
    "report={};failure=None\n"+
    "try:\n"+
    " source="+decoded(manager)+"\n"+
-   " m={'__name__':'syncslop_manager','SYNCSLOP_RELEASE_KEY':json.loads("+decoded(key)+"),'SYNCSLOP_MANAGER_SOURCE':source}\n"+
+   " m={'__name__':'syncslop_manager','SYNCSLOP_RELEASE_KEY':json.loads("+decoded(key)+"),'SYNCSLOP_MANAGER_SOURCE':source"+(localUpdates?",'SYNCSLOP_LOCAL_UPDATES':True":"")+"}\n"+
    " exec(compile(source,'syncslop_manager.py','exec'),m)\n"+
    " manager=m['manager_for']('phone',"+decoded(server)+")\n"+
    // The bundled worker install takes the same lock; never run both at once.
@@ -60,13 +63,17 @@ final class TermuxAccess {
   if(program.getBytes(StandardCharsets.UTF_8).length>120*1024)throw new IOException("Termux helper command is too large. Update the reporter app.");
   return program;
  }
+ // With a signed worker in the APK, the app installs it; the manager skips its own server update.
+ private static boolean bundledWorker(Context context) {
+  try(InputStream ignored=context.getAssets().open("worker_agent.json")){return true;}catch(IOException error){return false;}
+ }
  static void collect(Context context,String operation) throws Exception {
   if(!DiagnosticConsent.allowed(ReportService.prefs(context)))return;
   if(System.currentTimeMillis()<ReportService.prefs(context).getLong("termux_running_until",0))return;
   if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)
    throw new IOException("Enable Termux access in the reporter app.");
   String program=program(asset(context,"device_manager.py"),asset(context,"resource_report.py"),asset(context,"release_key.json"),
-   Net.server(ReportService.prefs(context).getString("server","")),operation);
+   Net.server(ReportService.prefs(context).getString("server","")),operation,bundledWorker(context));
   PendingIntent result=PendingIntent.getBroadcast(context,1,new Intent(context,TermuxResult.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
   Intent command=new Intent("com.termux.RUN_COMMAND");command.setClassName("com.termux","com.termux.app.RunCommandService");
   command.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/python");

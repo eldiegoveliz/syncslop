@@ -46,7 +46,7 @@ ACTIONS = {
     "send-trash-plan", "archive-plan", "preserve-conflict-copy",
 }
 MODES = {"read-only", "read-write", "direct", "test"}
-AGENT_VERSION = 32
+AGENT_VERSION = 33
 COMPLETED_JOB_LIMIT = 1000
 REJECTED_JOB_LIMIT = 100
 

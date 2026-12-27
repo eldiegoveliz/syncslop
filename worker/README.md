@@ -29,3 +29,16 @@ The Android app installs the bundled worker through Termux after an app update,
 without the server and without diagnostic sharing, through `install_local` in
 `device_manager.py`. It keeps folders, config, pairing and the paused or running
 choice, and restores the previous worker if the new one does not start.
+
+Before it stops a running worker for an update or a folder change, the manager
+records that the worker must come back. If the process dies before the restart,
+the next install, management run or boot restarts it. A paused worker stays
+paused. While the app manages the worker, the manager does not fetch worker
+updates from the server.
+
+## Recovery copies
+
+In direct mode with local trash, every file an incoming sync deletes or
+replaces is kept in trash for 30 days. The replaced copy is verified against the
+planned version first; if the file changed, or there is not enough space for the
+copy, the change is refused and the file is left as it is.
