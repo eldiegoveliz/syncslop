@@ -22,6 +22,7 @@ FILES = (*RUNTIME, 'installer.py', 'peer_installer.py', 'server_update.py', 'rel
 STAMP = 'server-signature.json'
 LIMIT = 8 * 1024 * 1024
 TIMER = 'syncslop-update.timer'
+FAILED = 'server-failed-update.json'
 
 
 def verify(files, key):
@@ -91,7 +92,8 @@ def health(setup):
     raise RuntimeError('Updated server did not become healthy')
 
 
-def update(setup):
+def update(setup, *, retry=False):
+    """Install the newest signed release, once unless a person asks to retry it."""
     state = setup.state
     if state.get('role') != 'server' or not state.get('server_signed') or not state.get('installed'):
         raise ValueError('Only signed, completed server installations can auto-update')
@@ -118,6 +120,12 @@ def update(setup):
     version, files = unpack(_download(URL, LIMIT), key)
     if version <= max(old, state.get('highest_server', 0)):
         return 'current'
+    failure = setup.state_root / FAILED
+    identity = {'version': version, 'signature_sha256': hashlib.sha256(files[STAMP]).hexdigest()}
+    if not retry and load(failure, {}) == identity:
+        # It already stopped this server and was rolled back. The timer would
+        # repeat that forever; wait for another release or --retry.
+        return 'failed_before'
     target = setup.app / 'releases' / ('server-' + str(version) + '-' + hashlib.sha256(files[STAMP]).hexdigest()[:16])
     if not target.exists():
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -133,6 +141,9 @@ def update(setup):
             if folder.is_dir() and not folder.is_symlink():
                 lock = locks.enter_context((folder / '.operation.lock').open('a+'))
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Recorded before the services stop, so a crash or power loss during the
+        # switch counts as a failure too. Success removes it.
+        save_json(failure, identity)
         save_json(journal, {'version': version})
         try:
             setup.systemctl('stop', *units)
@@ -149,6 +160,7 @@ def update(setup):
             journal.unlink()
             raise
         journal.unlink()
+        failure.unlink()
     return 'updated'
 
 
@@ -156,4 +168,4 @@ if __name__ == '__main__':
     root = Path.home().resolve()
     with (root / '.local/state/syncslop-setup/setup.lock').open('a+') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(update(Installer(root)))
+        print(update(Installer(root), retry=sys.argv[1:] == ['--retry']))

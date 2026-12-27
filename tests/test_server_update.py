@@ -24,6 +24,7 @@ class ServerUpdate(unittest.TestCase):
         private, public = keypair(root)
         kit = root / 'kit'
         archive = root / 'server.zip'
+        self.kit, self.archive, self.keys = kit, archive, (private, public)
         updates.package(Path(__file__).resolve().parents[1], archive, private, public)
         self.old = archive.read_bytes()
         with zipfile.ZipFile(archive) as package:
@@ -59,6 +60,58 @@ class ServerUpdate(unittest.TestCase):
                 updates.update(self.setup)
             self.assertEqual(self.current.resolve(), self.previous)
             self.assertEqual(installer.load(self.setup.record)['release'], str(self.previous))
+
+    def test_failed_release_is_not_installed_again_automatically(self):
+        def update(download, health=None, services=None, **options):
+            # A new installer each time, as each timer run is a new process.
+            setup = installer.Installer(self.home)
+            with patch.object(updates, '_download', return_value=download), patch.object(
+                    updates, 'health', side_effect=health), patch.object(
+                    setup, 'systemctl', side_effect=services) as calls:
+                try:
+                    return updates.update(setup, **options), calls.call_count
+                finally:
+                    self.calls = calls.call_count
+
+        unhealthy = [None, RuntimeError('failed'), None]
+        with self.assertRaises(RuntimeError):
+            update(self.new, unhealthy)
+        self.assertGreater(self.calls, 0)
+        self.assertEqual(update(self.new), ('failed_before', 0))
+        self.assertEqual(self.current.resolve(), self.previous)
+
+        # A person may still choose the same release.
+        with self.assertRaises(RuntimeError):
+            update(self.new, unhealthy, retry=True)
+        self.assertGreater(self.calls, 0)
+        self.assertEqual(update(self.new), ('failed_before', 0))
+
+        # Losing power during the switch counts as a failure as well.
+        (self.setup.state_root / updates.FAILED).unlink()
+
+        def power_loss(action, *units):
+            if action == 'start':
+                raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            update(self.new, services=power_loss)
+        self.assertNotEqual(self.current.resolve(), self.previous)
+        self.assertEqual(update(self.new), ('failed_before', 1))  # Only the recovery restarts.
+        self.assertEqual(self.current.resolve(), self.previous)
+        self.assertEqual(update(self.new), ('failed_before', 0))
+
+        release = self.kit / 'release.json'
+        release.write_text(json.dumps({'version_code': self.version + 1}))
+        updates.package(self.kit, self.archive, *self.keys)
+        self.assertEqual(update(self.archive.read_bytes())[0], 'updated')
+        self.assertFalse((self.setup.state_root / updates.FAILED).exists())
+        self.assertEqual(installer.load(self.setup.record)['highest_server'], self.version + 1)
+
+    def test_failure_before_the_switch_is_tried_again(self):
+        with patch.object(updates, '_download', return_value=self.new), patch.object(
+                self.setup, 'systemctl'), patch.object(updates, 'health', side_effect=RuntimeError('offline')):
+            with self.assertRaises(RuntimeError):
+                updates.update(self.setup)
+        self.test_success_and_no_downgrade()
 
     def test_busy_collection_and_modified_source_do_not_restart(self):
         folder = Path(self.setup.state['work']) / 'collections/documents'
