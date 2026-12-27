@@ -1059,6 +1059,23 @@ def execute_apply(
             ):
                 temporary.unlink(missing_ok=True)
                 raise CloudError(f"destination changed during apply: {path}")
+            if current is not None and delete_mode == "direct" and trash is not None:
+                # A replaced version stays recoverable, as a directly deleted one does.
+                # The copy is verified against the planned hash, so a late edit
+                # refuses the replacement and leaves the file in place.
+                try:
+                    if current.kind != "file":
+                        raise CloudError(f"replacement target is not a file: {path}")
+                    trash.retain(target, plan["id"], path, item["destination_sha256"],
+                                 "sync-replacement")
+                    current = inspect_local_entry(root, path)
+                    if not entry_matches(
+                        current, item["destination_kind"], item["destination_sha256"]
+                    ):
+                        raise CloudError(f"destination changed during apply: {path}")
+                except BaseException:
+                    temporary.unlink(missing_ok=True)
+                    raise
             backup_target = None
             if current is not None and delete_mode == "quarantine":
                 backup_target = local_path(quarantine, task["backup_relative"])

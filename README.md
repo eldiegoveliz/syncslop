@@ -44,7 +44,7 @@ Standalone sync shows scan progress and file problems locally. You can troublesh
 
 For the legacy Linux companion, run `python3 ~/.local/share/syncslop-reporter/reporter.pyz --telemetry on` to opt in, or use `--telemetry off` to stop. Reporting also enables the companion’s private dashboard management channel.
 
-When you delete a file on the phone, Syncslop skips its extra trash copy. Recovery then depends on the app you used to delete it. Syncslop still protects files that an incoming sync deletes or replaces. Previously captured trash and laptop vault versions remain available under their existing retention rules.
+When you delete a file on the phone, Syncslop skips its extra trash copy. Recovery then depends on the app you used to delete it. Syncslop still protects files that an incoming sync deletes or replaces: it keeps the previous version in the folder's local trash for 30 days, so files that change often use extra phone storage for that time. If there is not enough free space for that copy, the incoming change waits until space is freed. Previously captured trash and laptop vault versions remain available under their existing retention rules.
 
 ## Screenshots
 

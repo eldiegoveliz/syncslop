@@ -70,7 +70,7 @@ class LocalTrash:
         if not isinstance(plan_id, str) or not re.fullmatch('[0-9a-f]{32}', plan_id):
             raise TrashError('Invalid trash plan')
         valid_path(relative)
-        if reason not in ('manual-deletion', 'sync-deletion'):
+        if reason not in ('manual-deletion', 'sync-deletion', 'sync-replacement'):
             raise TrashError('Invalid trash reason')
         key = hashlib.sha256((plan_id + '\0' + relative + '\0' + reason).encode()).hexdigest()
         payload = f'{self.collection}/{plan_id}/{reason}/{relative}'
@@ -134,6 +134,7 @@ class LocalTrash:
                     raise TrashError('An untracked trash payload already exists')
             elif existing.get('complete'):
                 return existing
+        created = existing is None
         if existing is None:
             existing = {'version': 1, 'collection': self.collection, 'plan_id': plan_id,
                         'original_root': str(self.collection_root),
@@ -141,6 +142,21 @@ class LocalTrash:
                         'reason': reason, 'deleted_at': now,
                         'expires_at': now + RETENTION_SECONDS, 'complete': False}
             self.write_record(record, existing)
+        try:
+            self._place(source, target, payload, entry, sha256, move, kind)
+        except BaseException:
+            # A refused placement (a late edit, no space) leaves nothing to recover. Drop only the
+            # record this call created, and only while no payload exists; never touch a payload.
+            if created and inspect_local_entry(self.root, payload) is None:
+                record.unlink(missing_ok=True)
+            raise
+        existing['complete'] = True
+        self.write_record(record, existing)
+        self.count += 1
+        self.write_record(self.records / 'status.json', self.status())
+        return existing
+
+    def _place(self, source, target, payload, entry, sha256, move, kind):
         safe_mkdir_parents(self.root, target.parent)
         if entry is None:
             if kind == 'directory':
@@ -161,7 +177,7 @@ class LocalTrash:
                 else:
                     reserve = min(1024 * 1024 * 1024, max(64 * 1024 * 1024, shutil.disk_usage(self.root).total // 100))
                     if shutil.disk_usage(self.root).free < before.st_size + reserve:
-                        raise TrashError('Not enough local space for the recovery copy; sync deletion remains pending')
+                        raise TrashError('Not enough local space for the recovery copy; the sync change remains pending')
                     # Keep this independent of the file name, which may already
                     # be close to the filesystem's 255-byte limit.
                     temporary = target.with_name('.' + uuid.uuid4().hex + '.tmp')
@@ -172,11 +188,6 @@ class LocalTrash:
             # Keep unknown/new children: only empty directories may be removed.
             Path(source).rmdir()
             fsync_directory(Path(source).parent)
-        existing['complete'] = True
-        self.write_record(record, existing)
-        self.count += 1
-        self.write_record(self.records / 'status.json', self.status())
-        return existing
 
     def cleanup(self, now=None, force=False):
         now = int(time.time()) if now is None else now
