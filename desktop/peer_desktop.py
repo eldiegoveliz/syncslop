@@ -97,13 +97,48 @@ def install(root, source, *, data_dir=None, hidden_data=False, autostart=False, 
                 'secrets_dir': str(secrets), 'syncslop_root': str(data), 'mode': 'device',
                 'collections': [{'id': 'files', 'root': str(data / 'files'), 'excludes': []}],
                 'peers': [], 'open_browser': False, 'dashboard_port': 0, 'peer_port': 0})
+        updates = source / 'update'
+        if updates.is_dir():
+            import peer_installer as installer
+            key = updates / 'public.json'
+            metadata = updates / 'syncslop-peer.json'
+            bundle = updates / 'syncslop-peer.zip'
+            release = installer.verify_metadata(metadata, key)
+            contents = installer._bundle(bundle, release, key)
+            for filename, body in contents.items():
+                if filename != 'peer_release_key.json' and (source / filename).read_bytes() != body:
+                    raise ValueError('Signed desktop content differs from ' + filename)
+        existing = (root / 'peer-updates.json').exists()
+        if existing:
+            if not updates.is_dir():
+                raise ValueError('A signed installation requires a signed desktop kit')
+            saved = installer._windows_manifest(root)
+            if saved['trusted_key'] != installer._key(key):
+                raise ValueError('Desktop kit signing identity differs')
+            if release['version'] < saved['highest_version']:
+                raise ValueError('An older kit cannot replace an updated desktop')
         for name in ('peer_desktop.py', 'peer_platform.py', 'peer_windows_launcher.py', 'peer_windows_vendor.py'):
             atomic_copy(source / name, root / name)
         icon = source / 'syncslop.svg'
         if icon.is_file():
             atomic_copy(icon, root / icon.name)
-        manifest = native.install_source(root, source, Path(sys.executable), config)
-        manifest = native.activate(root, manifest)
+        if existing:
+            if release['version'] > saved['highest_version']:
+                installer.update_bundle(root, bundle, metadata, key)
+            manifest = native._read_manifest(root)
+        else:
+            manifest = native.install_source(root, source, Path(sys.executable), config)
+            manifest = native.activate(root, manifest)
+            if updates.is_dir():
+                installer.adopt_windows(root, key, reviewed_source=True, bundle_path=bundle, metadata_path=metadata)
+        if updates.is_dir():
+            settings = installer._read(config)
+            settings.setdefault('update_channel_url', installer.STABLE_CHANNEL)
+            installer._json(config, settings)
+            # First activation ran before the trust pin was written. Reload
+            # the saved configuration without changing any folder selections.
+            if not existing:
+                native._run(manifest, 'stop', capture=True, timeout=40)
         if os.name != 'nt':
             linux_integration(root, autostart=autostart, menu_dir=menu_dir, autostart_dir=autostart_dir)
     return manifest

@@ -129,12 +129,25 @@ def tar_bytes(entries):
     return buffer.getvalue()
 
 
-def build(source, output, label, *, platform='all', cache=None, download=False):
+def build(source, output, label, *, platform='all', cache=None, download=False, update_key=None):
     if not re.fullmatch(r'[0-9][a-zA-Z0-9.-]{0,63}', label):
         raise ValueError('Invalid artifact label')
     source, output = Path(source).resolve(), Path(output).resolve()
     common = base_entries(source)
     output.mkdir(parents=True, exist_ok=True)
+    if update_key:
+        sys.path.insert(0, str(source))
+        import peer_installer
+        metadata = output / 'syncslop-peer.json'
+        bundle = output / 'syncslop-peer.zip'
+        signed = peer_installer.verify_metadata(metadata, update_key)
+        engine = peer_installer._bundle(bundle, signed, update_key)
+        for name, content in engine.items():
+            if name != 'peer_release_key.json' and common.get('app/' + name) != content:
+                raise ValueError('Desktop files differ from the signed peer: ' + name)
+        common['app/update/public.json'] = peer_installer.encoded(peer_installer._key(update_key))
+        for item in (metadata, bundle):
+            common['app/update/' + item.name] = item.read_bytes()
     artifacts = []
     for target in ('arch-linux', 'windows-x64'):
         if platform not in ('all', target):
@@ -170,9 +183,10 @@ def main():
     parser.add_argument('--platform', choices=('all', 'arch-linux', 'windows-x64'), default='all')
     parser.add_argument('--dependency-cache', type=Path)
     parser.add_argument('--download-dependencies', action='store_true')
+    parser.add_argument('--update-key', type=Path, help='Verify and include the signed peer already built in output')
     args = parser.parse_args()
     print(json.dumps(build(args.source, args.output, args.label, platform=args.platform,
-                           cache=args.dependency_cache, download=args.download_dependencies), indent=2))
+                           cache=args.dependency_cache, download=args.download_dependencies, update_key=args.update_key), indent=2))
 
 
 if __name__ == '__main__':

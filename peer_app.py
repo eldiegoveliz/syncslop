@@ -874,6 +874,8 @@ class PeerApplication:
         try:
             self.start_servers()
             self.release_accepted_updates()
+            from peer_installer import watch_desktop_releases
+            watch_desktop_releases(self.config, self.stop)
             if self.engine:
                 self.engine.start_watching()
             if ready_file:

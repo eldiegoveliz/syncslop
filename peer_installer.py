@@ -781,6 +781,51 @@ def _update_inputs(state, metadata_path=None, channel_url=None, bundle_path=None
     return manifest, metadata, release
 
 
+STABLE_CHANNEL = 'https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-peer.json'
+
+
+def desktop_update_once(state, stop):
+    """Check one signed native install. Never block the sync event loop."""
+    state = _plain(state)
+    manifest = _windows_manifest(state)
+    settings = _read(manifest['config_file'])
+    if settings.get('update_channel_url') != STABLE_CHANNEL or settings.get('auto_updates') is False:
+        return 'disabled'
+    if stop.is_set():
+        return 'stopped'
+    if not check_update(state)['update_available']:
+        return 'current'
+    if stop.is_set():
+        return 'stopped'
+    # The external worker fetches and verifies the complete bundle before
+    # requesting the short drain lease. It owns stop/start and rollback.
+    request = request_update(state, wait_for_idle=True)
+    release_update_request(state, request['request_id'])
+    return request['request_id']
+
+
+def watch_desktop_releases(config, stop):
+    state = config.get('installer_state_dir')
+    if (not state or not (Path(state) / 'peer-updates.json').is_file()
+            or config.get('update_channel_url') != STABLE_CHANNEL or config.get('auto_updates') is False):
+        return
+    import threading
+    def check():
+        delay = 90
+        while not stop.wait(delay):
+            try:
+                result = desktop_update_once(state, stop)
+                delay = 6 * 3600
+            except Exception as error:
+                result = type(error).__name__
+                delay = 3600
+            try:
+                _json(Path(state) / 'automatic-update.json', {'time': int(time.time()), 'result': result})
+            except OSError:
+                pass
+    threading.Thread(target=check, name='desktop-updates', daemon=True).start()
+
+
 def check_update(state_dir, *, metadata_path=None, channel_url=None):
     state = _plain(state_dir)
     manifest, metadata, release = _update_inputs(state, metadata_path, channel_url)
@@ -844,6 +889,9 @@ def _launch_worker(state, identifier):
             stdout=output, stderr=output, start_new_session=True, close_fds=True,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
             env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+    # Reap the detached worker if this app remains alive (failed or deferred updates).
+    import threading
+    threading.Thread(target=process.wait, daemon=True).start()
     return process.pid
 
 
@@ -917,7 +965,15 @@ def _worker(state, identifier):
                 # Incoming bounded requests finish during the graceful stop.
                 # Old engines without this endpoint must be stopped explicitly.
                 deadline = time.monotonic() + 60
-                while _app(state, current, 'status').get('running'):
+                native = current is None
+                if native:
+                    current = _windows_manifest(state)
+                while True:
+                    status = _windows_control(state, 'status') if native else _app(state, current, 'status')
+                    if not status.get('running'):
+                        if native:
+                            raise InstallError('Desktop stopped before automatic activation')
+                        break
                     try:
                         idle = _local(state, current, '/api/update-drain', {})['idle']
                     except urllib.error.HTTPError as error:
@@ -943,7 +999,15 @@ def _worker(state, identifier):
 
 
 def _dispatcher(state):
-    return Path(state) / ('peer_installer.py' if (Path(state) / 'peer-updates.json').exists() else 'launcher/peer_installer.py')
+    if (Path(state) / 'peer-updates.json').exists():
+        # Older stable dispatchers cannot drain a native desktop. Invoke the
+        # installed peer's dispatcher when running inside that release.
+        active = _windows_manifest(state)['native']
+        installed = _plain(Path(active['app']) / 'peer_installer.py')
+        if installed == Path(__file__).absolute() or not (Path(state) / 'peer_installer.py').exists():
+            return installed
+        return Path(state) / 'peer_installer.py'
+    return Path(state) / 'launcher/peer_installer.py'
 
 
 def _windows_launcher(state):

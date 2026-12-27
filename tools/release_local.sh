@@ -78,7 +78,9 @@ build() {
 
     step "Desktop kits (Windows x64, Arch Linux)"
     python3 tools/build_desktop_release.py --output "$out" --label "$version" \
-        --dependency-cache "$desktop_cache" --download-dependencies >/dev/null
+        --update-key "$keys/peer-public.json" --dependency-cache "$desktop_cache" --download-dependencies >/dev/null
+
+    python3 tools/verify_desktop_release.py --directory "$out" --label "$version" --update-key "$keys/peer-public.json"
 
     step "Linux update helper"
     python3 tools/build_linux_update_helper.py "$out" --public-key "$keys/peer-public.json"

@@ -38,7 +38,7 @@ def archive_entries(path):
         return {item.name: archive.extractfile(item).read() for item in archive if item.isfile()}
 
 
-def verify_inventory(path, source):
+def verify_inventory(path, source, update_key=None):
     entries = archive_entries(path)
     prefix = 'Syncslop Desktop/'
     assert all(name.startswith(prefix) and '..' not in Path(name).parts for name in entries)
@@ -56,12 +56,36 @@ def verify_inventory(path, source):
     else:
         from desktop.peer_windows_vendor import WHEEL_LOCKS
         selected = set(WHEEL_LOCKS)
+        webview = {
+            'Microsoft.Web.WebView2.Core.dll': '88a3b62f45225a811cdb85df6dfd95c2bff9a0e43e3b04f813b125eaca56cc9f',
+            'Microsoft.Web.WebView2.WinForms.dll': '29fc954c3fde1749817d158f3dd5ebe9efd3b3ce9708d86092fb1e9f023a1cb0',
+            'WebView2Loader.dll': '462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf',
+            'LICENSE.txt': '0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55',
+        }
+        expected.add('desktop/webview/window.ps1')
+        assert entries['desktop/webview/window.ps1'] == builder.public_file(source, 'desktop/window.ps1')
+        for name, digest in webview.items():
+            expected.add('desktop/webview/' + name)
+            assert builder.digest(entries['desktop/webview/' + name]) == digest
         expected |= {'Install Syncslop.cmd', 'desktop/syncslop.ico', 'desktop/install-windows-desktop.ps1',
                      'runtime/' + builder.PYTHON_NAME, 'app/vendor/windows/manifest.json'}
         expected |= {'app/vendor/windows/' + name for name in selected}
         assert builder.digest(entries['runtime/' + builder.PYTHON_NAME]) == builder.PYTHON_SHA256
         for name in selected:
             assert builder.digest(entries['app/vendor/windows/' + name]) == WHEEL_LOCKS[name]
+    if update_key:
+        import peer_installer
+        prefix = 'app/update/'
+        expected.update(prefix + name for name in ('public.json', 'syncslop-peer.json', 'syncslop-peer.zip'))
+        assert json.loads(entries[prefix + 'public.json']) == peer_installer._key(update_key)
+        with tempfile.TemporaryDirectory() as folder:
+            metadata, bundle = (Path(folder) / ('syncslop-peer.' + ext) for ext in ('json', 'zip'))
+            for item in (metadata, bundle):
+                item.write_bytes(entries[prefix + item.name])
+            signed = peer_installer.verify_metadata(metadata, update_key)
+            for name, content in peer_installer._bundle(bundle, signed, update_key).items():
+                if name != 'peer_release_key.json':
+                    assert entries['app/' + name] == content, name
     assert set(entries) == expected, 'Unexpected package entries'
     return {'platform': manifest['platform'], 'files': len(entries) + 1, 'sha256': builder.digest(path.read_bytes())}
 
@@ -167,13 +191,14 @@ def main():
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--source', type=Path, default=SOURCE)
     parser.add_argument('--label', default='0.4.6.2')
+    parser.add_argument('--update-key', type=Path)
     args = parser.parse_args()
     report = {'archives': []}
     for suffix in ('arch-linux.tar.gz', 'windows-x64.zip'):
         path = args.directory / ('syncslop-' + args.label + '-' + suffix)
         if not path.is_file():
             raise AssertionError('Missing desktop artifact: ' + path.name)
-        report['archives'].append(verify_inventory(path, args.source))
+        report['archives'].append(verify_inventory(path, args.source, args.update_key))
         if suffix.startswith('arch') and sys.platform.startswith('linux'):
             report['linux'] = check_linux(path, args.source)
     print(json.dumps(report, indent=2))
