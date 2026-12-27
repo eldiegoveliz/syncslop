@@ -740,4 +740,12 @@
     <string name="worker_reason_verify">El proceso no informó compatibilidad con copias de conflicto. Toca para reintentar.</string>
     <string name="worker_reason_launch">Termux no aceptó el comando. Toca para reintentar.</string>
     <string name="worker_reason_other">Termux no terminó la actualización. Toca para reintentar.</string>
+    <string name="worker_starting">Iniciando…</string>
+    <string name="worker_paused">En pausa</string>
+    <string name="worker_paused_hint">Toca para volver a sincronizar.</string>
+    <string name="worker_check_hint">Se reinicia solo si se detiene. Toca para comprobarlo ahora.</string>
+    <string name="worker_stopped">Detenido</string>
+    <string name="worker_reason_stopped">El proceso no arrancó. Toca para reintentar.</string>
+    <string name="worker_check_failed">No se pudo comprobar</string>
+    <string name="worker_reason_check">Termux no respondió. Toca para reintentar.</string>
 </resources>

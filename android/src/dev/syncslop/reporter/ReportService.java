@@ -75,6 +75,8 @@ public class ReportService extends Service {
  private void sendReport(){
   SharedPreferences settings=prefs(this);
   if(!settings.getBoolean("enabled",false))return;
+  // Needs no diagnostic sharing: this only keeps the phone's own worker running.
+  try{WorkerTermuxInstall.maybe(this,false);}catch(RuntimeException ignored){}
   Updater.check(this,false);
   if(!DiagnosticConsent.allowed(settings))return;
   String server=settings.getString("server",""),token=settings.getString("token","");

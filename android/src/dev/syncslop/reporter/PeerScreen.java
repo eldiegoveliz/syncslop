@@ -653,12 +653,15 @@ final class PeerScreen {
         int version = prefs.getInt("worker_install_version", 0), previous = prefs.getInt("worker_install_previous", 0);
         String value, meta = "";
         Runnable retry = activity::retryWorkerInstall;
-        if (workerRunning()) {
-            value = activity.getString(R.string.worker_installing);
-            retry = null;
-        } else if (state.equals("installed") || state.equals("current")) {
-            value = activity.getString(R.string.worker_version, version);
-            if (state.equals("installed") && previous > 0) meta = activity.getString(R.string.worker_updated, previous);
+        if (state.equals("installed") || state.equals("current")) {
+            boolean paused = !prefs.getBoolean("worker_install_desired", true);
+            value = activity.getString(paused ? R.string.worker_paused : R.string.worker_version, version);
+            if (paused) meta = activity.getString(R.string.worker_paused_hint);
+            else if (state.equals("installed") && previous > 0) meta = activity.getString(R.string.worker_updated, previous);
+            else meta = activity.getString(R.string.worker_check_hint);
+            retry = workerRunning() ? null : activity::startWorker;
+        } else if (workerRunning()) {
+            value = activity.getString(state.equals("starting") ? R.string.worker_starting : R.string.worker_installing);
             retry = null;
         } else if (state.equals("absent")) {
             value = activity.getString(R.string.worker_not_set_up);
@@ -676,6 +679,8 @@ final class PeerScreen {
             value = activity.getString(R.string.worker_failed);
             switch (reason) {
                 case "start": meta = activity.getString(R.string.worker_reason_start); break;
+                case "stopped": value = activity.getString(R.string.worker_stopped); meta = activity.getString(R.string.worker_reason_stopped); retry = activity::startWorker; break;
+                case "check": value = activity.getString(R.string.worker_check_failed); meta = activity.getString(R.string.worker_reason_check); break;
                 case "restart": meta = activity.getString(R.string.worker_reason_restart); break;
                 case "stop": meta = activity.getString(R.string.worker_reason_stop); break;
                 case "trash": meta = activity.getString(R.string.worker_reason_trash); break;

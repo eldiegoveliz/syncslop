@@ -452,10 +452,19 @@ public class MainActivity extends Activity {
 
  /** Retry the bundled worker install, asking for Termux access first when it is missing. */
  void retryWorkerInstall(){
+  runWorker(false);
+ }
+
+ /** Start the worker from its row, also after a pause. */
+ void startWorker(){
+  runWorker(true);
+ }
+
+ private void runWorker(boolean start){
   String blocked=WorkerTermuxInstall.blocker(this);
   if(blocked.equals("permission")){requestPermissions(new String[]{TERMUX_PERMISSION},21);return;}
   if(!blocked.isEmpty()){message(getString(blocked.equals("termux_old")?R.string.worker_termux_old:R.string.worker_termux_missing));return;}
-  WorkerTermuxInstall.maybe(this,true);
+  if(start)WorkerTermuxInstall.start(this);else WorkerTermuxInstall.maybe(this,true);
  }
 
  boolean hasTermux(){
@@ -748,8 +757,8 @@ public class MainActivity extends Activity {
   preferences.registerOnSharedPreferenceChangeListener(peerChanges);
   nativeControls.received();
   handler.post(update);
-  // The signed worker in this APK installs itself once per app version, without the server.
-  WorkerTermuxInstall.maybe(this,false);
+  // The signed worker in this APK installs itself without the server, and starts again if it stopped.
+  WorkerTermuxInstall.opened(this);
   if(preferences.getBoolean("peer_enabled",false)){
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;

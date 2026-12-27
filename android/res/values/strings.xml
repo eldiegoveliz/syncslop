@@ -731,4 +731,12 @@
     <string name="worker_reason_verify">The worker did not report conflict-copy support. Tap to retry.</string>
     <string name="worker_reason_launch">Termux did not accept the command. Tap to retry.</string>
     <string name="worker_reason_other">Termux did not finish the update. Tap to retry.</string>
+    <string name="worker_starting">Starting…</string>
+    <string name="worker_paused">Paused</string>
+    <string name="worker_paused_hint">Tap to start syncing again.</string>
+    <string name="worker_check_hint">Starts again by itself if it stops. Tap to check now.</string>
+    <string name="worker_stopped">Stopped</string>
+    <string name="worker_reason_stopped">The worker did not start. Tap to try again.</string>
+    <string name="worker_check_failed">Check failed</string>
+    <string name="worker_reason_check">Termux did not answer. Tap to try again.</string>
 </resources>

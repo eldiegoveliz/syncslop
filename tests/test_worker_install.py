@@ -11,9 +11,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -480,10 +482,10 @@ class AppManagedUpdatesTest(LocalInstallTest):
         self.assertEqual(manager.probe()['agent_version'], 31)
 
 
-def app_program():
+def app_program(name='PROGRAM'):
     """The exact Python the app hands Termux, read from its Java source."""
     java = (SOURCE / 'android/src/dev/syncslop/reporter/WorkerTermuxInstall.java').read_text()
-    body = java[java.index('static final String PROGRAM='):]
+    body = java[java.index(f'static final String {name}='):]
     body = body[:body.index(';\n')]
     escapes = {'n': '\n', '"': '"', '\\': '\\', "'": "'"}
     return ''.join(re.sub(r'\\(.)', lambda m: escapes[m[1]], literal)
@@ -493,13 +495,13 @@ def app_program():
 class AppProgramTest(LocalInstallTest):
     """Runs the app's Termux program as Termux would: a fresh Python, the payload over loopback."""
 
-    def run_app(self, metadata, data, key=None):
+    def run_app(self, metadata, data, key=None, start=False):
         import base64
         import socket
-        import threading
         payload = json.dumps({'manager': base64.b64encode((WORKER / 'device_manager.py').read_bytes()).decode(),
                               'public_key': key or self.key, 'metadata': metadata,
-                              'bundle': base64.b64encode(data).decode(), 'server': OFFLINE}).encode()
+                              'bundle': base64.b64encode(data).decode(), 'server': OFFLINE,
+                              'start': start}).encode()
         token = 'fixture-token'
         listener = socket.create_server(('127.0.0.1', 0))
         def serve():
@@ -537,6 +539,80 @@ class AppProgramTest(LocalInstallTest):
         self.assertEqual(report['worker_install']['result'], 'current', report)
         self.assertTrue(report['worker_install']['running'])
         self.manager()
+
+    def test_routine_check_keeps_a_pause_and_a_tap_ends_it(self):
+        self.installed(32, running=False, desired=False)
+        report = self.run_app(*self.release(32))['worker_install']
+        self.assertEqual((report['running'], report['desired']), (False, False), report)
+        report = self.run_app(*self.release(32), start=True)['worker_install']
+        self.assertEqual((report['running'], report['desired']), (True, True), report)
+        self.assertTrue(self.manager().probe()['running'])
+
+    def test_tap_replaces_a_stuck_worker(self):
+        manager, _, _ = self.installed(32)
+        pid = manager.running()
+        # Alive, but its status no longer describes it.
+        os.kill(pid, signal.SIGSTOP)
+        status = manager.worker_work() / 'worker-status.json'
+        value = json.loads(status.read_text())
+        value['start_ticks'] += 1
+        status.write_text(json.dumps(value))
+        self.assertFalse(manager.probe()['running'])
+        threading.Timer(6, lambda: os.kill(pid, signal.SIGCONT)).start()
+        report = self.run_app(*self.release(32), start=True)['worker_install']
+        self.assertEqual((report['running'], report['desired']), (True, True), report)
+        self.assertNotEqual(self.manager().running(), pid)
+
+    def keeper(self):
+        child = subprocess.Popen([sys.executable, '-B', '-c', app_program('KEEPER'), OFFLINE],
+                                 env={**os.environ, 'HOME': str(self.home)}, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        def close():
+            if child.poll() is None:
+                child.kill()
+            child.communicate()
+        self.addCleanup(close)
+        return child
+
+    def until(self, check, seconds=30):
+        deadline = time.monotonic() + seconds
+        while not check() and time.monotonic() < deadline:
+            time.sleep(.2)
+        self.assertTrue(check())
+
+    def test_keeper_starts_the_worker_restarts_it_and_leaves_when_paused(self):
+        self.installed(32, running=False, desired=True)
+        keeper, manager = self.keeper(), self.manager()
+        self.until(lambda: manager.probe()['running'])
+        second = self.keeper()
+        self.assertEqual((second.communicate(timeout=20)[0], second.returncode), ('', 0), 'one keeper is enough')
+        supervisor, worker = int((manager.root / 'supervisor.pid').read_text()), manager.running()
+        os.kill(supervisor, signal.SIGKILL)
+        os.kill(worker, signal.SIGKILL)
+        self.until(lambda: manager.probe()['running'] and manager.running() != worker)
+        self.assertIsNone(keeper.poll(), 'Termux still has a command running')
+        self.manager().stop()
+        self.assertEqual((keeper.communicate(timeout=30)[0], keeper.returncode), ('', 0))
+        self.assertFalse(manager.probe()['running'])
+
+    def test_keeper_stays_with_a_worker_another_supervisor_runs_and_through_updates(self):
+        manager, _, _ = self.installed(31)
+        keeper, worker = self.keeper(), manager.running()
+        time.sleep(1)
+        self.assertEqual(manager.running(), worker, 'the running worker was left alone')
+        for version in (32, 35):
+            report = self.run_app(*self.release(version))['worker_install']
+            self.assertEqual((report['result'], report['agent_version'], report['running']),
+                             ('installed', version, True), report)
+        self.assertIsNone(keeper.poll())
+        with self.assertRaises(ValueError):
+            self.install(*self.release(36, broken=True))
+        self.assertEqual((self.manager().probe()['agent_version'], self.manager().probe()['running']), (35, True))
+        self.assertIsNone(keeper.poll())
+
+    def test_keeper_without_a_worker_leaves_quietly(self):
+        keeper = self.keeper()
+        self.assertEqual((keeper.communicate(timeout=20)[0], keeper.returncode), ('', 0))
 
     def test_app_program_reports_categories_not_messages(self):
         manager, _, _ = self.installed(31)
