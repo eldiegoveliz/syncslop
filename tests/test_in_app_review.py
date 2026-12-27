@@ -20,6 +20,10 @@ class InAppReviewTests(AppFixture):
         self.assertEqual(call('pair', {'server':server,'code':code}), {'server':server,'paired':True})
         self.assertNotIn(code,json.dumps(app.status()))
         self.assertEqual(call('deletions/list',{}),{'collections':['documents']})
+        self.assertEqual(call('conflicts/list', {'collection':'documents'})['items'], [])
+        self.assertEqual(app.request('POST','/api/coordinator/conflicts/list',{},cookie=False)[0],401)
+        call('conflicts/resolve', {'collection':'documents','id':'a'*32,'expected':{},
+                                   'original':'phone','keep':'both'},400)
         call('deletions/approve',fixture.approval,400)
         plan = call('deletions/review',{'collection':'documents','offset':0})
         self.assertEqual(plan['deletions'][0]['path'],'old ü.txt')

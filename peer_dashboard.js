@@ -337,6 +337,74 @@ function trashRestore(record){
   form.addEventListener('submit',event=>{event.preventDefault();if(input.value.trim())restore(input.value.trim(),$('button',form));});details.append(form);controls.append(actions,details,result);return controls;
 }
 // A review remains bound to the paired server and the exact sequence of pages.
+const versionBox=$('#version-review');
+let versionRequest=0;
+for(const panel of [$('#server-overview'),$('#server-folders')]){
+  panel.addEventListener('click',event=>{
+    const collection=event.target.closest('[data-conflicts]')?.dataset.conflicts;
+    if(collection)reviewVersions(collection);
+  });
+}
+async function reviewVersions(collection,operation='list',args={}){
+  const request=++versionRequest;
+  page('recovery',true);
+  versionBox.hidden=false;
+  versionBox.replaceChildren(node('h2',collection+' · File conflicts'),node('p',
+    operation==='resolve'?'Saving your choice…':'Checking both devices…'));
+  versionBox.scrollIntoView({block:'start'});
+  const back=button('Refresh conflicts',()=>reviewVersions(collection));
+  try{
+    const data=await api('/api/coordinator/conflicts/'+operation,{collection,...args});
+    if(request!==versionRequest)return;
+    versionBox.lastChild.remove();
+    if(operation==='resolve'){
+      if(!data.resolved)throw Error('No confirmation received.');
+      versionBox.append(node('p','Choice saved for '+data.path+'. Check both devices after sync.'),back);
+      lastPoll=0;
+      return;
+    }
+    if(operation==='list'){
+      if(!data.items.length)versionBox.append(node('p','No file conflicts reported. Check server deletions and device connectivity for other warnings.'));
+      if(data.more)versionBox.append(node('p','Showing '+data.items.length+' of '+data.total+'. Refresh after resolving files.'));
+      for(const item of data.items){
+        const entry=row(item.path,({git:'Git metadata · reconcile the repository with Git. Syncslop will leave these files alone.',
+          lock_file:'Close the document on both devices before reviewing the lock.',
+          types_differ:'A file and folder share a name. Rename one on its device first.',
+          deleted_on_phone:'Deleted on phone',deleted_on_laptop:'Deleted on laptop',
+          created_on_both:'Created on both devices'})[item.reason]||'Changed on both devices');
+        if(item.resolvable&&!item.git_repository)entry.append(button('Compare',()=>reviewVersions(collection,'compare',{id:item.id})));
+        versionBox.append(entry);
+      }
+      versionBox.append(back);
+      return;
+    }
+    versionBox.append(node('h3',data.path,'path'));
+    for(const side of ['laptop','phone']){
+      const file=data[side];
+      versionBox.append(row(side==='phone'?'Phone':'Laptop',file.kind==='file'?
+        bytes(file.size)+' · '+new Date(file.modified_at*1000).toLocaleString()+' · '+file.sha256.slice(0,12):file.kind||'Missing'));
+    }
+    function choice(label,original=null){
+      versionBox.append(button(label,()=>{
+        if(!confirm(label+'?\n'+data.path+'\n'+(data.action==='remove_lock'?'Only continue if the document is closed on both devices.':'This change will sync to both devices.')))return;
+        return reviewVersions(collection,'resolve',{id:data.id,keep:data.action,original,
+          expected:{laptop:data.laptop.sha256,phone:data.phone.sha256}});
+      }));
+    }
+    if(!data.current||!data.resolvable||data.git_repository)versionBox.append(node('p','These versions cannot be changed here. Refresh after the next sync.'));
+    else if(data.action==='both'){
+      versionBox.append(node('p','Both versions will be kept. The other version gets a new filename.'));
+      choice('Keep phone at original name','phone');
+      choice('Keep laptop at original name','laptop');
+    }else if(data.action==='restore')choice('Restore the missing copy');
+    else if(data.action==='remove_lock')choice('Remove leftover lock');
+    versionBox.append(back);
+  }catch(error){
+    if(request!==versionRequest)return;
+    versionBox.replaceChildren(node('p',operation==='resolve'?'Could not confirm your choice. Refresh before trying again.':error.message),back);
+  }
+}
+
 let serverIdentity, reviewRequest=0, serverPages=[];
 const reviewBox=$('#server-review'), serverMessage=$('#server-message');
 let serverSync=null, serverError='', serverPoll=0, polling=false, lastPoll=0;
@@ -387,7 +455,11 @@ function renderServer(status){
     const state=folder.review==='approved'?'Approval saved · waiting for sync':
       folder.last_error||String(folder.state||'unknown').replaceAll('_',' ');
     const count=folder.pending_checks;
-    group.append(row(folder.name,state+(count?' · '+count+' pending checks':'')));
+    const entry=row(folder.name,state+(count?' · '+count+' pending checks':''));
+    const review=node('button','Review versions','secondary');
+    review.dataset.conflicts=folder.name;
+    entry.append(review);
+    group.append(entry);
   }
   if(!data)links.append(node('p',waiting));
   for(const [key,label] of [['phone','Phone'],['laptop','Laptop']]){
@@ -415,6 +487,7 @@ function serverState(status){
   $('#server-section').hidden=phone;
   $('#server-link').hidden=phone;
   if(identity!==serverIdentity){
+    ++versionRequest; versionBox.hidden=true; versionBox.replaceChildren();
     serverSync=null; serverError=''; ++serverPoll; polling=false; lastPoll=0;
   }
   if(identity&&!phone&&!polling&&Date.now()-lastPoll>=9000)pollServer(identity);

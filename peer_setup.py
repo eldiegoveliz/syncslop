@@ -389,6 +389,7 @@ class CoordinatorClient:
         self.config = config
         self.lock = threading.RLock()
         self.reviewed = {}
+        self.comparison = None
         from peer_platform import SecureRoot, make_private_directory
         self.root = SecureRoot(make_private_directory(config.get('secrets_dir',
             Path(config['private_dir']) / 'secrets')))
@@ -436,7 +437,7 @@ class CoordinatorClient:
         try:
             # Never send device credentials via a system proxy or a redirect.
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-            with opener.open(request, timeout=10) as response:
+            with opener.open(request, timeout=150 if path.startswith('/api/device/conflicts/') else 10) as response:
                 body = response.read(2 * 1024 * 1024 + 1)
                 if len(body) > 2 * 1024 * 1024:
                     raise ValueError()
@@ -451,6 +452,8 @@ class CoordinatorClient:
                 message = 'The setup code was not accepted. Check the private network and use a fresh laptop code.'
             elif code in (401, 403):
                 message = 'Laptop pairing was not accepted. Check the private network or reconnect in Devices.'
+            elif path.startswith('/api/device/conflicts/') and code in (400, 409):
+                message = 'Could not complete the review. Check pending deletions and compare the latest versions again.'
             elif path.endswith('/approve') and code in (400, 404, 409):
                 message = 'The deletion plan changed or expired. Refresh the list and review it again.'
             elif path.endswith('/review') and code in (400, 404, 409):
@@ -484,6 +487,7 @@ class CoordinatorClient:
             saved = {'server': server, 'device': 'laptop', 'token': result['token']}
             self.root.atomic_write('coordinator.json', json.dumps(saved).encode())
             self.reviewed.clear()
+            self.comparison = None
             return {'paired': True, 'server': server}
 
     def open_tools(self, return_url):
@@ -535,6 +539,26 @@ class CoordinatorClient:
             collection = args.get('collection')
             if not isinstance(collection, str) or not 1 <= len(collection) <= 200:
                 raise CoordinatorError('Choose a server folder to review.')
+            if action in ('coordinator.conflicts.list', 'coordinator.conflicts.compare', 'coordinator.conflicts.resolve'):
+                operation = action.split('.')[-1]
+                fields = {'list': {'collection'}, 'compare': {'collection', 'id'},
+                          'resolve': {'collection', 'id', 'keep', 'original', 'expected'}}
+                if set(args) != fields[operation]:
+                    raise CoordinatorError('Invalid file review.')
+                comparison, self.comparison = self.comparison, None
+                if operation == 'resolve':
+                    if (args['original'] not in (('laptop', 'phone') if args['keep'] == 'both' else (None,))
+                            or comparison != (collection, args['id'], args['keep'], args['expected'])):
+                        raise CoordinatorError('Compare the current versions before choosing.')
+                result = self.paired_post('/api/device/conflicts/' + operation, args)
+                if operation == 'compare' and result.get('resolvable') and result.get('current'):
+                    if (result.get('id') != args['id'] or result.get('git_repository')
+                            or result.get('action') not in ('restore', 'both', 'remove_lock')
+                            or not all(isinstance(result.get(d), dict) for d in ('laptop', 'phone'))):
+                        raise CoordinatorError('Invalid file comparison.')
+                    self.comparison = (collection, args['id'], result['action'],
+                                       {d: result[d].get('sha256') for d in ('laptop', 'phone')})
+                return result
             if action == 'coordinator.deletions.review':
                 offset = args.get('offset', 0)
                 if type(offset) is not int or not 0 <= offset <= 10000000:

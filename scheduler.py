@@ -138,6 +138,19 @@ class Scheduler:
                    last_error=excluded.last_error""",
                 (collection, state, now, now if success else None, error))
 
+    def defer_blocked(self, collection, paths, report):
+        # Leave independent paths ready for a fresh plan on the next turn.
+        # Never filter an already-approved deletion plan or split a subtree
+        # across a conflicting parent/child boundary.
+        conflicts = set(report.get("conflict_paths", ())) if report["status"] == "conflict" else set()
+        if not conflicts:
+            self.failed_paths(collection, paths, "blocked")
+            return
+        parents = {str(parent) for path in conflicts for parent in PurePosixPath(path).parents}
+        held = [path for path in paths if path in conflicts or path in parents or
+                any(str(parent) in conflicts for parent in PurePosixPath(path).parents)]
+        self.failed_paths(collection, held or paths, "blocked")
+
     def failed_paths(self, collection, paths, kind='retrying'):
         # A failed batch is retried one path at a time, so a bad file cannot
         # repeatedly hold otherwise healthy members of that batch hostage.
@@ -522,7 +535,7 @@ def main():
                     if report["status"] == "converged":
                         scheduler.complete_paths(collection, paths)
                     elif delay is None:
-                        scheduler.failed_paths(collection, paths, "blocked")
+                        scheduler.defer_blocked(collection, paths, report)
                     else:
                         scheduler.delay_paths(collection, paths, delay)
                 except (

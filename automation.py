@@ -1210,6 +1210,11 @@ class Coordinator:
             }
         if migrated_paths:
             report["baseline_paths_excluded"] = migrated_paths
+        if execute and not approved and not no_deletions:
+            from bridge_conflicts import track_conflicts
+            conflicts = track_conflicts(self, plan, requested_paths)
+            if conflicts:
+                report["conflict_paths"] = conflicts
         if not approved and plan["summary"]["conflict"]:
             report["status"] = "conflict"
             atomic_json(run / "plan.json", plan)

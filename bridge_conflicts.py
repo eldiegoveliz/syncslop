@@ -124,7 +124,7 @@ def _scheduler_blocked(work, collection):
         db.close()
 
 
-def _latest_conflicts(work, collection):
+def _legacy_conflicts(work, collection):
     """The newest conflict operation per path from verified plan files."""
     runs = Path(work) / 'collections' / collection / 'runs'
     reports = []
@@ -158,6 +158,40 @@ def _latest_conflicts(work, collection):
     return found
 
 
+def _open_index(work, collection):
+    path = Path(work) / 'collections' / collection / 'open-conflicts.json'
+    try:
+        return json.loads(path.read_bytes())
+    except FileNotFoundError:
+        # Preserve ids issued by the previous server until these conflicts end.
+        return {name: [op, detected, plan, None]
+                for name, (op, detected, plan) in _legacy_conflicts(work, collection).items()}
+
+
+def track_conflicts(coordinator, plan, requested):
+    """Called under the collection guard. Incremental scans know nothing about
+    paths outside their scope. Preserve those records across run pruning.
+    """
+    destination = coordinator.collection_work / 'open-conflicts.json'
+    prior = _open_index(coordinator.work, coordinator.collection)
+    scope = None if requested is None else set(requested)
+    current = {path: row for path, row in prior.items() if scope is not None and path not in scope}
+    conflicts = []
+    for op in plan['operations']:
+        if op['action'] != 'conflict':
+            continue
+        path = op['path']
+        conflicts.append(path)
+        old = prior.get(path)
+        if old and _versions(old[0]) == _versions(op) and old[0].get('baseline_sha256') == op.get('baseline_sha256'):
+            current[path] = old
+        else:
+            current[path] = [op, int(time.time()), plan['id'], plan['id']]
+    if current != prior or not destination.exists():
+        atomic_json(destination, current)
+    return conflicts
+
+
 def _resolved_ids(work, collection):
     """Ids already resolved. The scheduler may hold them as blocked until its next retry."""
     history = Path(work) / 'collections' / collection / 'conflict-resolutions'
@@ -181,7 +215,7 @@ def open_conflicts(work, collection):
     blocked = _scheduler_blocked(work, collection)
     resolved = _resolved_ids(work, collection)
     items = []
-    for path, (operation, detected, plan_id) in sorted(_latest_conflicts(work, collection).items()):
+    for path, (operation, detected, plan_id, occurrence) in sorted(_open_index(work, collection).items()):
         if path not in blocked:
             continue
         try:
@@ -189,6 +223,8 @@ def open_conflicts(work, collection):
         except (ConflictError, KeyError):
             continue
         value = issue_id(collection, path, versions, operation.get('baseline_sha256'))
+        if occurrence:
+            value = hashlib.sha256((occurrence + value).encode()).hexdigest()[:32]
         if value in resolved:
             continue
         reason, action = classify(path, versions, operation.get('baseline_sha256'))
