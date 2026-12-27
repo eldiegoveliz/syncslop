@@ -549,7 +549,15 @@ def handler_for(monitor, html, host, downloads=None):
                 self.reply(421, b'Unexpected host', 'text/plain; charset=utf-8')
                 return
             url = urlsplit(self.path)
-            if url.path == '/':
+            if url.path in ('/api/status', '/api/deletions'):
+                try:
+                    monitor.sessions.require(self.headers.get('Cookie'), self.client_address[0])
+                except SessionError:
+                    self.reply(401, b'{"error":"Sign in through Syncslop"}', 'application/json')
+                    return
+            if url.path == '/api/health':
+                self.reply(200, b'{"ok":true}', 'application/json')
+            elif url.path == '/':
                 self.reply(200, APP_ENTRY, 'text/html; charset=utf-8')
             elif url.path == '/app/':
                 try:

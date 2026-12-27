@@ -236,11 +236,23 @@ class Installer:
         return paths
 
     def release(self):
-        missing = [name for name in RUNTIME if not (self.source / name).is_file()]
+        files = RUNTIME
+        if self.state['role'] == 'server' and (self.state.get('server_signed') or (self.source / 'server-signature.json').exists()):
+            import server_update
+            if not self.state.get('public_key'):
+                raise SetupError('Signed server installation requires an external --public-key.')
+            if self.state.get('release') and not self.state.get('server_signed'):
+                raise SetupError('Review the legacy server configuration before migrating to signed services.')
+            number = server_update.installed(self.source, Path(self.state['public_key']))
+            if number < self.state.get('highest_server', 0):
+                raise SetupError('Refusing a server downgrade.')
+            self.state.update(server_signed=True, highest_server=number)
+            files = (*server_update.FILES, server_update.STAMP)
+        missing = [name for name in files if not (self.source / name).is_file()]
         if missing:
             raise SetupError('Source bundle is incomplete: ' + ', '.join(missing))
         digest = hashlib.sha256()
-        for name in RUNTIME:
+        for name in files:
             digest.update(name.encode() + b'\0' + (self.source / name).read_bytes())
         if self.state.get('public_key'):
             digest.update(Path(self.state['public_key']).read_bytes())
@@ -251,7 +263,7 @@ class Installer:
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             staged = Path(tempfile.mkdtemp(prefix='.release-', dir=target.parent))
             try:
-                for name in RUNTIME:
+                for name in files:
                     shutil.copyfile(self.source / name, staged / name)
                 if self.state.get('public_key'):
                     shutil.copyfile(self.state['public_key'], staged / 'release_key.json')
@@ -262,6 +274,9 @@ class Installer:
             finally:
                 if staged.exists():
                     shutil.rmtree(staged)
+        if self.state.get('server_signed'):
+            if server_update.installed(target, Path(self.state['public_key'])) != number:
+                raise SetupError('Unexpected installed server release')
         previous = self.state.get('release')
         if previous and previous != str(target):
             self.state['previous_release'] = previous
@@ -361,6 +376,10 @@ class Installer:
         s, bundle = self.state, Path(self.state['release'])
         self.config.mkdir(parents=True, exist_ok=True, mode=0o700)
         if s['role'] == 'server':
+            if s.get('server_signed'):
+                from server_update import timer
+                timer(self)
+                bundle = self.app / 'current'
             save_json(self.config / 'devices.json', s['devices'])
             queue, work, monitor = Path(s['queue']), Path(s['work']), Path(s['monitor_state'])
             for path in (queue, work, monitor):
@@ -471,6 +490,8 @@ class Installer:
                 manager = load(self.home / '.local/state/syncslop-manager/local.json', {})
                 if not manager.get('desired', True):
                     units.remove('syncslop-agent.service')
+            if self.state.get('server_signed'):
+                self.systemctl('enable', '--now', 'syncslop-update.timer')
             self.systemctl('enable', '--now', *units)
             self.systemctl('restart', *units)
             self.systemctl('is-active', *units)

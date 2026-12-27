@@ -172,8 +172,8 @@ class InstallerTest(unittest.TestCase):
             if self.server_process.poll() is not None:
                 self.fail(self.server_process.stdout.read())
             try:
-                value, _ = http_json(self.server, '/api/status')
-                self.assertIn('queue', value)
+                value, _ = http_json(self.server, '/api/health')
+                self.assertEqual(value, {'ok': True})
                 return staged
             except OSError:
                 time.sleep(.05)
@@ -310,9 +310,12 @@ class InstallerTest(unittest.TestCase):
                                        env={**os.environ, 'HOME': str(self.laptop_home), 'PYTHONDONTWRITEBYTECODE': '1'},
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             try:
+                ticket, _ = http_json(self.server, '/api/web-ticket', {}, installer.load(settings)['token'])
+                _, headers = http_json(self.server, '/api/web-login', {'ticket': ticket['ticket']},
+                                       headers={'Origin': self.server})
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline:
-                    value, _ = http_json(self.server, '/api/status')
+                    value, _ = http_json(self.server, '/api/status', headers={'Cookie': headers['Set-Cookie']})
                     report = value.get('management', {}).get('devices', {}).get('laptop', {}).get('report', {})
                     if report.get('available'):
                         self.assertFalse(report['running'])

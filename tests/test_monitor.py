@@ -65,7 +65,9 @@ class MonitorTest(unittest.TestCase):
         thread.start()
         try:
             for method, path, host, status in (
-                ('GET', '/api/status', 'monitor.test', 200),
+                ('GET', '/api/health', 'monitor.test', 200),
+                ('GET', '/api/status', 'monitor.test', 401),
+                ('GET', '/api/deletions?collection=documents', 'monitor.test', 401),
                 ('GET', '/api/status', 'attacker.test', 421),
                 ('GET', '/../../etc/passwd', 'monitor.test', 404),
                 ('POST', '/api/status', 'monitor.test', 400),
@@ -77,7 +79,7 @@ class MonitorTest(unittest.TestCase):
                     body = response.read()
                     self.assertEqual(response.status, status)
                     if status == 200:
-                        self.assertEqual(json.loads(body)['marker'], 'cached')
+                        self.assertEqual(json.loads(body), {'ok': True})
                         self.assertEqual(response.getheader('Cache-Control'), 'no-store')
                         self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))
                     client.close()

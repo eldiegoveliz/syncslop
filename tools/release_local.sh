@@ -60,10 +60,21 @@ build() {
         python3 -m unittest discover -q
     fi
 
+    step "Android UI and worker handoff tests"
+    bash tools/android_ui_tests.sh --max-workers=2
+
     step "Signed portable peer bundle"
     python3 tools/build_peer_release.py --signing-key "$keys/agent.pem" --public-key "$keys/peer-public.json" \
         --output "$out/syncslop-peer.zip" \
         --bundle-url "https://github.com/$repo/releases/download/$tag/syncslop-peer.zip"
+
+    step "Signed server kit"
+    python3 - "$github/syncslop-server.zip" "$keys/agent.pem" "$keys/peer-public.json" <<'PYTHON'
+from pathlib import Path
+import sys
+import server_update
+server_update.package(Path.cwd(), *map(Path, sys.argv[1:]))
+PYTHON
 
     step "Signed Android APK"
     python3 tools/build_reporter_apk.py --sdk "$sdk" --public-key "$keys/agent-public.json" \

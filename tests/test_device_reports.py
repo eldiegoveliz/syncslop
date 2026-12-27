@@ -155,7 +155,10 @@ class ReportsTest(unittest.TestCase):
             while not self.devices.read()['laptop']['report'] and time.monotonic() < deadline:
                 time.sleep(.05)
             self.assertIsNotNone(self.devices.read()['laptop']['report'])
-            with urllib.request.urlopen(base + '/api/status') as response:
+            ticket = monitor.sessions.ticket(credential['token'], '127.0.0.1')
+            session, _ = monitor.sessions.redeem(ticket['ticket'], '127.0.0.1')
+            request = urllib.request.Request(base + '/api/status', headers={'Cookie': 'syncslop_session=' + session})
+            with urllib.request.urlopen(request) as response:
                 view = json.load(response)
             self.assertTrue(view['devices']['laptop']['report']['processes'])
             self.assertFalse((self.root / 'nonexistent-queue').exists())
