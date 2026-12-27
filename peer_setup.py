@@ -77,7 +77,10 @@ class SetupController:
         durable_write_json(self.app.config_file, self.config)
 
     def advertised(self):
-        endpoint = {'url': self.app.peer.url}
+        peer = self.app.peer
+        if peer is None:
+            raise ValueError("This device's network address is unavailable. Reconnect before pairing.")
+        endpoint = {'url': peer.url}
         if self.config.get('network_mode') == 'vpn':
             endpoint['transport'] = 'vpn'
         if self.config.get('server_tls'):

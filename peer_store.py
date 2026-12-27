@@ -40,6 +40,10 @@ class PeerCapacityError(PeerError):
     """A file remains pending while other independent files can proceed."""
 
 
+class CaseCollision(PeerError):
+    """Two live names differ only by case; both are kept until one is renamed."""
+
+
 class PeerSourceUnavailable(PeerError):
     """A direct archive's original bytes are no longer available to send."""
 
@@ -228,6 +232,8 @@ class PeerStore:
           CREATE TABLE IF NOT EXISTS incoming_content(peer TEXT,id TEXT,digest TEXT,size INTEGER,PRIMARY KEY(peer,id));
           CREATE INDEX IF NOT EXISTS incoming_content_object ON incoming_content(peer,digest,size);
           CREATE TABLE IF NOT EXISTS delivery_attempts(peer TEXT,id TEXT,attempts INTEGER NOT NULL,PRIMARY KEY(peer,id));
+          CREATE TABLE IF NOT EXISTS delivery_refusals(peer TEXT,id TEXT,reason TEXT NOT NULL,
+            attempts INTEGER NOT NULL,retry_at REAL NOT NULL,PRIMARY KEY(peer,id));
           CREATE TABLE IF NOT EXISTS applications(id TEXT PRIMARY KEY REFERENCES versions(id),status TEXT NOT NULL,
             updated INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS path_status(collection TEXT,path TEXT,conflict INTEGER,pending INTEGER,
@@ -824,13 +830,57 @@ class PeerStore:
         self.fault('receipt_committed')
         return [version['id'] for version in versions]
 
+    # A version the peer declined is not lost work. Its head is offered again
+    # after retry_at; a superseded one never needs delivery, because the head
+    # that replaced it carries a dominating clock.
+    _NOT_REFUSED=''' AND NOT EXISTS(SELECT 1 FROM delivery_refusals WHERE delivery_refusals.peer=?
+        AND delivery_refusals.id=versions.id AND (delivery_refusals.retry_at>?
+        OR NOT EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id)))'''
+
+    def refuse(self, peer, refusals):
+        """Remember declined versions so they cannot hold back unrelated files."""
+        now=time.time()
+        with self.db:
+            for identity,reason in refusals:
+                row=self.db.execute('SELECT attempts FROM delivery_refusals WHERE peer=? AND id=?',(peer,identity)).fetchone()
+                attempts=1+(row[0] if row else 0)
+                # An exclusion is a stable choice and a changed one is announced.
+                # Any other rejection may be temporary, so ask again sooner.
+                delay=3600 if reason=='excluded' else min(3600,60*2**min(attempts-1,6))
+                self.db.execute('INSERT OR REPLACE INTO delivery_refusals VALUES(?,?,?,?,?)',
+                    (peer,identity,reason,attempts,now+delay))
+
+    def note_exclusions(self, peer, value):
+        """Offer declined files again as soon as a peer changes its exclusions."""
+        if not isinstance(value,str) or not SHA.fullmatch(value):
+            return
+        key='exclusions:'+peer
+        row=self.db.execute('SELECT value FROM metadata WHERE key=?',(key,)).fetchone()
+        if row and row[0]==value:
+            return
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(key,value))
+            self.db.execute('UPDATE delivery_refusals SET retry_at=0 WHERE peer=?',(peer,))
+
+    def refused_count(self, peer, *, collections=None):
+        if collections is not None and not collections:
+            return 0
+        query='''SELECT count(*) FROM delivery_refusals JOIN heads ON heads.id=delivery_refusals.id
+            WHERE delivery_refusals.peer=? AND NOT EXISTS
+            (SELECT 1 FROM receipts WHERE receipts.peer=delivery_refusals.peer AND receipts.id=delivery_refusals.id)'''
+        args=[peer]
+        if collections is not None:
+            query+=' AND heads.collection IN ('+','.join('?' for collection in collections)+')'
+            args.extend(sorted(collections))
+        return self.db.execute(query,args).fetchone()[0]
+
     def pending(self, peer, limit=MAX_VERSIONS, *, collections=None, advance=False):
         if collections is not None and not collections:
             return []
         query='''SELECT value FROM versions
           WHERE NOT EXISTS(SELECT 1 FROM receipts WHERE receipts.id=versions.id AND peer=?)
-          AND (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''
-        arguments=[peer,peer]
+          AND (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''+self._NOT_REFUSED
+        arguments=[peer,peer,peer,time.time()]
         if collections is not None:
             query+=' AND collection IN ('+','.join('?' for collection in collections)+')'
             arguments.extend(sorted(collections))
@@ -855,8 +905,8 @@ class PeerStore:
             return 0
         query='''SELECT count(*) FROM versions WHERE NOT EXISTS
             (SELECT 1 FROM receipts WHERE receipts.id=versions.id AND peer=?) AND
-            (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''
-        args=[peer,peer]
+            (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''+self._NOT_REFUSED
+        args=[peer,peer,peer,time.time()]
         if collections is not None:
             query+=' AND collection IN ('+','.join('?' for collection in collections)+')'
             args.extend(sorted(collections))
@@ -900,6 +950,10 @@ class PeerStore:
                         continue
                     receipt=self.db.execute('SELECT applied FROM receipts WHERE peer=? AND id=?',(peer,version['id'])).fetchone()
                     if not receipt:
+                        # Heads were kept above. A superseded version the peer
+                        # declined is never offered again, so nobody needs it.
+                        if self.db.execute('SELECT 1 FROM delivery_refusals WHERE peer=? AND id=?',(peer,version['id'])).fetchone():
+                            continue
                         safe=False; break
                     if receipt[0]:
                         continue

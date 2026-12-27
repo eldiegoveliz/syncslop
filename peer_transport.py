@@ -57,6 +57,18 @@ def _json(body):
     return value
 
 
+def _refusals(value, identities):
+    """Validate a peer's list of declined versions against those exchanged."""
+    if not isinstance(value,list) or len(value)>MAX_VERSIONS:
+        raise PeerError('Invalid refusal list')
+    result={}
+    for item in value:
+        if not isinstance(item,dict) or item.get('id') not in identities or item.get('reason') not in ('excluded','unavailable'):
+            raise PeerError('Invalid refusal list')
+        result[item['id']]=item['reason']
+    return result
+
+
 def payload_request(path):
     return path.startswith(('/v1/object/', '/v1/archive/object/', '/v1/archive/content/'))
 
@@ -79,6 +91,8 @@ class PeerClient:
             raise PeerError('Invalid TLS certificate pin')
         self.timeout = min(15,max(1,float(self.peer.get('timeout',15))))
         self._remote_waiting = False
+        self._partial = False
+        self._refused = 0
 
     def request(self, method, path, body=b'', *, json_result=True):
         if self.engine._cancel.is_set():
@@ -130,7 +144,43 @@ class PeerClient:
             versions = self.engine.store.pending(self.peer_id,collections=collections,advance=True)
         if not versions:
             return 0
-        result = self.request('POST','/v1/offer',canonical({'versions':versions}))
+        refusals=[]
+        offered=self._offer(versions,refusals)
+        self._record_refusals(refusals)
+        return sum(self._deliver(batch,result) for batch,result in offered)
+
+    def _offer(self, versions, refusals):
+        """Offer versions and leave out only those this peer declines.
+
+        Current peers name each declined version. Older peers reject the whole
+        offer, so split only that explicit authenticated rejection, never a
+        network failure or malformed response. Each half shrinks: at most
+        2*MAX_VERSIONS-1 offers.
+        """
+        try:
+            result=self.request('POST','/v1/offer',canonical({'versions':versions,'partial':True}))
+        except PeerRejectedError:
+            if len(versions)==1:
+                refusals.append((versions[0]['id'],'rejected'))
+                return []
+            middle=len(versions)//2
+            return self._offer(versions[:middle],refusals)+self._offer(versions[middle:],refusals)
+        declined=_refusals(result.get('refused',[]),{v['id'] for v in versions})
+        refusals.extend(declined.items())
+        accepted=[v for v in versions if v['id'] not in declined]
+        return [(accepted,result)] if accepted else []
+
+    def _record_refusals(self, refusals):
+        if not refusals:
+            return
+        if any(reason=='rejected' for identity,reason in refusals):
+            # Prove the peer still accepts this pairing before blaming a file.
+            self.request('GET','/v1/hello')
+        with self.engine.lock:
+            self.engine.store.refuse(self.peer_id,refusals)
+        self._refused+=len(refusals)
+
+    def _deliver(self, versions, result):
         objects = {v['digest']:v for v in versions if v['kind']=='file'}
         failed = set()
         for wanted in sorted(result['missing'],key=lambda wanted:wanted['size']):
@@ -181,7 +231,8 @@ class PeerClient:
                 self.engine.store.fault('transfer_chunk_sent')
 
     def _pull(self, collections):
-        response = self.request('POST','/v1/changes',canonical({'collections':sorted(collections)}))
+        response = self.request('POST','/v1/changes',canonical({'collections':sorted(collections),
+            'exclusions':self.engine.exclusions()}))
         versions = response['versions']
         self._remote_waiting=response.get('waiting',len(versions)==MAX_VERSIONS) is True
         if not isinstance(versions,list) or len(versions) > MAX_VERSIONS:
@@ -192,7 +243,17 @@ class PeerClient:
             self.request('POST','/v1/notices',canonical({'ids':response['applied']}))
         if not versions:
             return 0
-        missing = self.engine.offer(self.peer_id,versions)
+        missing,refused = self.engine.offer_partial(self.peer_id,versions)
+        if refused:
+            if self._partial:
+                self.request('POST','/v1/refusals',canonical({'refused':refused}))
+                self._refused+=len(refused)
+            # An older peer keeps these pending. That is honest, and its other
+            # files still arrive because receipts name each accepted version.
+            declined={item['id'] for item in refused}
+            versions=[v for v in versions if v['id'] not in declined]
+            if not versions:
+                return 0
         failed=set()
         for wanted in sorted(missing,key=lambda wanted:wanted['size']):
             digest,size,offset = wanted['digest'],wanted['size'],wanted['offset']
@@ -448,6 +509,9 @@ class PeerClient:
         for collection in offered:
             identifier(collection,'remote collection ID')
         shared=self.engine.sync_collections()&set(offered)
+        self._partial=hello.get('partial_offers')==1
+        with self.engine.lock:
+            self.engine.store.note_exclusions(self.peer_id,hello.get('exclusions'))
         with self.engine.lock,self.engine.store.db:
             capability={'collections':offered,'sampled_at':int(time.time()),
                 'vault_version':hello.get('vault_version'),'vault_accepting':hello.get('vault_accepting') is True}
@@ -469,7 +533,8 @@ class PeerClient:
             archive_waiting=archive_waiting or bool(self.engine._vault_discovery_status(
                 include_records=False,peer=self.peer_id)['discovery_pending_count'])
         return {'received':received,'receipts':receipts,'applied':result['applied'],'waiting':waiting or self._remote_waiting,
-                'transfer_pending':(waiting or self._remote_waiting or archive_waiting) and bool(received or receipts or archives.get('archived')),
+                'transfer_pending':(waiting or self._remote_waiting or archive_waiting) and bool(received or receipts or self._refused or archives.get('archived')),
+                'refused':self._refused,
                 'archives':archives,'archive_waiting':archive_waiting,
                 'conflicts':result['conflicts'],'blocked':result['blocked'],
                 'unshared_collections':sorted(set(self.engine.collections)-shared)}
@@ -493,6 +558,92 @@ class _HTTPServer(ThreadingHTTPServer):
     # Close joins in-flight requests before the engine closes its one SQLite
     # connection. Each request has a bounded socket deadline.
     daemon_threads = False
+    # Handshakes, headers, and bodies come from unauthenticated clients. They
+    # run on the connection's own thread, against a total deadline, so none can
+    # hold the listener or delay shutdown.
+    tls_context = None
+    socket_timeout = 15
+    opening_deadline = 15
+    body_deadline = 120
+    max_connections = 128
+
+    def __init__(self, *args, **kwargs):
+        self._connections = {}
+        self._connection_lock = threading.Lock()
+        self._closing = False
+        super().__init__(*args,**kwargs)
+
+    def process_request(self, request, client_address):
+        with self._connection_lock:
+            accepted = not self._closing and len(self._connections) < self.max_connections
+            if accepted:
+                token = object()
+                self._connections[token] = None
+        if not accepted:
+            self.shutdown_request(request)
+            return
+        request.settimeout(self.socket_timeout)
+        try:
+            thread = threading.Thread(target=self._serve_connection,args=(token,request,client_address),
+                                      name='syncslop-peer-request',daemon=False)
+            with self._connection_lock:
+                self._connections[token] = [request,time.monotonic()+self.opening_deadline,thread]
+            thread.start()
+        except BaseException:
+            with self._connection_lock:
+                self._connections.pop(token,None)
+            self.shutdown_request(request)
+            raise
+
+    def _serve_connection(self, token, request, client_address):
+        try:
+            if self.tls_context:
+                request = self.tls_context.wrap_socket(request,server_side=True,do_handshake_on_connect=False)
+                with self._connection_lock:
+                    self._connections[token][0] = request
+                request.do_handshake()
+            self.finish_request(request,client_address)
+        except (OSError,ValueError):
+            pass  # A failed handshake or dropped client is not a service error.
+        except Exception:
+            self.handle_error(request,client_address)
+        finally:
+            self.shutdown_request(request)
+            with self._connection_lock:
+                self._connections.pop(token,None)
+
+    def limit(self, request, seconds):
+        """Set how long this connection may take; None once its request is complete."""
+        with self._connection_lock:
+            for entry in self._connections.values():
+                if entry and entry[0] is request:
+                    entry[1] = None if seconds is None else time.monotonic()+seconds
+
+    def _interrupt(self, expired):
+        with self._connection_lock:
+            selected = [entry[0] for entry in self._connections.values() if entry and expired(entry[1])]
+        for request in selected:
+            try:
+                # The plain socket call reaches a thread blocked inside TLS.
+                socket.socket.shutdown(request,socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def service_actions(self):
+        now = time.monotonic()
+        self._interrupt(lambda deadline: deadline is not None and deadline <= now)
+
+    def server_close(self):
+        with self._connection_lock:
+            self._closing = True
+            threads = [entry[2] for entry in self._connections.values() if entry]
+        super().server_close()
+        for thread in threads:
+            while thread is not threading.current_thread() and thread.is_alive():
+                # Only complete requests are worth waiting for; clients retry
+                # the rest. Repeat in case a socket was just being wrapped.
+                self._interrupt(lambda deadline: deadline is not None)
+                thread.join(0.2)
 
 
 class PeerServer:
@@ -519,7 +670,7 @@ class PeerServer:
                 started = time.monotonic()
                 key,nonce = None,''
                 try:
-                    self.connection.settimeout(15)
+                    self.server.limit(self.connection,self.server.body_deadline)
                     if self.headers.get('Transfer-Encoding'):
                         raise PeerError('Unbounded transfer encoding is not supported')
                     length = int(self.headers.get('Content-Length','0'))
@@ -529,6 +680,7 @@ class PeerServer:
                     body = self.rfile.read(length)
                     if len(body) != length:
                         raise PeerError('Request body was interrupted')
+                    self.server.limit(self.connection,None)
                     peer = self.headers.get('X-Syncslop-Device','')
                     nonce = self.headers.get('X-Syncslop-Nonce','')
                     timestamp = int(self.headers.get('X-Syncslop-Time','0'))
@@ -569,12 +721,14 @@ class PeerServer:
             do_POST = _handle
             do_PUT = _handle
 
-        self.http = server_type((host,port),Handler)
+        context = None
         if tls:
+            # Read the certificate first, so a bad one cannot leak a bound port.
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(tls['cert_file'],tls['key_file'])
-            self.http.socket = context.wrap_socket(self.http.socket,server_side=True)
+        self.http = server_type((host,port),Handler)
+        self.http.tls_context = context
         address = self.http.server_address
         display = '['+host+']' if ':' in host else host
         self.url = ('https' if tls else 'http')+'://'+display+':'+str(address[1])
@@ -623,7 +777,7 @@ class PeerServer:
                 # returned should not wait out an old offline retry backoff.
                 self.engine._retry.pop(peer,None)
                 return canonical({'version':1,'device_id':self.engine.device_id,'collections':sorted(self.engine.sync_collections()),
-                    'mode':self.engine.mode,'vault_version':1,
+                    'mode':self.engine.mode,'vault_version':1,'partial_offers':1,'exclusions':self.engine.exclusions(),
                     'vault_accepting':peer in store.vault.sources}),'application/json'
             if method=='POST' and path=='/v1/archive/offer' and not query:
                 return canonical({'missing':store.vault.offer(peer,_json(body)['records'])}),'application/json'
@@ -655,7 +809,9 @@ class PeerServer:
                 return canonical({'versions':versions,'applied':store.applied_ids(peer),
                     'source_applied':store.source_applied(versions),'waiting':store.pending_count(peer,collections=shared)>len(versions)}),'application/json'
             if method=='POST' and path=='/v1/changes' and not query:
-                collections=_json(body)['collections']
+                value=_json(body)
+                store.note_exclusions(peer,value.get('exclusions'))
+                collections=value['collections']
                 if not isinstance(collections,list) or len(collections)>1024:
                     raise PeerError('Invalid collection capabilities')
                 for collection in collections:
@@ -665,7 +821,21 @@ class PeerServer:
                 return canonical({'versions':versions,'applied':store.applied_ids(peer),
                     'source_applied':store.source_applied(versions),'waiting':store.pending_count(peer,collections=shared)>len(versions)}),'application/json'
             if method=='POST' and path=='/v1/offer' and not query:
-                return canonical({'missing':self.engine.offer(peer,_json(body)['versions'])}),'application/json'
+                value=_json(body)
+                if value.get('partial') is True:
+                    missing,refused=self.engine.offer_partial(peer,value['versions'])
+                    return canonical({'missing':missing,'refused':refused}),'application/json'
+                # An older sender needs one receipt for the whole offer. Never
+                # acknowledge a file this device will not keep.
+                return canonical({'missing':self.engine.offer(peer,value['versions'])}),'application/json'
+            if method=='POST' and path=='/v1/refusals' and not query:
+                value=_json(body)['refused']
+                known=[item.get('id') for item in value if isinstance(item,dict)] if isinstance(value,list) else []
+                known={identity for identity in known if isinstance(identity,str) and store.db.execute(
+                    'SELECT 1 FROM versions WHERE id=?',(identity,)).fetchone()}
+                refused=_refusals(value,known)
+                store.refuse(peer,refused.items())
+                return canonical({'recorded':len(refused)}),'application/json'
             if method=='POST' and path=='/v1/receipts' and not query:
                 value = _json(body)
                 if type(value.get('applied')) is not bool:

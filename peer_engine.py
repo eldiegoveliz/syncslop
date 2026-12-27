@@ -18,7 +18,7 @@ import time
 import uuid
 from collections import deque
 
-from peer_store import (CHUNK_BYTES, MAX_VERSIONS, PeerCapacityError, PeerError, PeerStore, VaultEngineMixin, canonical,
+from peer_store import (CHUNK_BYTES, CaseCollision, MAX_VERSIONS, PeerCapacityError, PeerError, PeerStore, VaultEngineMixin, canonical,
                         digest_file, ensure_directory, identifier,
                         relative_path, stat_key)
 
@@ -31,6 +31,38 @@ def _platform_default():
         if error.name != 'peer_platform':
             raise
         return None
+
+
+class _ScanIssue:
+    """One item a scan must leave alone, with the reason to show for it."""
+    def __init__(self, kind, error):
+        self.kind,self.error=kind,error
+
+
+def _linked(item):
+    return stat.S_ISLNK(item.st_mode) or bool(getattr(item,'st_file_attributes',0)&0x400)
+
+
+def _entry_linked(entry):
+    # Directory listings already carry this; avoid another lookup per file.
+    return entry.is_symlink() or os.name=='nt' and _linked(entry.stat(follow_symlinks=False))
+
+
+def _printable(path):
+    return path.encode('utf-8','backslashreplace').decode()
+
+
+def _name_error(error):
+    return str(error) if isinstance(error,PeerError) else 'File name is not valid Unicode text'
+
+
+def _within(path, prefixes):
+    """Whether path or one of its parents, up to the root '', is in prefixes."""
+    while path:
+        if path in prefixes:
+            return True
+        path=path.rpartition('/')[0]
+    return '' in prefixes
 
 
 class _CollectionCancellation:
@@ -69,6 +101,9 @@ class PeerEngine(VaultEngineMixin):
         self.progress = {}
         self._scans = {}
         self._scan_cursor=0
+        self._issues = {}
+        self._issue_scans = {}
+        self._deferred = {}
         self._watcher = None
         self._errors = {}
         self._local_errors = {}
@@ -251,6 +286,11 @@ class PeerEngine(VaultEngineMixin):
     def sync_collections(self):
         return {name for name,value in self.collections.items() if value['mode']=='sync'}
 
+    def exclusions(self):
+        """Identify the current exclusions, so peers can retry declined files."""
+        return hashlib.sha256(canonical({name:sorted(value['excludes']) for name,value in self.collections.items()
+            if value['mode']=='sync'})).hexdigest()
+
     def _excluded(self, collection, relative):
         value = self._collection(collection)
         internal = value['internal']
@@ -293,6 +333,8 @@ class PeerEngine(VaultEngineMixin):
         return result
 
     def _entry(self, collection, relative, *, hash_content=False, cancellation=None):
+        if self._aliased(collection,relative):
+            return {'kind':'deleted','digest':None,'size':0,'stat':None}
         target = self._path(collection,relative)
         try:
             item = stat_path(target)
@@ -327,10 +369,38 @@ class PeerEngine(VaultEngineMixin):
             raise PeerError('File changed while checking precondition')
         return {'kind':'file','digest':digest,'size':item.st_size,'stat':stat_key(item)}
 
+    def _obstacle(self, collection, relative):
+        """Find the first part of an existing path that cannot be synchronized.
+
+        Returns (path, kind, error), or None when ordinary checks should decide.
+        """
+        current,prefix=self.collections[collection]['root'],''
+        for part in relative.split('/'):
+            current,prefix=current/part,prefix+'/'+part if prefix else part
+            try:
+                item=stat_path(current)
+            except (FileNotFoundError,NotADirectoryError):
+                return prefix,'missing',None
+            except OSError:
+                return None  # The caller's own access reports this error.
+            if _linked(item):
+                return prefix,'link','Symlinks and reparse points are excluded'
+            try:
+                relative_path(prefix)
+            except (PeerError,ValueError) as error:
+                return prefix,'name',_name_error(error)
+        return None
+
     def _walk(self, collection, paths=None):
+        """Yield (path, stat). Items that cannot sync yield an issue instead.
+
+        One such item never hides its siblings. An issue also protects every
+        saved path at or below it: what cannot be read is not a deletion.
+        """
         value = self._collection(collection)
         if not value['root']:
             return
+        vault=value['mode']=='vault'
         starts = sorted(set(paths or ['']))
         starts = [p for p in starts if not any(p != q and p.startswith(q+'/') for q in starts)]
         queue=deque((p,True) for p in starts)
@@ -345,6 +415,17 @@ class PeerEngine(VaultEngineMixin):
             relative,emit=queue.popleft()
             if relative and self._excluded(collection,relative):
                 continue
+            obstacle=self._obstacle(collection,relative) if relative else None
+            if obstacle:
+                found,kind,message=obstacle
+                if kind=='missing':
+                    inventoried(relative)
+                elif kind=='name' and vault:
+                    # Retrying the portable parent lets a rename repair it.
+                    yield found.rpartition('/')[0],OSError(f'{_printable(found)}: {message}')
+                else:
+                    yield found,_ScanIssue(kind,PeerError(message))
+                continue
             try:
                 target = value['root'] if not relative else self._path(collection,relative)
                 item = stat_path(target)
@@ -354,20 +435,22 @@ class PeerEngine(VaultEngineMixin):
                 inventoried(relative)
                 continue
             except OSError as error:
-                if value['mode']!='vault':
+                if not relative and not vault:
                     self.progress[collection]['blocked_path']=relative
                     raise
-                yield relative,error
+                yield relative,error if vault else _ScanIssue('unreadable',error)
                 continue
             except (PeerError,ValueError,RuntimeError):
                 self.progress[collection]['blocked_path']=relative
                 raise
-            if stat.S_ISLNK(item.st_mode) or getattr(item,'st_file_attributes',0) & 0x400:
+            if _linked(item):
+                if not relative:
+                    raise PeerError('Collection root was replaced')
+                yield relative,_ScanIssue('link',PeerError('Symlinks and reparse points are excluded'))
                 continue
             if item.st_dev!=root_device:
                 continue
             if relative and emit:
-                relative_path(relative)
                 yield relative,item
             if stat.S_ISDIR(item.st_mode):
                 # Stream directory entries without sorting/loading a huge folder
@@ -379,17 +462,20 @@ class PeerEngine(VaultEngineMixin):
                             child=relative+'/'+entry.name if relative else entry.name
                             if self._excluded(collection,child):
                                 continue
+                            if _entry_linked(entry):
+                                yield child,_ScanIssue('link',PeerError('Symlinks and reparse points are excluded'))
+                                continue
                             try:
                                 relative_path(child)
-                            except PeerError as error:
-                                if value['mode']!='vault':
-                                    self.progress[collection]['blocked_path']=child
-                                    raise
+                            except (PeerError,ValueError) as error:
+                                if not vault:
+                                    yield child,_ScanIssue('name',PeerError(_name_error(error)))
+                                    continue
                                 # Retrying the portable parent lets a rename
                                 # repair this entry without opening an unsafe
                                 # path or preventing discovery of its siblings.
                                 complete=False
-                                yield relative,OSError(f'{child}: {error}')
+                                yield relative,OSError(f'{_printable(child)}: {_name_error(error)}')
                                 continue
                             try:
                                 child_target=self._path(collection,child)
@@ -398,25 +484,27 @@ class PeerEngine(VaultEngineMixin):
                                 inventoried(child)
                                 continue
                             except OSError as error:
-                                if value['mode']!='vault':
-                                    self.progress[collection]['blocked_path']=child
-                                    raise
-                                yield child,error
+                                yield child,error if vault else _ScanIssue('unreadable',error)
                                 continue
                             except (PeerError,ValueError,RuntimeError):
                                 self.progress[collection]['blocked_path']=child
                                 raise
-                            if stat.S_ISLNK(child_item.st_mode) or getattr(child_item,'st_file_attributes',0)&0x400 or child_item.st_dev!=root_device:
+                            if _linked(child_item):
+                                yield child,_ScanIssue('link',PeerError('Symlinks and reparse points are excluded'))
                                 continue
-                            relative_path(child)
+                            if child_item.st_dev!=root_device:
+                                continue
                             yield child,child_item
                             if stat.S_ISDIR(child_item.st_mode):
                                 queue.append((child,False))
                 except OSError as error:
-                    if value['mode']!='vault':
+                    if vault:
+                        yield relative,error
+                    elif not relative:
                         self.progress[collection]['blocked_path']=relative
                         raise
-                    yield relative,error
+                    else:
+                        yield relative,_ScanIssue('changed' if isinstance(error,FileNotFoundError) else 'unreadable',error)
                 else:
                     # Observing a directory's stat is not an inventory. Clear
                     # its durable retry only after scandir reaches its end.
@@ -689,22 +777,79 @@ class PeerEngine(VaultEngineMixin):
         return {'prepared':prepared,'refreshed':refreshed,'unavailable':unavailable,
             'checked_bytes':checked_bytes,'pending':pending}
 
-    def _register_path(self, collection, path):
-        for index in range(1,len(path.split('/'))+1):
-            prefix='/'.join(path.split('/')[:index])
-            row=self.store.db.execute('SELECT path FROM path_names WHERE collection=? AND folded=?',(collection,prefix.casefold())).fetchone()
-            if row and row[0]!=prefix:
-                raise PeerError('Case-colliding paths require explicit renaming')
-            with self.store.db:
-                self.store.db.execute('INSERT OR IGNORE INTO path_names VALUES(?,?,?)',(collection,prefix.casefold(),prefix))
+    def _name_owners(self, collection, path):
+        """Yield each leading path with the spelling that holds its name."""
+        prefixes=[]
+        for part in path.split('/'):
+            prefixes.append(prefixes[-1]+'/'+part if prefixes else part)
+        owners=dict(self.store.db.execute('SELECT folded,path FROM path_names WHERE collection=? AND folded IN ('+
+            ','.join('?' for _ in prefixes)+')',(collection,*(prefix.casefold() for prefix in prefixes))))
+        return [(prefix,owners.get(prefix.casefold())) for prefix in prefixes]
 
-    def scan_once(self, collection=None, paths=None, max_entries=2000):
+    def _spelled(self, collection, name, other):
+        """Whether an entry spelled exactly like name exists.
+
+        A lookup alone cannot tell on Windows or Android shared storage, where
+        both spellings of one file succeed. Unknown errors propagate, so a doubt
+        never counts as an absent file.
+        """
+        current=twin=self.collections[collection]['root']
+        for part,alternative in zip(name.split('/'),other.split('/')):
+            parent,current,twin=current,current/part,twin/alternative
+            try:
+                item=stat_path(current)
+            except (FileNotFoundError,NotADirectoryError):
+                return False
+            if _linked(item):
+                return True
+            if part==alternative:
+                continue
+            try:
+                shared=stat_key(stat_path(twin))[:2]==stat_key(item)[:2]
+            except (FileNotFoundError,NotADirectoryError):
+                shared=False
+            if shared:
+                # One entry answers to both spellings. Only its listing tells
+                # which it has; every differing folder above counts as well.
+                with os.scandir(parent) as entries:
+                    if not any(entry.name==part for entry in entries):
+                        return False
+        return True
+
+    def _aliased(self, collection, path):
+        """Whether this spelling now only leads to a differently cased entry."""
+        if self.collections[collection]['root'] is None:
+            return False
+        return any(owner is not None and owner!=prefix and not self._spelled(collection,prefix,owner)
+            for prefix,owner in self._name_owners(collection,path))
+
+    def _register_path(self, collection, path):
+        """Reserve each name portably; a finished rename releases the old case."""
+        for prefix,owner in self._name_owners(collection,path):
+            if owner==prefix:
+                continue
+            if owner is not None and (self.collections[collection]['root'] is None
+                    or self._spelled(collection,owner,prefix)):
+                raise CaseCollision('Case-colliding paths require explicit renaming')
+            with self.store.db:
+                self.store.db.execute('INSERT OR REPLACE INTO path_names VALUES(?,?,?)',(collection,prefix.casefold(),prefix))
+
+    def scan_needed(self):
+        """Whether an inventory is unfinished or a blocked one is due again."""
+        return any(self._scan_due(name) for name in self.collections)
+
+    def _scan_due(self, name):
+        return (name in self._scans or self.progress[name]['phase']=='not-scanned' or
+            self.progress[name]['phase']=='blocked' and self._issue_scans.get(name,(0,0))[1]<=time.time())
+
+    def scan_once(self, collection=None, paths=None, max_entries=2000, *, due_only=False):
         if type(max_entries) is not int or not 1 <= max_entries <= 100000:
             raise PeerError('Invalid scan budget')
         with self._filesystem_lock,self.lock:
             selected = [collection] if collection else list(self.collections)
             if collection is None and paths is None:
-                working=[name for name in selected if name in self._scans or self.progress[name]['phase'] in ('not-scanned','blocked')]
+                working=[name for name in selected if (self._scan_due(name) if due_only else
+                    name in self._scans or self.progress[name]['phase'] in ('not-scanned','blocked'))]
                 if not working:
                     return {name:dict(self.progress[name]) for name in selected}
                 pivot=self._scan_cursor%len(working)
@@ -728,7 +873,7 @@ class PeerEngine(VaultEngineMixin):
                     continue
                 if name not in self._scans:
                     prefixes = tuple(relative_path(p) for p in paths) if paths else None
-                    self._scans[name] = {'iterator':iter(self._walk(name,prefixes)),'seen':set(),'folded':{},'prefixes':prefixes}
+                    self._scans[name] = {'iterator':iter(self._walk(name,prefixes)),'seen':set(),'issues':{},'prefixes':prefixes}
                     self.progress[name] = {'phase':'scanning','scanned':0,'changed':0}
                 scan = self._scans[name]
                 while remaining:
@@ -745,19 +890,18 @@ class PeerEngine(VaultEngineMixin):
                                 FROM archive_scan_retries WHERE collection=?''',(name,)).fetchone()
                             self.progress[name].update(phase='retrying' if retries else 'idle',
                                 retry_count=retries,inventory_incomplete=bool(incomplete))
-                            self._local_errors.pop('scan:'+name,None)
                             with self.store.db:
                                 for path,epoch in scan.get('dirty_snapshot',[]):
                                     self.store.db.execute('DELETE FROM dirty_paths WHERE collection=? AND path=? AND epoch=?',(name,path,epoch))
                             self._close_scan(name)
+                            self._report_issues(name,scan)
                             break
                         remaining-=1
                         self.progress[name]['last_path']=relative
                         if relative in scan['seen'] or self._excluded(name,relative):
                             scan.pop('pending')
                             continue
-                        if any(not prefix or relative==prefix or relative.startswith(prefix+'/')
-                               for prefix in scan.get('incomplete',())):
+                        if _within(relative,scan.get('incomplete',())):
                             # Absence under a failed enumeration proves nothing.
                             scan.pop('pending')
                             continue
@@ -795,6 +939,15 @@ class PeerEngine(VaultEngineMixin):
                         self.progress[name].update(phase='blocked',error=str(error)[:400])
                         self._local_errors['scan:'+name]=str(error)[:400]
                         raise
+                    if _within(relative,scan['issues']):
+                        remaining-=1
+                        scan.pop('pending')
+                        continue
+                    if isinstance(item,_ScanIssue):
+                        self._note_issue(name,scan,relative,item)
+                        remaining-=1
+                        scan.pop('pending')
+                        continue
                     if isinstance(item,OSError):
                         self._record_scan_retry(name,relative,item,inventory=True)
                         scan.setdefault('incomplete',set()).add(relative)
@@ -802,19 +955,9 @@ class PeerEngine(VaultEngineMixin):
                         scan.pop('pending')
                         continue
                     self.progress[name]['last_path']=relative
-                    # Portable case collisions are rejected before propagating
-                    # either spelling to a case-insensitive peer filesystem.
-                    folded = relative.casefold()
-                    if value['mode']!='vault' and folded in scan['folded'] and scan['folded'][folded] != relative:
-                        self.progress[name].update(phase='blocked',blocked_path=relative,
-                            blocked_count=1,error='Case-colliding paths require explicit renaming')
-                        self._local_errors['scan:'+name]=self.progress[name]['error']
-                        self._close_scan(name)
-                        raise PeerError('Case-colliding paths require explicit renaming')
                     if stat.S_ISREG(item.st_mode) or stat.S_ISDIR(item.st_mode):
                         if self._scan_observe(name,relative,item):
                             self.progress[name]['changed'] += 1
-                    scan['folded'][folded] = relative
                     scan['seen'].add(relative)
                     self.progress[name]['scanned'] += 1
                     scan.pop('pending')
@@ -822,6 +965,61 @@ class PeerEngine(VaultEngineMixin):
                 if not remaining:
                     break
             return {name:dict(self.progress[name]) for name in selected}
+
+    def _note_issue(self, collection, scan, relative, issue):
+        # Absence at or below an item that cannot be read proves nothing.
+        scan.setdefault('incomplete',set()).add(relative)
+        if issue.kind!='changed':
+            scan['issues'][relative]=issue
+            return
+        # Someone is still writing it. Keep the work and let the rest finish.
+        key=(collection,relative)
+        failures=self._deferred.get(key,(0,0))[0]+1
+        self._deferred[key]=(failures,time.time()+min(60,2**min(failures,6)))
+        with self.store.db:
+            self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',(*key,time.time_ns()))
+
+    def _known(self, collection, relative):
+        """Whether anything at or below this path was saved before."""
+        if _printable(relative)!=relative:
+            return False  # Such a name cannot have been stored.
+        return any(self.store.db.execute('SELECT 1 FROM '+table+' WHERE collection=? AND '
+            '(path=? OR (path>=? AND path<?))'+condition+' LIMIT 1',(collection,relative,relative+'/',relative+'0')).fetchone()
+            for table,condition in (('installed',''' AND instr(value,'"kind":"deleted"')=0'''),('vault_discovery','')))
+
+    def _report_issues(self, collection, scan):
+        """Publish what a finished scan had to leave alone."""
+        saved=self._issues.setdefault(collection,{})
+        for path in list(saved):
+            if not scan['prefixes'] or any(path==prefix or path.startswith(prefix+'/') or prefix.startswith(path+'/')
+                    for prefix in scan['prefixes']):
+                del saved[path]
+        for path,issue in scan['issues'].items():
+            saved[path]=(issue,issue.kind!='link' or self._known(collection,path))
+        links=sorted(path for path,(issue,attention) in saved.items() if not attention)
+        if links:
+            self.progress[collection]['skipped_links']={'count':len(links),'paths':[_printable(path) for path in links[:8]]}
+        attention=sorted((path,issue) for path,(issue,shown) in saved.items() if shown)
+        blocking=[(path,issue) for path,issue in attention if issue.kind in ('case','unreadable')]
+        if not blocking:
+            self._issue_scans.pop(collection,None)
+        if not attention:
+            self._local_errors.pop('scan:'+collection,None)
+            return
+        path,issue=(blocking or attention)[0]
+        message=str(issue.error)[:300]
+        self.progress[collection].update(blocked_path=_printable(path),blocked_count=len(attention),error=message)
+        self._local_errors['scan:'+collection]=(_printable(path)+': '+message+
+            (' (and '+str(len(attention)-1)+' more)' if len(attention)>1 else ''))[:400]
+        if blocking:
+            # Everything else is already saved. Look again later, or as soon as
+            # the watcher reports a change, without rescanning in a tight loop.
+            # Only full inventories lengthen the wait, not unrelated edits.
+            if not scan['prefixes'] or collection not in self._issue_scans:
+                failures=self._issue_scans.get(collection,(0,0))[0]+1
+                self._issue_scans[collection]=(failures,time.time()+min(900,15*2**min(failures,6)))
+            self.progress[collection]['phase']='blocked'
+            raise issue.error
 
     def _scan_observe(self, collection, relative, item=None):
         try:
@@ -831,10 +1029,20 @@ class PeerEngine(VaultEngineMixin):
                 self.progress[collection]['phase']='paused'
                 raise
             message=str(error)[:400]
-            recoverable=(isinstance(error,(OSError,StaleFile,PeerCapacityError)) or message in (
+            changed=isinstance(error,StaleFile) or message in (
                 'File changed before capture','File changed during capture',
-                'File changed before checking precondition','File changed while checking precondition',
-                'Case-colliding paths require explicit renaming','Object exceeds configured size limit'))
+                'File changed before checking precondition','File changed while checking precondition')
+            recoverable=(changed or isinstance(error,(OSError,PeerCapacityError,CaseCollision))
+                or message=='Object exceeds configured size limit')
+            obstacle=self._obstacle(collection,relative) if isinstance(error,ValueError) else None
+            sync=self.collections[collection]['mode']!='vault'
+            kind=('link' if obstacle and obstacle[1]=='link' else None if not sync else
+                'case' if isinstance(error,CaseCollision) else 'unreadable' if isinstance(error,PermissionError) else
+                'changed' if changed else None)
+            if kind and collection in self._scans:
+                self._note_issue(collection,self._scans[collection],obstacle[0] if kind=='link' else relative,
+                    _ScanIssue(kind,error))
+                return False
             if self.collections[collection]['mode']=='vault' and recoverable:
                 # Capture failure is durable path work. Never let one unreadable
                 # original prevent other originals from reaching the archive.
@@ -849,10 +1057,12 @@ class PeerEngine(VaultEngineMixin):
         with self.store.db:
             self.store.db.execute('''DELETE FROM archive_scan_retries WHERE collection=? AND path=?
                 AND (inventory=0 OR ?)''',(collection,relative,bool(item and not stat.S_ISDIR(item.st_mode))))
+        self._deferred.pop((collection,relative),None)
         self.progress[collection]['phase']='paused' if self.paused[collection] else 'scanning'
         for key in ('blocked_path','blocked_count','error'):
             self.progress[collection].pop(key,None)
-        self._local_errors.pop('scan:'+collection,None)
+        if not self._issues.get(collection):
+            self._local_errors.pop('scan:'+collection,None)
         return changed
 
     def scan_complete(self, collection=None, *, max_entries=2000):
@@ -863,7 +1073,7 @@ class PeerEngine(VaultEngineMixin):
                 if self.mode=='relay' or self.paused[name]:
                     continue
                 self._close_scan(name)
-                self._scans[name]={'iterator':iter(self._walk(name)),'seen':set(),'folded':{},'prefixes':None}
+                self._scans[name]={'iterator':iter(self._walk(name)),'seen':set(),'issues':{},'prefixes':None}
                 self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
         while True:
             progress = self.scan_once(collection,max_entries=max_entries)
@@ -873,6 +1083,11 @@ class PeerEngine(VaultEngineMixin):
     def retry_scans(self):
         """Make durable scan failures eligible for the next bounded batch."""
         with self._filesystem_lock,self.lock,self.store.db:
+            self._issue_scans.clear()
+            self._deferred.clear()
+            for name,issues in self._issues.items():
+                if issues and name not in self._scans and self.progress[name]['phase']=='idle':
+                    self.progress[name]['phase']='not-scanned'
             self.store.db.execute('UPDATE archive_scan_retries SET ready_at=0')
             # Keep queue generations distinct from an in-flight scan snapshot.
             self.store.db.execute('UPDATE dirty_paths SET epoch=? WHERE EXISTS '
@@ -905,7 +1120,16 @@ class PeerEngine(VaultEngineMixin):
             if event.kind in ('gap','overflow') or not event.path:
                 gaps.add(name)
             elif not self._excluded(name,event.path):
-                grouped.setdefault(name,set()).add(event.path)
+                path=event.path
+                while path and _printable(path)!=path:
+                    path=path.rpartition('/')[0]  # Undecodable names cannot be stored.
+                if not path:
+                    gaps.add(name)
+                    continue
+                grouped.setdefault(name,set()).add(path)
+                # Renaming either half of a collision settles the other one.
+                grouped[name].update(other for other,(issue,_) in self._issues.get(name,{}).items()
+                    if issue.kind=='case' and other.casefold()==path.casefold())
         with self._filesystem_lock,self.lock,self.store.db:
             for name in gaps:
                 self.store.db.execute('INSERT OR REPLACE INTO dirty_paths VALUES(?,?,?)',(name,'',time.time_ns()))
@@ -922,13 +1146,14 @@ class PeerEngine(VaultEngineMixin):
                 dirty=list(self.store.db.execute('''SELECT d.path,d.epoch FROM dirty_paths d
                     LEFT JOIN archive_scan_retries r ON r.collection=d.collection AND r.path=d.path
                     WHERE d.collection=? AND (r.ready_at IS NULL OR r.ready_at<=?)
-                    ORDER BY d.epoch,d.path LIMIT 128''',(name,time.time())))
+                    ORDER BY d.epoch,d.path LIMIT ?''',(name,time.time(),128+len(self._deferred))))
+                dirty=[row for row in dirty if self._deferred.get((name,row[0]),(0,0))[1]<=time.time()][:128]
                 if not dirty:
                     continue
                 paths=None if any(path=='' for path,epoch in dirty) else [path for path,epoch in dirty]
                 # Snapshot queue generations before starting. An event received
                 # during this scan remains durable for a subsequent scan.
-                self._scans[name]={'iterator':iter(self._walk(name,paths)),'seen':set(),'folded':{},
+                self._scans[name]={'iterator':iter(self._walk(name,paths)),'seen':set(),'issues':{},
                                   'prefixes':tuple(paths) if paths else None,'dirty_snapshot':dirty}
                 self.progress[name]={'phase':'scanning','scanned':0,'changed':0}
             output[name]=(self.scan_once(name,max_entries=max_entries)[name] if scan
@@ -984,6 +1209,10 @@ class PeerEngine(VaultEngineMixin):
             return True
         if baseline and not self._same_value(current,baseline):
             return False
+        if version['kind']!='deleted':
+            # Wait for the old spelling to go first, or a filesystem that ignores
+            # case would lose the new file to the old one's deletion.
+            self._register_path(collection,path)
         if baseline and baseline['kind'] == 'file':
             self.store.retain({**baseline,'collection':collection,'path':path},'sync-deletion' if version['kind']=='deleted' else 'sync-replacement')
         target = self._path(collection,path,create_parents=version['kind'] != 'deleted')
@@ -1073,12 +1302,23 @@ class PeerEngine(VaultEngineMixin):
                 JOIN applications ON heads.id=applications.id WHERE applications.status!='applied'
                 AND NOT EXISTS (SELECT 1 FROM held_versions WHERE held_versions.id=heads.id)
                 AND heads.collection IN ('''+(','.join('?' for _ in active) or 'NULL')+')',tuple(active)))
+            # A missing or replaced folder stops itself, never the other folders.
+            unavailable=set()
+            for name in active:
+                try:
+                    self._collection(name)
+                except (OSError,PeerError,ValueError,RuntimeError) as error:
+                    unavailable.add(name)
+                    self._errors['apply'],self._local_errors['apply']=type(error).__name__,str(error)[:400]
+            waiting=len(paths)
+            paths=[item for item in paths if item[0] not in unavailable]
+            waiting-=len(paths)
             held = self._guard_deletions(paths)
             # Blocked paths must not consume every pass of the local worker.
             # Keep parent/child ordering within each pass and rotate the start.
             paths.sort(key=lambda item:(self.store.heads(*item)[0]['kind']=='deleted',
                 -len(item[1].split('/')) if self.store.heads(*item)[0]['kind']=='deleted' else len(item[1].split('/')),item))
-            applied,conflicts,blocked = 0,0,0
+            applied,conflicts,blocked = 0,0,waiting
             if len(paths) > max_entries:
                 start = getattr(self, '_apply_cursor', 0) % len(paths)
                 self._apply_cursor = (start + max_entries) % len(paths)
@@ -1113,7 +1353,7 @@ class PeerEngine(VaultEngineMixin):
                     blocked += 1
                     if not self.paused[collection]:
                         self._errors['apply'] = type(error).__name__
-                        self._local_errors['apply']=str(error)[:400]
+                        self._local_errors['apply']=(str(error)+(': '+path if isinstance(error,CaseCollision) else ''))[:400]
                     if self.platform and isinstance(error,getattr(self.platform,'StaleFile',())):
                         self._observe(collection,path)
             if not blocked:
@@ -1151,9 +1391,16 @@ class PeerEngine(VaultEngineMixin):
                     continue
                 unapproved = [v for v in heads if not self.store.db.execute('SELECT 1 FROM deletion_approvals WHERE id=?',(v['id'],)).fetchone()]
                 if unapproved:
-                    current=self._entry(collection,path)
-                    if current['kind']!=baseline['kind'] or current['stat']!=baseline.get('stat'):
-                        self._observe(collection,path)
+                    try:
+                        current=self._entry(collection,path)
+                        if current['kind']!=baseline['kind'] or current['stat']!=baseline.get('stat'):
+                            self._observe(collection,path)
+                            continue
+                    except (OSError,PeerError,ValueError,RuntimeError) as error:
+                        # A target that cannot be checked cannot be counted by
+                        # this guard, so its deletion waits for a later pass.
+                        self._errors['apply'],self._local_errors['apply']=type(error).__name__,str(error)[:400]
+                        held.update(v['id'] for v in heads)
                         continue
                     current['digest']=baseline.get('digest')
                     candidates.append({'collection':collection,'path':path,'ids':sorted(v['id'] for v in heads),
@@ -1204,13 +1451,39 @@ class PeerEngine(VaultEngineMixin):
             return self.apply_pending()
 
     def offer(self, peer, versions):
+        """Accept every version, or raise when one cannot be kept here."""
         with self.lock:
             for version in versions:
                 self.store.validate_version(version)
                 if version['collection'] not in self.sync_collections() or self._excluded(version['collection'],version['path']):
                     raise PeerError('Unpaired or excluded collection path')
-                self._register_path(version['collection'],version['path'])
             return self.store.offer(peer,versions,self.sync_collections())
+
+    def offer_partial(self, peer, versions):
+        """Accept what this device keeps and name each version it declines.
+
+        A malformed version still rejects the whole offer. Case collisions are
+        accepted: their content is saved here and waits for a rename.
+        """
+        if not isinstance(versions,list) or len(versions)>MAX_VERSIONS:
+            raise PeerError('Version batch exceeds bound')
+        with self.lock:
+            accepted,refused=[],[]
+            for version in versions:
+                self.store.validate_version(version)
+                reason=None
+                try:
+                    if version['collection'] not in self.sync_collections():
+                        reason='unavailable'
+                    elif self._excluded(version['collection'],version['path']):
+                        reason='excluded'
+                except (OSError,PeerError):
+                    reason='unavailable'
+                if reason:
+                    refused.append({'id':version['id'],'reason':reason})
+                else:
+                    accepted.append(version)
+            return (self.store.offer(peer,accepted,self.sync_collections()) if accepted else []),refused
 
     def accept(self, peer, ids):
         with self.lock:
@@ -1403,6 +1676,7 @@ class PeerEngine(VaultEngineMixin):
                 applied = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=? AND applied=1',(peer,)).fetchone()[0]
                 peers[peer] = {'pending':waiting,'received':received,'applied':applied,
                     'waiting':waiting > 0,'error':self._errors.get(peer),
+                    'refused':self.store.refused_count(peer,collections=shared),
                     'unshared_collections':sorted(ordinary-set(self._capabilities.get(peer,{}).get('collections',ordinary))),
                     **self._retry.get(peer,{})}
             usage = self.store.storage_usage()

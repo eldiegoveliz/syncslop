@@ -296,7 +296,9 @@ class PeerApplication:
         self.private = _private(self.config)
         self.engine = None
         self.backend_error = None
+        self.listen_error = None
         self.last_backend_attempt = 0
+        self.last_listen_attempt = 0
         self.control = _token(self.config)
         from peer_setup import CoordinatorClient
         self.coordinator = CoordinatorClient(self.config)
@@ -365,8 +367,9 @@ class PeerApplication:
         candidate = None
         try:
             candidate = PeerEngine(self.config)
+            self.peer = None
             if self.http:
-                self.peer = candidate.serve(self.config.get('peer_host', '127.0.0.1'), self.config.get('peer_port', 8471))
+                self._listen(candidate)
                 candidate.start_watching()
             self.engine = candidate
             if not self.config.get('device_id'):
@@ -382,13 +385,35 @@ class PeerApplication:
             self.peer = None
             return False
 
-    def start_servers(self):
-        if self.engine:
-            self.peer = self.engine.serve(self.config.get('peer_host', '127.0.0.1'), self.config.get('peer_port', 8471))
-        if self.peer and self.config.get('peer_port') == 0:
+    def _listen(self, engine):
+        """Accept other devices, or explain why not while the rest keeps working.
+
+        A saved address can be missing after a network change. Local folders,
+        controls, and outgoing exchanges, which sync both ways, do not need it.
+        """
+        from peer_store import PeerError
+        self.last_listen_attempt = time.monotonic()
+        try:
+            self.peer = engine.serve(self.config.get('peer_host', '127.0.0.1'), self.config.get('peer_port', 8471))
+        except (PeerError, OSError) as error:
+            self.peer = None
+            self.listen_error = ('Other devices cannot reach this one yet: ' + str(error))[:400]
+            return False
+        self.listen_error = None
+        if self.config.get('peer_port') == 0:
             from peer_platform import durable_write_json
             self.config['peer_port'] = self.peer.http.server_address[1]
             durable_write_json(self.config_file, self.config)
+        return True
+
+    def _write_runtime(self):
+        from peer_platform import durable_write_json, process_identity
+        durable_write_json(self.runtime_file, {**self.health(), 'identity': process_identity(),
+            'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None})
+
+    def start_servers(self):
+        if self.engine:
+            self._listen(self.engine)
         application = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -596,9 +621,7 @@ class PeerApplication:
         self.http_thread = threading.Thread(target=self.http.serve_forever, name='syncslop-local-ui', daemon=True)
         self.http_thread.start()
         self.refresh_status()
-        from peer_platform import durable_write_json, process_identity
-        durable_write_json(self.runtime_file, {**self.health(), 'identity': process_identity(),
-            'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None})
+        self._write_runtime()
 
     @property
     def dashboard_url(self):
@@ -632,7 +655,7 @@ class PeerApplication:
                 for collection in self.config.get('collections', [])],
             'vault_sources': self.config.get('vault_sources', []),
             'network': self.config.get('network', {'choice': 'existing'}),
-            'runtime_error': self.error or self.backend_error})
+            'runtime_error': self.error or self.backend_error or self.listen_error})
         names = {peer['id']: peer.get('name') for peer in self.config.get('peers', [])}
         for peer_id, peer in value.get('peers', {}).items():
             peer['name'] = names.get(peer_id)
@@ -673,7 +696,14 @@ class PeerApplication:
         self.config = load_config(self.config_file)
         try:
             self.engine = PeerEngine(self.config)
-            self.peer = self.engine.serve(self.config.get('peer_host', '127.0.0.1'), self.config.get('peer_port', 8471))
+            network = ('peer_host', 'peer_port', 'server_tls', 'network_mode')
+            if all(self.config.get(key) == previous.get(key) for key in network):
+                # An address that is missing right now is no reason to undo an
+                # unrelated folder or pairing change.
+                self._listen(self.engine)
+            else:
+                self.peer = self.engine.serve(self.config.get('peer_host', '127.0.0.1'), self.config.get('peer_port', 8471))
+                self.listen_error = None
         except Exception as error:
             # A rejected folder/network change leaves the previously running
             # configuration usable; its journal and pairing remain intact.
@@ -692,9 +722,7 @@ class PeerApplication:
         if self.engine:
             self.engine.start_watching()
         self.refresh_status()
-        from peer_platform import process_identity
-        durable_write_json(self.runtime_file, {**self.health(), 'identity': process_identity(),
-            'dashboard_url': self.dashboard_url, 'peer_url': self.peer.url if self.peer else None})
+        self._write_runtime()
         if failure:
             raise failure
 
@@ -800,15 +828,14 @@ class PeerApplication:
     def _work_local(self):
         """One filesystem worker advances discovery and apply independently."""
         engine = self.engine
-        scanning = any(v['phase'] in ('not-scanned', 'scanning', 'blocked')
-            for v in engine.progress.values())
+        scanning = engine.scan_needed()
         failure = None
         try:
             # Polling also records watcher events durably before inventory.
             # A single rotating scan shares the budget across collections.
             changes = engine.process_events(timeout=0.01 if scanning else 0.25,
                 max_entries=64, scan=False)
-            engine.scan_once(max_entries=64)
+            engine.scan_once(max_entries=64, due_only=True)
         except Exception as error:
             if not (engine._cancel.is_set() and all(engine.paused.values())):
                 failure = error
@@ -882,6 +909,10 @@ class PeerApplication:
                             self.refresh_status()
                             self.stop.wait(0.5)
                             continue
+                    if not self.peer and time.monotonic() - self.last_listen_attempt >= 15:
+                        if self._listen(self.engine):
+                            self._write_runtime()
+                        last_status = 0
                     with self.update_lock:
                         draining = time.monotonic() < self.update_drain_until
                         if not draining:
