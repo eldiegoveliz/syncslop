@@ -362,7 +362,6 @@
     <string name="send">Send</string>
     <string name="send_clipboard">Send clipboard</string>
     <string name="send_copied_text">Send copied text to your laptop.</string>
-    <string name="sending_clipboard">Sending clipboard…</string>
     <string name="sensitive_text">Sensitive text</string>
     <string name="sent">Sent</string>
     <string name="server_http_status">Server returned %1$s</string>
@@ -375,6 +374,8 @@
     <string name="setup_this_phone">Set up this phone</string>
     <string name="setup_to_share_folders">Set up this phone to start sharing folders.</string>
     <string name="share_clipboard_laptop">Share clipboard with laptop</string>
+    <string name="clipboard_preview_before_send">Preview before sending</string>
+    <string name="clipboard_preview_detail">Off: Send clipboard sends right away. Text Android marks as sensitive always asks first, with the text hidden.</string>
     <string name="shared_clipboard">Shared clipboard</string>
     <string name="shared_folders">Shared folders</string>
     <string name="shared_name_rules">Use letters, numbers, or dashes for the shared name.</string>

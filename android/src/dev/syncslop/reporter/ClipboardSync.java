@@ -1,6 +1,5 @@
 package dev.syncslop.reporter;
 
-import android.app.Activity;
 import android.content.*;
 import android.os.*;
 import android.widget.Toast;
@@ -25,17 +24,6 @@ final class ClipboardSync {
  static void status(Context c,String text){
   if(!text.equals(ReportService.prefs(c).getString("clipboard_status","")))
    ReportService.prefs(c).edit().putString("clipboard_status",text).apply();
- }
- static void sendFrom(Activity activity){
-  sendFrom(activity,null);
- }
- static boolean sendFrom(Activity activity,Consumer<Delivery> feedback){
-  if(!enabled(activity)){Toast.makeText(activity,AppLanguage.localized(activity).getString(R.string.enable_clipboard_first),Toast.LENGTH_SHORT).show();return false;}
-  if(!activity.hasWindowFocus()){Toast.makeText(activity,AppLanguage.localized(activity).getString(R.string.open_app_for_clipboard),Toast.LENGTH_SHORT).show();return false;}
-  ClipboardManager cm=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
-  ClipData clip=cm.getPrimaryClip();
-  if(clip==null||clip.getItemCount()==0||clip.getItemAt(0).getText()==null){Toast.makeText(activity,AppLanguage.localized(activity).getString(R.string.copy_text_first),Toast.LENGTH_SHORT).show();return false;}
-  return send(activity,clip.getItemAt(0).getText().toString(),feedback);
  }
  static void send(Context context,String text){
   send(context,text,null);

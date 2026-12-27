@@ -409,6 +409,12 @@ public class MainActivity extends Activity {
    ClipboardSync.executor.execute(()->ClipboardSync.tick(getApplicationContext()));
   });
   clipboardStatus=new TextView(this);clipboard.addView(clipboardStatus);
+  Switch preview=new Switch(this);
+  preview.setText(getString(R.string.clipboard_preview_before_send));
+  preview.setChecked(QuickClipboard.previews(this));
+  preview.setOnCheckedChangeListener((button,checked)->preferences.edit().putBoolean(QuickClipboard.PREVIEW_KEY,checked).apply());
+  clipboard.addView(preview);
+  TextView previewDetail=new TextView(this);previewDetail.setText(getString(R.string.clipboard_preview_detail));clipboard.addView(previewDetail);
  }
  LinearLayout settingsPage(String route){return settingsPages.getOrDefault(route,settingsPages.get("settings"));}
  String pageTitle(String route){

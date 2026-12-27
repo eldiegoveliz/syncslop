@@ -2,7 +2,11 @@ package dev.syncslop.reporter;
 
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -40,6 +44,7 @@ final class PeerScreen {
     private final SharedPreferences prefs;
     private final String screen;
     private final LinearLayout content;
+    private final ScrollView scroll;
     final FrameLayout root;
     final Dock dock;
     private TextView title, headline, detail, note;
@@ -59,7 +64,7 @@ final class PeerScreen {
         root = new FrameLayout(activity);
         root.setBackgroundColor(colors.paper);
         applyInsets(root);
-        ScrollView scroll = isStatusPage(screen) ? new RefreshScrollView(activity, activity::refreshStatusPage)
+        scroll = isStatusPage(screen) ? new RefreshScrollView(activity, activity::refreshStatusPage)
                 : new ScrollView(activity);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
@@ -245,6 +250,7 @@ final class PeerScreen {
         position.bottomMargin = dp(Dock.LIFT);
         root.addView(next, position);
         next.reserveSpace(content);
+        next.setSource(scroll, colors.paper);
         next.select(screen);
         return next;
     }
@@ -253,12 +259,22 @@ final class PeerScreen {
     static final class Dock extends LinearLayout {
         static final int HEIGHT = 64, SIDE = 20, LIFT = 24, GAP = 8, ICON = 26;
         private final String[] destinations = {"home", "folders", "devices", "settings"};
-        private final int[] outline = {R.drawable.dock_home, R.drawable.dock_folders, R.drawable.dock_devices, R.drawable.dock_settings};
+        private final int[] outlineIcons = {R.drawable.dock_home, R.drawable.dock_folders, R.drawable.dock_devices, R.drawable.dock_settings};
         private final int[] solid = {R.drawable.dock_home_on, R.drawable.dock_folders_on, R.drawable.dock_devices_on, R.drawable.dock_settings_on};
         private final FrameLayout[] tabs = new FrameLayout[destinations.length];
         private final ImageView[] icons = new ImageView[destinations.length];
         private final MainActivity activity;
-        private final LinearLayout pill;
+        private final GlassSurface pill;
+        private final LinearLayout strip;
+        private GlassSurface circle;
+        private View source;
+        private final Paint far = new Paint(Paint.ANTI_ALIAS_FLAG), near = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path outline = new Path();
+        private final RectF bounds = new RectF();
+        private final android.view.ViewTreeObserver.OnPreDrawListener follow = () -> {
+            if (source != null && source.isDirty()) refreshGlass();
+            return true;
+        };
         private int selected = -1;
         private LinearLayout scrollContent;
 
@@ -269,11 +285,21 @@ final class PeerScreen {
             setClipToPadding(false);
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(dp(activity, SIDE), 0, dp(activity, SIDE), 0);
+            float density = activity.getResources().getDisplayMetrics().density;
+            far.setColor(0xff000000);
+            near.setColor(0xff000000);
+            if (activity.appearance.dark) {
+                far.setShadowLayer(20 * density, 0, 8 * density, 0x4d000000);
+            } else {
+                far.setShadowLayer(17 * density, 0, 6 * density, 0x2418202a);
+                near.setShadowLayer(3 * density, 0, 1 * density, 0x1418202a);
+            }
 
-            pill = new LinearLayout(activity);
-            pill.setBackground(new GlassDrawable(activity));
-            pill.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
-            pill.setClipChildren(false);
+            pill = new GlassSurface(activity);
+            pill.setForeground(pill.edge);
+            strip = new LinearLayout(activity);
+            strip.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
+            pill.addView(strip, new FrameLayout.LayoutParams(-1, -1));
             for (int i = 0; i < destinations.length; i++) addTab(i);
             addView(pill, new LinearLayout.LayoutParams(0, dp(activity, HEIGHT), 1));
 
@@ -283,9 +309,9 @@ final class PeerScreen {
         }
 
         private View clipboardButton() {
-            FrameLayout button = new FrameLayout(activity);
-            button.setBackground(new GlassDrawable(activity));
-            button.setForeground(press(activity));
+            GlassSurface button = new GlassSurface(activity);
+            button.setForeground(new android.graphics.drawable.LayerDrawable(new Drawable[]{button.edge, press(activity)}));
+            circle = button;
             button.setFocusable(true);
             button.setClickable(true);
             button.setDefaultFocusHighlightEnabled(false);
@@ -293,7 +319,7 @@ final class PeerScreen {
             button.setContentDescription(label);
             button.setTooltipText(label);
             button.setAccessibilityDelegate(buttonRole(false));
-            button.setOnClickListener(v -> QuickClipboard.preview(activity));
+            button.setOnClickListener(v -> QuickClipboard.start(activity, activity.appearance.dark, activity::enableClipboardSharing, null));
             ImageView image = new ImageView(activity);
             image.setImageDrawable(icon(activity, R.drawable.clipboard_send, activity.appearance.accent));
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -317,6 +343,43 @@ final class PeerScreen {
                     if (selectable) info.setSelected(host.isSelected());
                 }
             };
+        }
+
+        void setSource(View view, int paper) {
+            source = view;
+            pill.setSource(view, paper);
+            circle.setSource(view, paper);
+        }
+
+        private void refreshGlass() {
+            pill.refresh();
+            circle.refresh();
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            getViewTreeObserver().addOnPreDrawListener(follow);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            getViewTreeObserver().removeOnPreDrawListener(follow);
+            super.onDetachedFromWindow();
+        }
+
+        /** Soft shadow outside each glass shape only, so it never darkens the glass itself. */
+        @Override protected void dispatchDraw(Canvas canvas) {
+            for (View glass : new View[]{pill, circle}) {
+                bounds.set(glass.getLeft(), glass.getTop(), glass.getRight(), glass.getBottom());
+                if (bounds.isEmpty()) continue;
+                outline.reset();
+                outline.addRoundRect(bounds, bounds.height() / 2, bounds.height() / 2, Path.Direction.CW);
+                canvas.save();
+                canvas.clipOutPath(outline);
+                canvas.drawPath(outline, far);
+                if (!activity.appearance.dark) canvas.drawPath(outline, near);
+                canvas.restore();
+            }
+            super.dispatchDraw(canvas);
         }
 
         void reserveSpace(LinearLayout content) {
@@ -350,9 +413,15 @@ final class PeerScreen {
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(image, new FrameLayout.LayoutParams(dp(activity, ICON), dp(activity, ICON), Gravity.CENTER));
-            pill.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
+            strip.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
             tabs[index] = tab;
             icons[index] = image;
+        }
+
+        /** Unselected icons sit a step below muted text: 5.3:1 on the glass over the page, 3.7:1 worst case (light glass over black content). */
+        private static int quiet(AppAppearance colors) {
+            if (colors.highContrast) return colors.muted;
+            return colors.dark ? 0xff9aa2ab : 0xff5f6b77;
         }
 
         void select(String destination) {
@@ -361,7 +430,7 @@ final class PeerScreen {
                 boolean active = destinations[i].equals(destination);
                 if (active) selected = i;
                 tabs[i].setSelected(active);
-                icons[i].setImageDrawable(icon(activity, active ? solid[i] : outline[i], active ? colors.ink : colors.muted));
+                icons[i].setImageDrawable(icon(activity, active ? solid[i] : outlineIcons[i], active ? colors.ink : quiet(colors)));
             }
         }
     }

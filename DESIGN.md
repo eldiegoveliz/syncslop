@@ -2,7 +2,7 @@
 
 Open the app to answer three questions. Is sync healthy? Which folder or device needs me? What can I do about it?
 
-The look: big type, plain lists, one floating liquid-glass dock. Calm surfaces, Apple-style hierarchy, no cards.
+The look: big type, plain lists, one floating glass dock. Calm surfaces, Apple-style hierarchy, no cards.
 
 ## Rules
 
@@ -67,7 +67,7 @@ Larger small text raises 13 to 15 and 15 to 17. Numbers that change use tabular 
 
 ## Dock
 
-One floating liquid-glass pill with the four tabs, and a separate glass circle for Send clipboard beside it on the thumb side.
+One floating glass pill with the four tabs, and a separate glass circle for Send clipboard beside it on the thumb side.
 
 | Part | Value |
 | --- | --- |
@@ -75,12 +75,16 @@ One floating liquid-glass pill with the four tabs, and a separate glass circle f
 | Clipboard button | 64 dp circle, 8 dp right of the pill, upward-arrow clipboard icon in accent |
 | Tabs | Home, Folders, Devices, Settings. Icons only, 26 dp, each with an accessible name and selected state |
 | Selected tab | Solid icon in ink. No capsule, dot or label |
-| Other tabs | Outline icon, 1.6 stroke, muted |
-| Glass, light | Fill white 34 % to #E2E7EE 22 % top to bottom. Rim gradient: white, ink 16–22 % through the middle, white. Inner top sheen. Shadow 0 12 32 ink 22 % |
-| Glass, dark | Fill #282C34 at 18 %. Rim gradient white 55 % to 2 % to 35 %. Shadow 0 8 28 black 55 % |
-| Blur | 3 dp where the platform can blur behind a view, none elsewhere. Content must stay readable through the glass |
+| Other tabs | Outline icon, 1.6 stroke, one step quieter than muted: #5F6B77 light, #9AA2AB dark. Light: 5.3:1 on the glass over the page, 3.7:1 worst case over black content (meets the 3:1 icon rule). High contrast uses muted |
+| Glass body | The content behind, blurred 6 dp, under a near-solid tint: #1C1C1C at 88 % dark, #FAFBFC at 85 % light. Color, motion and faint word shapes show through; sharp letters do not. Blur and tint are provisional until checked on a phone |
+| Glass edge | 1 dp hairline lit from above and below: white 22 % top, 3 % sides, 17 % bottom (dark); ink 6 % top, 10 % sides, 16 % bottom (light) |
+| Shadow | Outside the shape only. Light: 0 6 20 ink 14 % plus 0 1 3 ink 8 %. Dark: 0 8 24 black 30 % |
+| Not allowed | Inner highlight shapes, sheen caps, diagonal rims, dots, extra selection capsules, collapse on scroll |
+| Touch | The glass takes every tap on it. A tap on empty glass never reaches the row behind |
 
-Android cannot blur what is behind a view, so the Android dock draws the fill, rim, sheen and shadow only.
+Both buttons use the same material. Android 12+ blurs on the GPU (RenderEffect). Android 8–11 draws the content behind at low resolution and scales it up. Content scrolls under the dock, and the last row scrolls clear of it.
+
+Check with `tools/android_ui_tests.sh`. It renders the dock over plain black, over rows and over a color stripe at two scroll offsets. It asserts that the glass pixels change as content moves, that the last row clears the dock and that taps on empty glass stop there. These are software renders, so check the GPU blur on a phone.
 
 ## Research
 
@@ -94,6 +98,6 @@ The research folder contains local screenshots and a source manifest for twelve 
 | Copilot Money | A chart summarizes history while current transactions remain readable underneath. | Show measured queue totals and timestamps. Show the measured file count during a scan. |
 | Nothing X | Monochrome surfaces make selected controls visible with a single change of emphasis. | Separate active navigation from neutral controls using ink, accent, and selection semantics. |
 | Arc Search | Browser controls and compact settings leave the underlying content prominent. | Use stable bottom navigation and keep advanced settings one level deeper. |
-| X (Dec 2026 iPhone redesign) | A floating translucent tab bar with a bright glass rim over the timeline. | A floating liquid-glass dock. Syncslop keeps it full size and marks the tab with a solid icon. |
+| X (Dec 2026 redesign) | A floating charcoal tab bar (#191919 over black) with a fine hairline edge, blurred content showing through at about 12 %. | Same material. Syncslop keeps it full size, adds the clipboard circle and marks the tab with a solid icon. No collapse, no selection capsule. |
 
 The Flowscope category index, Appshots flow collections, Dribbble mobile search and Mobbin gallery provided comparisons of screen density and placement. Pixlpin and Figma Community returned access blocks. The publisher screenshots supplied the detailed product evidence. [Screenshot sources](../artifacts/sync-0.4.6.2/references/sources.json)

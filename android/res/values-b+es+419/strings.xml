@@ -362,7 +362,6 @@
     <string name="send">Enviar</string>
     <string name="send_clipboard">Enviar portapapeles</string>
     <string name="send_copied_text">Envía el texto copiado a tu computadora.</string>
-    <string name="sending_clipboard">Enviando el portapapeles…</string>
     <string name="sensitive_text">Texto confidencial</string>
     <string name="sent">Enviado</string>
     <string name="server_http_status">El servidor respondió con el código %1$s</string>
@@ -375,6 +374,8 @@
     <string name="setup_this_phone">Configurar este teléfono</string>
     <string name="setup_to_share_folders">Configura este teléfono para empezar a compartir carpetas.</string>
     <string name="share_clipboard_laptop">Compartir el portapapeles con la computadora</string>
+    <string name="clipboard_preview_before_send">Vista previa antes de enviar</string>
+    <string name="clipboard_preview_detail">Desactivado: Enviar portapapeles envía de inmediato. El texto que Android marca como sensible siempre pregunta antes, con el texto oculto.</string>
     <string name="shared_clipboard">Portapapeles compartido</string>
     <string name="shared_folders">Carpetas compartidas</string>
     <string name="shared_name_rules">Usa letras, números o guiones para el nombre compartido.</string>

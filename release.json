@@ -1,6 +1,6 @@
 {
-  "version": "0.4.6.13",
-  "version_code": 42,
+  "version": "0.4.6.14",
+  "version_code": 43,
   "android_package": "dev.syncslop.reporter",
   "license": "GPL-3.0-only"
 }
