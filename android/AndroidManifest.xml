@@ -23,6 +23,7 @@
   </service>
   <receiver android:name=".PeerTermuxResult" android:exported="false" />
   <receiver android:name=".TermuxResult" android:exported="false" />
+  <receiver android:name=".WorkerInstallResult" android:exported="false" />
   <receiver android:name=".BootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter></receiver>
   <receiver android:name=".UpdateResult" android:exported="false" />
  </application>

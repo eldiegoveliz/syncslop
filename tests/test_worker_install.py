@@ -275,3 +275,81 @@ class LocalInstallTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def app_program():
+    """The exact Python the app hands Termux, read from its Java source."""
+    java = (SOURCE / 'android/src/dev/syncslop/reporter/WorkerTermuxInstall.java').read_text()
+    body = java[java.index('static final String PROGRAM='):]
+    body = body[:body.index(';\n')]
+    escapes = {'n': '\n', '"': '"', '\\': '\\', "'": "'"}
+    return ''.join(re.sub(r'\\(.)', lambda m: escapes[m[1]], literal)
+                   for literal in re.findall(r'"((?:[^"\\]|\\.)*)"', body))
+
+
+class AppProgramTest(LocalInstallTest):
+    """Runs the app's Termux program as Termux would: a fresh Python, the payload over loopback."""
+
+    def run_app(self, metadata, data, key=None):
+        import base64
+        import socket
+        import threading
+        payload = json.dumps({'manager': base64.b64encode((WORKER / 'device_manager.py').read_bytes()).decode(),
+                              'public_key': key or self.key, 'metadata': metadata,
+                              'bundle': base64.b64encode(data).decode(), 'server': OFFLINE}).encode()
+        token = 'fixture-token'
+        listener = socket.create_server(('127.0.0.1', 0))
+        def serve():
+            with listener:
+                connection, _ = listener.accept()
+                with connection:
+                    if connection.recv(len(token)) == token.encode():
+                        connection.sendall(payload)
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        stdin = json.dumps({'transfer': {'port': listener.getsockname()[1], 'token': token, 'size': len(payload),
+                                         'sha256': base64.b64encode(hashlib.sha256(payload).digest()).decode()}})
+        env = {key: value for key, value in os.environ.items() if not key.startswith('SYNCSLOP')}
+        env['HOME'] = str(self.home)
+        result = subprocess.run([sys.executable, '-B', '-c', app_program()], input=stdin, env=env,
+                                capture_output=True, text=True, timeout=180)
+        thread.join(timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_app_program_upgrades_and_confirms_conflict_copies(self):
+        manager, config, folder = self.installed(31)
+        report = self.run_app(*self.release(32))
+        self.assertEqual(report['worker_install']['result'], 'installed', report)
+        self.assertEqual(report['worker_install']['agent_version'], 32)
+        self.assertTrue(report['worker_install']['running'])
+        self.assertTrue(report['worker_install']['conflict_copy'])
+        current = self.manager()
+        self.assertEqual(Path(current.state['config']).read_bytes(), config)
+        self.assertEqual((folder / 'keep.txt').read_text(), 'untouched during update')
+
+    def test_app_program_restarts_a_current_worker_that_should_run(self):
+        self.installed(32, running=False, desired=True)
+        report = self.run_app(*self.release(32))
+        self.assertEqual(report['worker_install']['result'], 'current', report)
+        self.assertTrue(report['worker_install']['running'])
+        self.manager()
+
+    def test_app_program_reports_categories_not_messages(self):
+        manager, _, _ = self.installed(31)
+        metadata, data = self.release(32)
+        metadata['release']['created_at'] = 1
+        report = self.run_app(metadata, data)
+        self.assertEqual(report, {'worker_error': 'ValueError', 'worker_reason': 'signed_release',
+                                  'worker_stage': 'install', 'worker_line': report['worker_line']})
+        self.assertEqual(self.manager().probe()['agent_version'], 31)
+        self.assertTrue(self.manager().probe()['running'])
+
+    def test_app_program_with_no_managed_worker_installs_nothing(self):
+        report = self.run_app(*self.release(32))
+        self.assertEqual(report, {'worker_install': {'result': 'absent'}})
+        self.assertFalse((self.home / '.local/share/syncslop/agent/releases').exists())
+
+
+for name in [name for name in dir(LocalInstallTest) if name.startswith('test_')]:
+    setattr(AppProgramTest, name, None)

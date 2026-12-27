@@ -284,6 +284,8 @@ def verify_android(root, args, bundle, metadata, public):
     shutil.copy2(args.source / 'tools/build_reporter_apk.py', apk_source / 'tools/build_reporter_apk.py')
     for name in ('resource_report.py', 'device_manager.py', 'LICENSE'):
         shutil.copy2(args.source / name, apk_source / name)
+    (apk_source / 'worker').mkdir()
+    shutil.copy2(args.source / 'worker/device_manager.py', apk_source / 'worker/device_manager.py')
     for name in installer.REQUIRED - {'peer_release_key.json', 'LICENSE'}:
         shutil.copy2(args.source / name, apk_source / name)
     password = root / 'apk-password.txt'

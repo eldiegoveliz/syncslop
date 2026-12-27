@@ -36,8 +36,14 @@ final class TermuxAccess {
    " m={'__name__':'syncslop_manager','SYNCSLOP_RELEASE_KEY':json.loads("+decoded(key)+"),'SYNCSLOP_MANAGER_SOURCE':source}\n"+
    " exec(compile(source,'syncslop_manager.py','exec'),m)\n"+
    " manager=m['manager_for']('phone',"+decoded(server)+")\n"+
-   " manager.ensure_ready()\n"+
-   (operation==null?"":" manager.execute(json.loads("+decoded(operation)+"))\n")+
+   // The bundled worker install takes the same lock; never run both at once.
+   " import fcntl\n"+
+   " state=Path.home()/'.local/state/syncslop-manager';state.mkdir(parents=True,exist_ok=True,mode=0o700)\n"+
+   " lock=open(state/'manager.lock','a+')\n"+
+   " try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);held=True\n"+
+   " except BlockingIOError:held=False\n"+
+   " if held:manager.ensure_ready()\n"+
+   (operation==null?"":" if not held:raise RuntimeError('Another device operation is running')\n manager.execute(json.loads("+decoded(operation)+"))\n")+
    " report['management']=manager.probe()\n"+
    "except Exception as error:\n"+
    " failure=diagnostic('management',error)\n"+

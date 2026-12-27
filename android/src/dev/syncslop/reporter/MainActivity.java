@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
  private boolean requestedResumeCheck;
  private final SharedPreferences.OnSharedPreferenceChangeListener peerChanges=(prefs,key)->{
   if("peer_native_receipt".equals(key))nativeControls.received();
-  if(key!=null&&key.startsWith("peer_")&&peerScreen!=null)peerScreen.refresh();
+  if(key!=null&&(key.startsWith("peer_")||key.startsWith("worker_install_"))&&peerScreen!=null)peerScreen.refresh();
  };
  private TextView peerFolder;
  private TextView status, reportingStatus, updateStatus, engineStatus;
@@ -450,6 +450,14 @@ public class MainActivity extends Activity {
   }else showPeerScreen("install");
  }
 
+ /** Retry the bundled worker install, asking for Termux access first when it is missing. */
+ void retryWorkerInstall(){
+  String blocked=WorkerTermuxInstall.blocker(this);
+  if(blocked.equals("permission")){requestPermissions(new String[]{TERMUX_PERMISSION},21);return;}
+  if(!blocked.isEmpty()){message(getString(blocked.equals("termux_old")?R.string.worker_termux_old:R.string.worker_termux_missing));return;}
+  WorkerTermuxInstall.maybe(this,true);
+ }
+
  boolean hasTermux(){
   try{return PeerTermuxAccess.supported(getPackageManager().getPackageInfo("com.termux",0).versionName);}
   catch(PackageManager.NameNotFoundException error){return false;}
@@ -629,6 +637,13 @@ public class MainActivity extends Activity {
    }
   }}
   if(request==2&&granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)chooseHome();
+  if(request==21){
+   if(granted.length>0&&granted[0]==PackageManager.PERMISSION_GRANTED)WorkerTermuxInstall.maybe(this,true);
+   else if(!shouldShowRequestPermissionRationale(TERMUX_PERMISSION))
+    new AlertDialog.Builder(this).setMessage(getString(R.string.allow_termux_commands))
+     .setPositiveButton(getString(R.string.open_app_settings),(dialog,which)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+     .setNegativeButton(getString(R.string.later),null).show();
+  }
  }
  private void chooseHome(){
   Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -733,6 +748,8 @@ public class MainActivity extends Activity {
   preferences.registerOnSharedPreferenceChangeListener(peerChanges);
   nativeControls.received();
   handler.post(update);
+  // The signed worker in this APK installs itself once per app version, without the server.
+  WorkerTermuxInstall.maybe(this,false);
   if(preferences.getBoolean("peer_enabled",false)){
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;

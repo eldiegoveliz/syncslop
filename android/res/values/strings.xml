@@ -710,4 +710,25 @@
     <string name="conflict_resolved_lock">The leftover lock file will move to the %1$s\'s trash shortly.</string>
     <string name="conflict_queued">Queued. It syncs in the next cycle.</string>
     <string name="conflict_waiting">Saved. The server applies it on its next retry, within 15 minutes. You don\'t need to resolve it again.</string>
+    <string name="worker_installing">Updating…</string>
+    <string name="worker_version">Version %1$d</string>
+    <string name="worker_updated">Updated from version %1$d by this app.</string>
+    <string name="worker_not_checked">Not checked</string>
+    <string name="worker_not_set_up">Not set up</string>
+    <string name="worker_absent">No private-server worker in Termux yet. Set it up first.</string>
+    <string name="worker_waiting">Waiting</string>
+    <string name="worker_busy">Another Termux operation is running. Tap to retry.</string>
+    <string name="worker_failed">Update failed</string>
+    <string name="worker_access_needed">Termux access needed</string>
+    <string name="worker_permission">Allow Syncslop to run Termux commands. Tap to allow.</string>
+    <string name="worker_termux_missing">Install Termux 0.109 or newer.</string>
+    <string name="worker_termux_old">Update Termux to 0.109 or newer.</string>
+    <string name="worker_reason_start">The new worker did not start. The previous worker was restored. Tap to retry.</string>
+    <string name="worker_reason_restart">The update failed and the worker is stopped. Tap to retry.</string>
+    <string name="worker_reason_stop">The running worker did not stop. Nothing changed. Tap to retry.</string>
+    <string name="worker_reason_trash">Local trash setup failed. Nothing changed. Tap to retry.</string>
+    <string name="worker_reason_signed_release">The bundled worker failed verification. Nothing changed. Update the app.</string>
+    <string name="worker_reason_verify">The worker did not report conflict-copy support. Tap to retry.</string>
+    <string name="worker_reason_launch">Termux did not accept the command. Tap to retry.</string>
+    <string name="worker_reason_other">Termux did not finish the update. Tap to retry.</string>
 </resources>

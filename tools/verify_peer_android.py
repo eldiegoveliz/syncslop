@@ -264,6 +264,8 @@ def verify(args, root):
             raise AssertionError('Missing actual portable source: ' + name)
     for name in ('device_manager.py', 'resource_report.py'):
         shutil.copy2(args.source / name, source / name)
+    (source / 'worker').mkdir()
+    shutil.copy2(args.source / 'worker/device_manager.py', source / 'worker/device_manager.py')
     if args.patch:
         run(['git', 'apply', '--include=android/*', '--include=tools/build_reporter_apk.py', args.patch], cwd=source)
     private, public = keypair(root)
@@ -491,7 +493,7 @@ def verify(args, root):
                 if apk == peer_apk:
                     assert archive.read('assets/peer_bundle.zip') == bundle.read_bytes()
                     assert archive.read('assets/peer_bundle.json') == metadata.read_bytes()
-                    assert archive.read('assets/device_manager.py') == (args.source / 'device_manager.py').read_bytes()
+                    assert archive.read('assets/device_manager.py') == (args.source / 'worker/device_manager.py').read_bytes()
         summary.update(real_apk_build=True, apk_version_matches_manifest=True, optional_assets_all_three_or_none=True,
                        signed_peer_bundle_exact_apk_bytes=True, apk_signed=False)
     else:

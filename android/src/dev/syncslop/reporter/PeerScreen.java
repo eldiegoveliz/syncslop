@@ -630,6 +630,66 @@ final class PeerScreen {
      * Status row: name on the left, state on the right, optional detail below, divider.
      * The whole row is one button for TalkBack.
      */
+    private boolean workerRunning() {
+        return System.currentTimeMillis() < prefs.getLong("worker_install_running_until", 0);
+    }
+
+    private String workerSignature() {
+        return prefs.getString("worker_install_state", "") + prefs.getString("worker_install_reason", "")
+                + prefs.getLong("worker_install_at", 0) + workerRunning();
+    }
+
+    /**
+     * A failed update needs the person. Missing Termux access or a busy Termux only shows on the
+     * Devices screen: a phone that reports without Termux has nothing to fix.
+     */
+    private boolean workerAttention() {
+        return !workerRunning() && "failed".equals(prefs.getString("worker_install_state", ""));
+    }
+
+    /** The private-server worker this APK carries: its version, or why it is not installed, with a retry. */
+    private void workerRow() {
+        String state = prefs.getString("worker_install_state", ""), reason = prefs.getString("worker_install_reason", "");
+        int version = prefs.getInt("worker_install_version", 0), previous = prefs.getInt("worker_install_previous", 0);
+        String value, meta = "";
+        Runnable retry = activity::retryWorkerInstall;
+        if (workerRunning()) {
+            value = activity.getString(R.string.worker_installing);
+            retry = null;
+        } else if (state.equals("installed") || state.equals("current")) {
+            value = activity.getString(R.string.worker_version, version);
+            if (state.equals("installed") && previous > 0) meta = activity.getString(R.string.worker_updated, previous);
+            retry = null;
+        } else if (state.equals("absent")) {
+            value = activity.getString(R.string.worker_not_set_up);
+            meta = activity.getString(R.string.worker_absent);
+        } else if (state.equals("busy")) {
+            value = activity.getString(R.string.worker_waiting);
+            meta = activity.getString(R.string.worker_busy);
+        } else if (state.equals("permission")) {
+            value = activity.getString(R.string.worker_access_needed);
+            meta = activity.getString(R.string.worker_permission);
+        } else if (state.equals("termux_missing") || state.equals("termux_old")) {
+            value = activity.getString(R.string.worker_access_needed);
+            meta = activity.getString(state.equals("termux_old") ? R.string.worker_termux_old : R.string.worker_termux_missing);
+        } else if (state.equals("failed")) {
+            value = activity.getString(R.string.worker_failed);
+            switch (reason) {
+                case "start": meta = activity.getString(R.string.worker_reason_start); break;
+                case "restart": meta = activity.getString(R.string.worker_reason_restart); break;
+                case "stop": meta = activity.getString(R.string.worker_reason_stop); break;
+                case "trash": meta = activity.getString(R.string.worker_reason_trash); break;
+                case "signed_release": meta = activity.getString(R.string.worker_reason_signed_release); break;
+                case "verify": meta = activity.getString(R.string.worker_reason_verify); break;
+                case "launch": meta = activity.getString(R.string.worker_reason_launch); break;
+                default: meta = activity.getString(R.string.worker_reason_other);
+            }
+        } else {
+            value = activity.getString(R.string.worker_not_checked);
+        }
+        statusRow(activity.getString(R.string.phone_sync_worker), value, workerAttention() ? "attention" : "", meta, retry);
+    }
+
     private void statusRow(String name, String state, String tone, String meta, Runnable action) {
         LinearLayout row = column(activity);
         row.setPadding(0, dp(16), 0, dp(16));
@@ -1083,7 +1143,7 @@ final class PeerScreen {
 
     private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known, JSONObject existing) {
         String signature = stored + "|" + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing
-                + activity.nativeControls().pending() + prefs.getString("clipboard_status", "");
+                + activity.nativeControls().pending() + prefs.getString("clipboard_status", "") + workerSignature();
         if (signature.equals(renderedData)) return;
         renderedData = signature;
         rows.removeAllViews();
@@ -1115,7 +1175,8 @@ final class PeerScreen {
             boolean reviewChanges = installed && (data.optBoolean("review_changes") || "Review changes".equals(data.optString("title")));
             JSONArray localIssues = known ? data.optJSONArray("local_issues") : null;
             boolean worker = existingReady && !existing.optBoolean("phone_online");
-            if (reviewChanges || (known && data.has("issue")) || count(localIssues) > 0 || worker
+            boolean workerUpdate = existing != null && workerAttention();
+            if (reviewChanges || (known && data.has("issue")) || count(localIssues) > 0 || worker || workerUpdate
                     || needingYou(known ? folders : null) + needingYou(existingReady ? existingFolders : null) > 0) {
                 section(activity.getString(R.string.needs_you));
                 if (reviewChanges) statusRow(activity.getString(R.string.review_file_changes), "", "attention", "", activity::reviewPeerChanges);
@@ -1124,6 +1185,7 @@ final class PeerScreen {
                 for (int i = 0; localIssues != null && i < localIssues.length(); i++)
                     statusRow(activity.getString(R.string.scan_error), "", "attention", localIssues.optString(i), null);
                 if (worker) statusRow(activity.getString(R.string.phone_sync_worker), activity.getString(R.string.not_responding), "attention", "", null);
+                if (workerUpdate) workerRow();
                 folderRows(existingFolders, true, existingReady, 3, NEEDS_YOU);
                 folderRows(folders, false, known, 3, NEEDS_YOU);
             }
@@ -1196,6 +1258,7 @@ final class PeerScreen {
             }
             // Engine and update controls live in Settings; only the clipboard destination is shown here.
             section(activity.getString(R.string.this_phone));
+            if (existing != null) workerRow();
             statusRow(activity.getString(R.string.shared_clipboard), AppText.status(activity, prefs.getString("clipboard_status", "Clipboard sharing is off")),
                     "", ClipboardSync.enabled(activity) ? activity.getString(R.string.clipboard_destination, activity.getString(R.string.laptop)) : "",
                     () -> activity.showPeerScreen("settings.clipboard"));

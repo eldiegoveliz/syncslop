@@ -4,12 +4,42 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import zipfile
+
+
+def worker_release(source, public_key, bundle, metadata):
+    """Check the signed private-server worker the APK installs through Termux.
+
+    Returns None when no signed worker is present or it is not signed by this
+    APK's release key (a test build). A worker that is signed by that key must
+    be exactly the bundle of worker/ at its declared version.
+    """
+    if not bundle.is_file() or not metadata.is_file():
+        return None
+    sys.path.insert(0, str(source / 'tools'))
+    from build_agent_release import agent_version, bundle_bytes, verify_release
+    key, expected = bundle_bytes(public_key, source / 'worker')
+    value = json.loads(metadata.read_bytes())
+    try:
+        release = verify_release(value, key)
+    except ValueError:
+        return None
+    data = bundle.read_bytes()
+    if len(data) != release['bytes'] or hashlib.sha256(data).hexdigest() != release['sha256']:
+        raise ValueError('Signed worker metadata does not describe its bundle')
+    if data != expected:
+        raise ValueError('Signed worker differs from worker/; sign the current worker again')
+    if release['agent_version'] != agent_version(source / 'worker'):
+        raise ValueError('Signed worker version differs from worker/')
+    if json.loads((source / 'worker/release_key.json').read_bytes()) != key:
+        raise ValueError('worker/release_key.json differs from the APK release key')
+    return release
 
 
 def main():
@@ -19,6 +49,8 @@ def main():
     parser.add_argument('--peer-bundle', type=Path, help='Complete externally signed portable peer ZIP')
     parser.add_argument('--peer-metadata', type=Path)
     parser.add_argument('--peer-public-key', type=Path)
+    parser.add_argument('--worker-bundle', type=Path, help='Signed private-server worker ZIP (default worker/release/)')
+    parser.add_argument('--worker-metadata', type=Path)
     parser.add_argument('--build-tools', default='35.0.0')
     parser.add_argument('--platform', default='android-35')
     parser.add_argument('--keystore', type=Path, help='Existing external APK signing keystore; omit for an unsigned build')
@@ -40,7 +72,6 @@ def main():
     if any(peer_inputs) and not all(peer_inputs):
         parser.error('Pass all three peer bundle, metadata, and public-key inputs, or omit all three')
     if all(peer_inputs):
-        import sys
         sys.path.insert(0, str(source))
         import peer_installer
         peer_key = peer_installer._key(args.peer_public_key)
@@ -50,6 +81,11 @@ def main():
             from release_manifest import read_release
             if peer_release['version'] != read_release(source)['version_code']:
                 parser.error('Production APK and bundled engine versions differ')
+    worker = worker_release(source, args.public_key,
+                            args.worker_bundle or source / 'worker/release/syncslop-agent.zip',
+                            args.worker_metadata or source / 'worker/release/syncslop-agent.json')
+    if args.expected_cert_sha256 and worker is None:
+        parser.error('Production APKs carry the private-server worker signed by the APK release key')
     build_tools = args.sdk / 'build-tools' / args.build_tools
     android = args.sdk / 'platforms' / args.platform / 'android.jar'
     for path in (android, *(build_tools / name for name in ('aapt2', 'd8', 'zipalign', 'apksigner'))):
@@ -62,8 +98,12 @@ def main():
         work = Path(temporary)
         assets = work / 'assets'
         assets.mkdir()
-        for name in ('resource_report.py', 'device_manager.py'):
-            shutil.copy2(source / name, assets / name)
+        shutil.copy2(source / 'resource_report.py', assets / 'resource_report.py')
+        # The Termux manager is the private-server worker's own, so installs and reports agree.
+        shutil.copy2(source / 'worker/device_manager.py', assets / 'device_manager.py')
+        if worker is not None:
+            shutil.copy2(args.worker_bundle or source / 'worker/release/syncslop-agent.zip', assets / 'worker_agent.zip')
+            shutil.copy2(args.worker_metadata or source / 'worker/release/syncslop-agent.json', assets / 'worker_agent.json')
         if all(peer_inputs):
             shutil.copy2(source / 'peer_installer.py', assets / 'peer_installer.py')
             shutil.copy2(args.peer_bundle, assets / 'peer_bundle.zip')
@@ -108,7 +148,7 @@ def main():
                     'download_path': '/download/phone.apk', 'bytes': args.output.stat().st_size,
                     'sha256': hashlib.sha256(args.output.read_bytes()).hexdigest(), 'signed': bool(args.keystore)}
         args.output.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n')
-    print(json.dumps({'apk': str(args.output), **metadata}))
+    print(json.dumps({'apk': str(args.output), **metadata, 'worker_version': worker and worker['agent_version']}))
 
 
 if __name__ == '__main__':

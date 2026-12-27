@@ -73,6 +73,8 @@ build() {
         --expected-cert-sha256 "$expected_cert" --output "$out/syncslop-reporter.apk"
     cmp <(unzip -p "$out/syncslop-reporter.apk" assets/peer_bundle.zip) "$out/syncslop-peer.zip" \
         || die "APK does not embed the peer bundle that was just built"
+    cmp <(unzip -p "$out/syncslop-reporter.apk" assets/worker_agent.zip) worker/release/syncslop-agent.zip \
+        || die "APK does not embed the signed private-server worker"
 
     step "Desktop kits (Windows x64, Arch Linux)"
     python3 tools/build_desktop_release.py --output "$out" --label "$version" \

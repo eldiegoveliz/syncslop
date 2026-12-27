@@ -13,6 +13,13 @@ monitor_sha=56cb7496a06d9f2dca7d3ff76c50a8a30bd18e00a24a3b267d5a31437b278e67
 
 rm -rf "$linked"
 mkdir -p "$linked/java" "$linked/resources/com/android/tools" "$linked/assets" "$cache"
+# The worker assets the APK carries, so the bundled install path runs against real bytes.
+cp "$root/worker/device_manager.py" "$linked/assets/device_manager.py"
+cp "$root/worker/release_key.json" "$linked/assets/release_key.json"
+if [ -f "$root/worker/release/syncslop-agent.zip" ]; then
+    cp "$root/worker/release/syncslop-agent.zip" "$linked/assets/worker_agent.zip"
+    cp "$root/worker/release/syncslop-agent.json" "$linked/assets/worker_agent.json"
+fi
 "$tools/aapt2" compile --dir "$root/android/res" -o "$linked/res.zip"
 "$tools/aapt2" link --java "$linked/java" -o "$linked/resources.apk" -I "$sdk/platforms/android-35/android.jar" \
     --manifest "$root/android/AndroidManifest.xml" -A "$linked/assets" "$linked/res.zip"

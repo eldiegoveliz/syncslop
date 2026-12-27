@@ -85,9 +85,21 @@ def main():
         if args.apk:
             names = extract_checked(args.apk, root / 'apk')
             with zipfile.ZipFile(args.apk) as bundle:
-                for name in ('device_manager.py', 'resource_report.py', 'LICENSE', 'NOTICE'):
-                    if bundle.read('assets/' + name) != (SOURCE / name).read_bytes():
+                for name, path in (('device_manager.py', 'worker/device_manager.py'), ('resource_report.py', 'resource_report.py'),
+                                   ('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE')):
+                    if bundle.read('assets/' + name) != (SOURCE / path).read_bytes():
                         raise ValueError('APK embedded helper differs: ' + name)
+                worker_assets = {'assets/worker_agent.zip', 'assets/worker_agent.json'}
+                if names.intersection(worker_assets):
+                    if not worker_assets <= names:
+                        raise ValueError('APK private-server worker assets are incomplete')
+                    sys.path.insert(0, str(SOURCE / 'tools'))
+                    from build_agent_release import bundle_bytes
+                    release = verify_release(json.loads(bundle.read('assets/worker_agent.json')), key)
+                    data = bundle.read('assets/worker_agent.zip')
+                    if hashlib.sha256(data).hexdigest() != release['sha256'] or data != bundle_bytes(args.public_key, SOURCE / 'worker')[1]:
+                        raise ValueError('APK private-server worker differs from worker/')
+                    checks['apk_worker_signed'] = True
                 if json.loads(bundle.read('assets/release_key.json')) != key:
                     raise ValueError('APK embedded release authority differs')
                 peer_assets = {'assets/peer_bundle.zip', 'assets/peer_bundle.json',

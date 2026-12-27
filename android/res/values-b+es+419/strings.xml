@@ -719,4 +719,25 @@
     <string name="conflict_resolved_lock">El archivo de bloqueo sobrante irá a la papelera de %1$s en breve.</string>
     <string name="conflict_queued">En cola. Se sincroniza en el próximo ciclo.</string>
     <string name="conflict_waiting">Guardado. El servidor lo aplica en su próximo reintento, en menos de 15 minutos. No necesitas resolverlo de nuevo.</string>
+    <string name="worker_installing">Actualizando…</string>
+    <string name="worker_version">Versión %1$d</string>
+    <string name="worker_updated">Actualizado desde la versión %1$d por esta app.</string>
+    <string name="worker_not_checked">Sin comprobar</string>
+    <string name="worker_not_set_up">Sin configurar</string>
+    <string name="worker_absent">Aún no hay un proceso del servidor privado en Termux. Configúralo primero.</string>
+    <string name="worker_waiting">En espera</string>
+    <string name="worker_busy">Otra operación de Termux está en curso. Toca para reintentar.</string>
+    <string name="worker_failed">La actualización falló</string>
+    <string name="worker_access_needed">Se necesita acceso a Termux</string>
+    <string name="worker_permission">Permite que Syncslop ejecute comandos de Termux. Toca para permitir.</string>
+    <string name="worker_termux_missing">Instala Termux 0.109 o posterior.</string>
+    <string name="worker_termux_old">Actualiza Termux a 0.109 o posterior.</string>
+    <string name="worker_reason_start">El nuevo proceso no arrancó. Se restauró el anterior. Toca para reintentar.</string>
+    <string name="worker_reason_restart">La actualización falló y el proceso está detenido. Toca para reintentar.</string>
+    <string name="worker_reason_stop">El proceso en ejecución no se detuvo. No cambió nada. Toca para reintentar.</string>
+    <string name="worker_reason_trash">Falló la preparación de la papelera local. No cambió nada. Toca para reintentar.</string>
+    <string name="worker_reason_signed_release">El proceso incluido no superó la verificación. No cambió nada. Actualiza la app.</string>
+    <string name="worker_reason_verify">El proceso no informó compatibilidad con copias de conflicto. Toca para reintentar.</string>
+    <string name="worker_reason_launch">Termux no aceptó el comando. Toca para reintentar.</string>
+    <string name="worker_reason_other">Termux no terminó la actualización. Toca para reintentar.</string>
 </resources>
