@@ -360,6 +360,25 @@ class BridgeConflictTest(unittest.TestCase):
         copies = [p for p in self.files()['laptop'] if 'laptop copy' in p]
         self.assertEqual(len(copies), 1)
         self.assertEqual(self.read('laptop', copies[0]), f'laptop edit {path}')
+        # Nothing was recorded, so the conflict stays open and can be retried.
+        self.assertIn(item['id'], [i['id'] for i in bridge_conflicts.list_conflicts(self.work, COLLECTION)['items']])
+
+    def test_resolution_waiting_for_the_scheduler_is_not_offered_again(self):
+        path = ORDINARY[0]
+        item = self.item(path)
+        with mock.patch.object(bridge_conflicts, '_scheduler_wake', return_value=False):
+            result = bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'phone',
+                                                self.expected(item))
+        self.assertFalse(result['scheduled'])
+        # The scheduler still holds the path as blocked until its next retry.
+        self.assertIn(path, bridge_conflicts._scheduler_blocked(self.work, COLLECTION))
+        listed = bridge_conflicts.list_conflicts(self.work, COLLECTION)
+        self.assertNotIn(path, [i['path'] for i in listed['items']])
+        with self.assertRaisesRegex(ConflictError, 'no longer open'):
+            bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'phone',
+                                       self.expected(item))
+        copies = [p for p in self.files()['laptop'] if 'laptop copy' in p]
+        self.assertEqual(len(copies), 1)
 
     def test_pending_deletion_review_blocks_resolution(self):
         item = self.item(ORDINARY[0])
@@ -441,6 +460,7 @@ class OtherConflictTypesTest(BridgeConflictTest):
     test_older_agent_is_reported_and_nothing_changes = None
     test_existing_copy_name_is_never_replaced = None
     test_failure_after_the_copy_keeps_the_copy_and_the_conflict = None
+    test_resolution_waiting_for_the_scheduler_is_not_offered_again = None
     test_pending_deletion_review_blocks_resolution = None
     test_busy_collection_is_refused = None
 

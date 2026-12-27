@@ -252,9 +252,10 @@ public class ConflictScreensTest {
             if (route.endsWith("/compare")) return LOCK_ID.equals(value.optString("id")) ? lockCompared() : compared(current);
             if (timeout) throw new java.net.SocketTimeoutException("read timed out");
             if ("remove_lock".equals(value.optString("keep")))
-                return NativePeerControls.fields("resolved", "remove_lock", "path", CONFLICTS[1], "from", "phone");
+                return NativePeerControls.fields("resolved", "remove_lock", "path", CONFLICTS[1], "from", "phone", "scheduled", false);
             return NativePeerControls.fields("resolved", "keep_both", "path", CONFLICTS[0], "original", "phone",
-                    "copy", NativePeerControls.fields("device", "laptop", "path", "reports/Example Co/model (laptop copy 2026-12-27).ods"));
+                    "copy", NativePeerControls.fields("device", "laptop", "path", "reports/Example Co/model (laptop copy 2026-12-27).ods"),
+                    "scheduled", true);
         }
     }
 
@@ -339,6 +340,8 @@ public class ConflictScreensTest {
         assertEquals("/api/device/conflicts/list", server.routes.get(server.routes.size() - 1));
         assertTrue(review.visibleText().contains(activity.getString(R.string.conflict_resolved_both,
                 activity.getString(R.string.laptop), "reports/Example Co/model (laptop copy 2026-12-27).ods")));
+        assertTrue(review.visibleText().contains(activity.getString(R.string.conflict_queued)));
+        assertFalse(review.visibleText().contains(activity.getString(R.string.conflict_waiting)));
     }
 
     @Test public void leftoverLockIsRemovedOnlyAfterAnExplicitChoice() throws Exception {
@@ -364,6 +367,8 @@ public class ConflictScreensTest {
         assertTrue(body.isNull("original"));
         assertTrue(body.getJSONObject("expected").isNull("laptop"));
         assertEquals(repeat('d'), body.getJSONObject("expected").getString("phone"));
+        assertTrue(review.visibleText().contains(activity.getString(R.string.conflict_waiting)));
+        assertFalse(review.visibleText().contains(activity.getString(R.string.conflict_queued)));
         renderDialog(review, "conflicts-review-lock");
     }
 

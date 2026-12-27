@@ -158,10 +158,28 @@ def _latest_conflicts(work, collection):
     return found
 
 
+def _resolved_ids(work, collection):
+    """Ids already resolved. The scheduler may hold them as blocked until its next retry."""
+    history = Path(work) / 'collections' / collection / 'conflict-resolutions'
+    found = set()
+    for record in history.glob('*.json') if history.is_dir() else ():
+        value = record.stem.rpartition('-')[2]
+        if ISSUE_ID.fullmatch(value) and not record.is_symlink():
+            found.add(value)
+    return found
+
+
+def _record_resolution(coordinator, item, record, now):
+    history = coordinator.collection_work / 'conflict-resolutions'
+    history.mkdir(mode=0o700, exist_ok=True)
+    atomic_json(history / f"{int(now)}-{item['id']}.json", record)
+
+
 def open_conflicts(work, collection):
     """Every conflict the scheduler is still blocked on, with an opaque id per version pair."""
     valid_name(collection, 'collection')
     blocked = _scheduler_blocked(work, collection)
+    resolved = _resolved_ids(work, collection)
     items = []
     for path, (operation, detected, plan_id) in sorted(_latest_conflicts(work, collection).items()):
         if path not in blocked:
@@ -170,9 +188,12 @@ def open_conflicts(work, collection):
             versions = _versions(operation)
         except (ConflictError, KeyError):
             continue
+        value = issue_id(collection, path, versions, operation.get('baseline_sha256'))
+        if value in resolved:
+            continue
         reason, action = classify(path, versions, operation.get('baseline_sha256'))
         items.append({
-            'id': issue_id(collection, path, versions, operation.get('baseline_sha256')),
+            'id': value,
             'path': path,
             'laptop': versions['laptop'],
             'phone': versions['phone'],
@@ -340,9 +361,6 @@ def keep_both(coordinator, work, collection, value, original, expected, now=None
         record = {'version': 1, 'id': item['id'], 'collection': collection, 'path': path,
                   'original': original, 'copy': {'device': other, 'path': target, 'sha256': kept['sha256']},
                   'versions': {d: current[d][path]['sha256'] for d in DEVICES}, 'at': int(now)}
-        history = coordinator.collection_work / 'conflict-resolutions'
-        history.mkdir(mode=0o700, exist_ok=True)
-        atomic_json(history / f"{int(now)}-{item['id']}.json", record)
         try:
             baseline = json.loads(coordinator.baseline_path.read_bytes())
             # The version that gave up the name is now the agreed one, so the
@@ -354,6 +372,7 @@ def keep_both(coordinator, work, collection, value, original, expected, now=None
         except (OSError, ValueError, KeyError, CloudError) as error:
             raise ConflictError(f'The {other} version was saved as {target}, '
                                 'but the conflict is still open. Try again.') from error
+        _record_resolution(coordinator, item, record, now)
     scheduled = _scheduler_wake(work, collection, [path, target])
     return {'resolved': 'keep_both', 'path': path, 'original': original,
             'copy': {'device': other, 'path': target}, 'scheduled': scheduled}
@@ -391,13 +410,11 @@ def restore(coordinator, work, collection, value, expected, now=None):
             raise ConflictError('A version changed since you compared them. Compare again.')
         record = {'version': 1, 'id': item['id'], 'collection': collection, 'path': path,
                   'restore': {'from': holder, 'to': missing, 'sha256': entry['sha256']}, 'at': int(now)}
-        history = coordinator.collection_work / 'conflict-resolutions'
-        history.mkdir(mode=0o700, exist_ok=True)
-        atomic_json(history / f"{int(now)}-{item['id']}.json", record)
         baseline = json.loads(coordinator.baseline_path.read_bytes())
         baseline = advance_baseline(baseline, {'laptop': {'entries': []}}, [path])
         validate_snapshot(baseline)
         atomic_json(coordinator.baseline_path, baseline)
+        _record_resolution(coordinator, item, record, now)
     scheduled = _scheduler_wake(work, collection, [path])
     return {'resolved': 'restore', 'path': path, 'from': holder, 'to': missing, 'scheduled': scheduled}
 
@@ -432,13 +449,11 @@ def remove_lock(coordinator, work, collection, value, expected, now=None):
             raise ConflictError('A version changed since you compared them. Compare again.')
         record = {'version': 1, 'id': item['id'], 'collection': collection, 'path': path,
                   'remove_lock': {'from': holder, 'sha256': entry['sha256']}, 'at': int(now)}
-        history = coordinator.collection_work / 'conflict-resolutions'
-        history.mkdir(mode=0o700, exist_ok=True)
-        atomic_json(history / f"{int(now)}-{item['id']}.json", record)
         agreed = {key: entry[key] for key in ('path', 'kind', 'size', 'mtime_ns', 'sha256')}
         baseline = json.loads(coordinator.baseline_path.read_bytes())
         baseline = advance_baseline(baseline, {'laptop': {'entries': [agreed]}}, [path])
         validate_snapshot(baseline)
         atomic_json(coordinator.baseline_path, baseline)
+        _record_resolution(coordinator, item, record, now)
     scheduled = _scheduler_wake(work, collection, [path])
     return {'resolved': 'remove_lock', 'path': path, 'from': holder, 'scheduled': scheduled}

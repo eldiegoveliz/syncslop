@@ -708,4 +708,6 @@
     <string name="remove_lock">Remove the leftover lock file</string>
     <string name="remove_lock_confirm">Remove the lock file from the %1$s? It goes to the %1$s\'s trash. Do this only if %2$s is not open on the %1$s. The document itself is not changed.</string>
     <string name="conflict_resolved_lock">The leftover lock file will move to the %1$s\'s trash shortly.</string>
+    <string name="conflict_queued">Queued. It syncs in the next cycle.</string>
+    <string name="conflict_waiting">Saved. The server applies it on its next retry, within 15 minutes. You don\'t need to resolve it again.</string>
 </resources>

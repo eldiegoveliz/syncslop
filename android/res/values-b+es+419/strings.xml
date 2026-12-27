@@ -717,4 +717,6 @@
     <string name="remove_lock">Eliminar el archivo de bloqueo sobrante</string>
     <string name="remove_lock_confirm">¿Eliminar el archivo de bloqueo de %1$s? Irá a la papelera de %1$s. Hazlo solo si %2$s no está abierto en %1$s. El documento no cambia.</string>
     <string name="conflict_resolved_lock">El archivo de bloqueo sobrante irá a la papelera de %1$s en breve.</string>
+    <string name="conflict_queued">En cola. Se sincroniza en el próximo ciclo.</string>
+    <string name="conflict_waiting">Guardado. El servidor lo aplica en su próximo reintento, en menos de 15 minutos. No necesitas resolverlo de nuevo.</string>
 </resources>

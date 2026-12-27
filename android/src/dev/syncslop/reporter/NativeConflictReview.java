@@ -32,7 +32,7 @@ final class NativeConflictReview {
     private LinearLayout content;
     private ScrollView scroll;
     private JSONObject listed, compared, selected;
-    private String failure = "", outcome = "";
+    private String failure = "", outcome = "", outcomeNote = "";
     private boolean busy;
     private int generation;
     private interface Job { JSONObject run() throws Exception; }
@@ -91,7 +91,7 @@ final class NativeConflictReview {
     }
 
     private void compare(JSONObject item) {
-        selected = item; compared = null; outcome = "";
+        selected = item; compared = null; outcome = ""; outcomeNote = "";
         request(false, () -> poster.post("/api/device/conflicts/compare", body("id", item.optString("id")), DEVICE_TIMEOUT),
                 result -> compared = result);
     }
@@ -118,6 +118,9 @@ final class NativeConflictReview {
                     : activity.getString(R.string.conflict_resolved_both,
                             device(result.optJSONObject("copy") == null ? "" : result.optJSONObject("copy").optString("device")),
                             result.optJSONObject("copy") == null ? "" : result.optJSONObject("copy").optString("path"));
+            // Without a scheduler wake the server applies it on its next retry; say so to prevent repeats.
+            outcomeNote = activity.getString(result.optBoolean("scheduled", false)
+                    ? R.string.conflict_queued : R.string.conflict_waiting);
             compared = null; selected = null; listed = null;
             activity.refreshStatusPage();
             list();
@@ -200,6 +203,7 @@ final class NativeConflictReview {
             return;
         }
         if (!outcome.isEmpty()) text(outcome, true);
+        if (!outcomeNote.isEmpty()) text(outcomeNote, false);
         if (!failure.isEmpty()) {
             text(failure, true);
             action(activity.getString(R.string.deletion_refresh), selected == null ? this::list : () -> compare(selected));
