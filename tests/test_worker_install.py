@@ -260,6 +260,20 @@ class LocalInstallTest(unittest.TestCase):
         self.assertEqual(Path(current.state['config']).read_bytes(), config)
         self.assertEqual((folder / 'keep.txt').read_text(), 'untouched during update')
 
+    def test_phone_keeps_its_existing_boot_entry(self):
+        manager, _, _ = self.installed(31)
+        boot = self.home / '.termux/boot'
+        boot.mkdir(parents=True, exist_ok=True)
+        # The format earlier managers wrote, without the newer ownership marker.
+        legacy = boot / '20-bridge-agent'
+        legacy.write_text('#!' + sys.executable + '\nimport json,os,sys\nfrom pathlib import Path\n'
+                          'path=Path(' + repr(str(manager.path)) + ')\n# --supervise\n')
+        result = self.install(*self.release(32))
+        self.assertEqual(result['result'], 'installed', result)
+        self.assertEqual(sorted(path.name for path in boot.iterdir()), ['20-bridge-agent'])
+        self.assertIn('--supervise', legacy.read_text())
+        self.assertIn('# Managed by Syncslop', legacy.read_text())
+
     def test_no_managed_worker_means_nothing_is_installed(self):
         result = self.install(*self.release(32))
         self.assertEqual(result, {'result': 'absent'})
