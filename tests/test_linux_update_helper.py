@@ -1,6 +1,7 @@
 """Exercise migration and a subsequent signed update in a disposable Arch home."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,9 @@ class LinuxUpdateTest(unittest.TestCase):
             with tarfile.open(base / artifact['filename']) as archive:
                 archive.extractall(base, filter='data')
             kit = base / 'Syncslop Desktop'
+            # The helper recognizes a preview by its released dashboard. Install
+            # those bytes, so later dashboard edits cannot affect this proof.
+            shutil.copyfile(SOURCE / 'tests/fixtures/desktop-0.4.6.9/peer_dashboard.js', kit / 'app/peer_dashboard.js')
             private, public = keypair(base)
             bundle = base / 'syncslop-peer.zip'
             installer.build_bundle(SOURCE, bundle, private, public, version=38)
