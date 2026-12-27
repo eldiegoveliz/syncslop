@@ -81,7 +81,7 @@ final class AppAppearance {
         return "active".equals(tone) ? accent : ink;
     }
 
-    int smallSize() { return largeText ? 16 : 14; }
+    int smallSize() { return largeText ? 17 : 15; }
 
     String browserFragment() {
         return "&appearance=" + theme.id + "&accent=" + color.id + "&contrast=" + highContrast + "&largeText=" + largeText;

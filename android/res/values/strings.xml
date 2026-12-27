@@ -601,4 +601,36 @@
     <string name="embedded_failed">Could not load controls. Check your connection and retry.</string>
     <string name="embedded_tls_error">The connection could not be verified. Check the server address.</string>
     <string name="embedded_download">Use Updates in Settings to install an update.</string>
+    <string name="check_now">Check now</string>
+    <string name="phone_with">Phone ⇄ %1$s</string>
+    <string name="needs_you">Needs you</string>
+    <string name="recent">Recent</string>
+    <string name="support">Support</string>
+    <string name="advanced">Advanced</string>
+    <string name="details">Details</string>
+    <string name="add_folder">Add a folder</string>
+    <string name="engine_and_recovery">Engine and recovery</string>
+    <string name="pending_and_applied">%1$d waiting · %2$d applied</string>
+    <plurals name="folders_count">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+    <plurals name="devices_count">
+        <item quantity="one">%d paired device</item>
+        <item quantity="other">%d paired devices</item>
+    </plurals>
+    <plurals name="need_you_count">
+        <item quantity="one">%d needs you</item>
+        <item quantity="other">%d need you</item>
+    </plurals>
+    <string name="back_to">Back to %1$s</string>
+    <string name="clipboard_destination">Sends to %1$s</string>
+    <plurals name="folders_need_attention">
+        <item quantity="one">%d folder needs attention</item>
+        <item quantity="other">%d folders need attention</item>
+    </plurals>
+    <plurals name="pending_checks_count">
+        <item quantity="one">%d check waiting</item>
+        <item quantity="other">%d checks waiting</item>
+    </plurals>
 </resources>

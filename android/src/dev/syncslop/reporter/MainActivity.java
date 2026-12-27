@@ -120,38 +120,38 @@ public class MainActivity extends Activity {
   LinearLayout layout=settingsCategory("settings",getString(R.string.settings));
   int padding=Math.round(16*getResources().getDisplayMetrics().density);
   try{installedVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(PackageManager.NameNotFoundException ignored){}
-  settingsHeading(layout,getString(R.string.general));
-  layout.addView(PeerScreen.actionRow(this, R.string.language, getString(AppLanguage.selected(this).label), this::chooseLanguage));
-  LinearLayout style=settingsLink(layout,"appearance",R.string.appearance);
-  style.addView(PeerScreen.actionRow(this,R.string.theme,getString(appearance.theme.label),()->chooseAppearance(true)));
-  style.addView(PeerScreen.actionRow(this,R.string.accent_color,getString(appearance.color.label),()->chooseAppearance(false)));
-  readingOption(style,getString(R.string.higher_text_contrast),AppAppearance.CONTRAST_KEY,appearance.highContrast);
-  readingOption(style,getString(R.string.larger_small_text),AppAppearance.LARGE_TEXT_KEY,appearance.largeText);
-  LinearLayout sync=settingsLink(layout,"sync",R.string.synchronization);
+  // Sync, Appearance, General, Support, Advanced. Every earlier page and action stays reachable.
+  settingsHeading(layout,getString(R.string.synchronization));
+  LinearLayout sync=settingsLink(layout,"sync",R.string.sync_engine);
   button(sync,R.string.start_sync,()->peerAction("start"));
   button(sync,R.string.stop_sync,()->peerAction("stop"));
   button(sync,R.string.check_device_status,()->checkPeerStatus(true));
-  LinearLayout connectivity=settingsLink(layout,"connectivity",R.string.connectivity);
-  button(connectivity,R.string.devices,()->showPeerScreen("devices"));
-  LinearLayout connection=settingsLink(connectivity,"connection",R.string.private_server);
-  settingsHeading(layout,getString(R.string.features));
   addFeatureSettings(layout);
+  LinearLayout connection=settingsLink(layout,"connection",R.string.private_server);
   button(layout,R.string.notifications,()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
     .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
-  settingsHeading(layout,getString(R.string.system));
+  settingsHeading(layout,getString(R.string.appearance));
+  layout.addView(new AppearanceControls(this));
+  readingOption(layout,getString(R.string.higher_text_contrast),AppAppearance.CONTRAST_KEY,appearance.highContrast);
+  readingOption(layout,getString(R.string.larger_small_text),AppAppearance.LARGE_TEXT_KEY,appearance.largeText);
+  settingsHeading(layout,getString(R.string.general));
+  layout.addView(PeerScreen.actionRow(this, R.string.language, getString(AppLanguage.selected(this).label), this::chooseLanguage));
   LinearLayout updates=settingsLink(layout,"updates",R.string.updates);
-  LinearLayout advanced=settingsLink(layout,"diagnostics",R.string.diagnostics);
+  settingsHeading(layout,getString(R.string.support));
+  button(layout,R.string.sync_diagnostics,()->showPeerScreen("settings.activity"));
+  button(layout,R.string.repair_termux,this::repairTermux);
   LinearLayout about=settingsLink(layout,"about",R.string.about);
+  settingsHeading(layout,getString(R.string.advanced));
+  LinearLayout advanced=settingsLink(layout,"diagnostics",R.string.engine_and_recovery);
   settingsHeading(advanced,getString(R.string.engine_access));
   button(advanced,R.string.choose_setup_data,()->{Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(picker,13);});
   peerFolder=new TextView(this);showPeerFolder();advanced.addView(peerFolder);
   peerMetadata=new EditText(this);peerMetadata.setSingleLine(true);peerMetadata.setHint(getString(R.string.signed_update_channel));peerMetadata.setText(ReportService.prefs(this).getString("peer_metadata_url",""));advanced.addView(peerMetadata);
-  button(advanced,R.string.repair_termux,this::repairTermux);
   button(advanced,R.string.check_signed_update,()->peerAction("check_update"));
   button(advanced,R.string.install_signed_update,()->new AlertDialog.Builder(this).setMessage(getString(R.string.confirm_signed_update)).setPositiveButton(getString(R.string.update),(d,w)->peerAction("update")).setNegativeButton(getString(R.string.cancel),null).show());
   button(advanced,R.string.restore_previous_release,()->new AlertDialog.Builder(this).setMessage(getString(R.string.confirm_restore_release)).setPositiveButton(getString(R.string.restore),(d,w)->peerAction("rollback")).setNegativeButton(getString(R.string.cancel),null).show());
   legacy=connection;
-  TextView intro=new TextView(this);intro.setText(getString(R.string.connect_phone_intro));intro.setTextSize(16);intro.setPadding(0,12,0,20);legacy.addView(intro);
+  TextView intro=new TextView(this);intro.setText(getString(R.string.connect_phone_intro));intro.setTextSize(17);intro.setPadding(0,NativeUi.dp(intro,12),0,NativeUi.dp(intro,20));legacy.addView(intro);
   server=new EditText(this);server.setSingleLine(true);server.setHint(getString(R.string.dashboard_address));server.setText(ReportService.prefs(this).getString("server",""));legacy.addView(server);
   code=new EditText(this);code.setSingleLine(true);code.setHint(getString(R.string.dashboard_setup_code));legacy.addView(code);
   if(getIntent().getData()!=null&&"syncslop".equals(getIntent().getData().getScheme())){
@@ -174,7 +174,7 @@ public class MainActivity extends Activity {
   button(legacy,R.string.stop_reporting,()->{ReportService.prefs(this).edit().putBoolean("enabled",false).putString("status","Reporting stopped").apply();stopService(new Intent(this,ReportService.class));});
   button(legacy,R.string.deletion_review,this::reviewServerChanges);
   button(legacy,R.string.open_dashboard,this::openDashboard);
-  TextView termux=new TextView(this);termux.setText(getString(R.string.include_existing_worker));termux.setTextSize(16);termux.setPadding(0,24,0,8);legacy.addView(termux);
+  TextView termux=new TextView(this);termux.setText(getString(R.string.include_existing_worker));termux.setTextSize(17);termux.setPadding(0,NativeUi.dp(termux,24),0,NativeUi.dp(termux,8));legacy.addView(termux);
   TextView explanation=new TextView(this);explanation.setText(getString(R.string.select_termux_home));legacy.addView(explanation);
   button(legacy,R.string.enable_termux_reporting,()->{
    ReportService.prefs(this).edit().putBoolean("peer_access_pending",false).apply();
@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
    }catch(Exception e){message(getString(R.string.termux_not_visible));}
   });
   reportingStatus=new TextView(this);legacy.addView(reportingStatus);
-  LinearLayout live=settingsLink(advanced,"activity",R.string.sync_diagnostics);
+  LinearLayout live=settingsCategory("settings.activity",getString(R.string.sync_diagnostics));
   addLiveSyncDetails(live);
   settingsHeading(updates,getString(R.string.application));
   updates.addView(PeerScreen.actionRow(this,R.string.app_version,installedVersion,()->showPeerScreen("settings.about")));
@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
   Switch engineUpdates=new Switch(this);engineUpdates.setText(getString(R.string.keep_engine_matched));engineUpdates.setChecked(ReportService.prefs(this).getBoolean("peer_auto_update",false));updates.addView(engineUpdates);
   engineUpdates.setOnCheckedChangeListener((button,checked)->{ReportService.prefs(this).edit().putBoolean("peer_auto_update",checked).apply();if(checked)peerAction("bundle_status");});
   button(about,R.string.license_and_notices,()->{try{message(new String(PeerTermuxAccess.asset(this,"NOTICE"),"UTF-8")+"\n\n"+new String(PeerTermuxAccess.asset(this,"LICENSE"),"UTF-8"));}catch(Exception error){message(getString(R.string.license_summary));}});
-  status=new TextView(this);status.setTextSize(appearance.smallSize());status.setPadding(0,24,0,0);advanced.addView(status);
+  status=new TextView(this);status.setTextSize(appearance.smallSize());status.setPadding(0,NativeUi.dp(status,24),0,0);advanced.addView(status);
   TextView version=new TextView(this);version.setText(getString(R.string.version_number,installedVersion));version.setTextSize(appearance.smallSize());version.setTextColor(appearance.muted);
   version.setPadding(0,padding,0,0);about.addView(version);
   server.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -242,10 +242,10 @@ public class MainActivity extends Activity {
   for(LinearLayout page:settingsPages.values())NativeUi.settings(this,page);
  }
  private void readingOption(LinearLayout page,String label,String key,boolean checked){
-  android.widget.CheckBox box=new android.widget.CheckBox(this);
+  Switch box=new Switch(this);
   box.setText(label);
   box.setChecked(checked);
-  box.setTextSize(16);
+  box.setTextSize(17);
   box.setTextColor(appearance.ink);
   box.setMinimumHeight(NativeUi.dp(box,48));
   box.setOnCheckedChangeListener((button,value)->{
@@ -268,33 +268,14 @@ public class MainActivity extends Activity {
    }).setNegativeButton(R.string.cancel,null).show();
  }
 
- private void chooseAppearance(boolean theme){
-  CharSequence[] labels;
-  String[] values;
-  int selected;
-  if(theme){
-   AppAppearance.Theme[] options=AppAppearance.Theme.values();
-   labels=new CharSequence[options.length];values=new String[options.length];
-   for(int i=0;i<options.length;i++){labels[i]=getString(options[i].label);values[i]=options[i].id;}
-   selected=appearance.theme.ordinal();
-  }else{
-   AppAppearance.Accent[] options=AppAppearance.Accent.values();
-   labels=new CharSequence[options.length];values=new String[options.length];
-   for(int i=0;i<options.length;i++){labels[i]=getString(options[i].label);values[i]=options[i].id;}
-   selected=appearance.color.ordinal();
-  }
-  new AlertDialog.Builder(this).setTitle(theme?getString(R.string.theme):getString(R.string.accent_color))
-   .setSingleChoiceItems(labels,selected,(dialog,which)->{
-    dialog.dismiss();
-    if(which==selected)return;
-    savePeerOptions();
-    preferences.edit().putString(theme?AppAppearance.THEME_KEY:AppAppearance.COLOR_KEY,values[which]).apply();
-    recreate();
-   }).setNegativeButton(getString(R.string.cancel),null).show();
+ void applyAppearance(String key,String value){
+  savePeerOptions();
+  preferences.edit().putString(key,value).apply();
+  recreate();
  }
 
  private void addLiveSyncDetails(LinearLayout layout){
-  syncTitle=new TextView(this);syncTitle.setTextSize(22);layout.addView(syncTitle);
+  syncTitle=new TextView(this);syncTitle.setTextSize(20);layout.addView(syncTitle);
   syncDetail=new TextView(this);syncDetail.setTextColor(appearance.ink);layout.addView(syncDetail);
   syncFacts=new TextView(this);syncFacts.setTextColor(appearance.muted);layout.addView(syncFacts);
   issueToggle=PeerScreen.actionRow(this,R.string.show_file_operations,"",()->{
@@ -390,14 +371,12 @@ public class MainActivity extends Activity {
   return settingsCategory(route,getString(title));
  }
  void settingsHeading(LinearLayout parent,String label){
-  TextView heading=new TextView(this);
-  heading.setText(label);heading.setTextColor(appearance.muted);
-  heading.setTextSize(appearance.smallSize());
-  heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
-  if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
-  heading.setPadding(4,Math.round(24*getResources().getDisplayMetrics().density),0,Math.round(4*getResources().getDisplayMetrics().density));
+  TextView heading=NativeUi.sectionLabel(this,label);
+  heading.setTag(NativeUi.SECTION);
+  heading.setPadding(0,NativeUi.dp(heading,parent.getChildCount()==0?16:40),0,NativeUi.dp(heading,4));
   parent.addView(heading);
  }
+
  private void addFeatureSettings(LinearLayout layout){
   LinearLayout clipboard=settingsLink(layout,"clipboard",R.string.shared_clipboard);
   shareClipboard=new Switch(this);
@@ -427,8 +406,6 @@ public class MainActivity extends Activity {
  }
  private String parentPage(){
   if("folder.detail".equals(screen)||"device.detail".equals(screen))return detailParent;
-  if("settings.activity".equals(screen))return "settings.diagnostics";
-  if("settings.connection".equals(screen))return "settings.connectivity";
   if(screen.startsWith("settings."))return "settings";
   if("settings".equals(screen))return beforeSettings;
   return "home";

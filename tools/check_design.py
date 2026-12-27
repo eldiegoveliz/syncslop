@@ -5,7 +5,7 @@ Rules checked (Android values are dp/sp, CSS values are px; never convert betwee
   contrast  text tokens >= 4.5:1 on their paper (WCAG 2.2 1.4.3)
   type      font sizes are 13, 15, 17, 20, 28, 56 or 72
   spacing   padding, margin and gap come from the spacing scale
-  targets   minimum heights of interactive elements are >= 48
+  targets   explicit minimum widths and heights >= 48 (see DockRenderTest for measured targets)
 
 Exit status is 1 when any rule is broken. Run: python3 tools/check_design.py
 """
@@ -97,9 +97,9 @@ def check_css(css: str):
                     report(CSS, line_of(css, offset + match.start()), 'spacing',
                            f'{selector}: {match.group(1)}{match.group(2) or ""} {value}px')
         if re.search(r'\b(button|input|select|summary)\b', selector):
-            for match in re.finditer(r'min-height:\s*([0-9.]+)px', body):
-                if float(match.group(1)) < TARGET:
-                    report(CSS, line_of(css, offset + match.start()), 'targets', f'{selector}: min-height {match.group(1)}px')
+            for match in re.finditer(r'\b(min-height|min-width):\s*([0-9.]+)px', body):
+                if float(match.group(2)) < TARGET:
+                    report(CSS, line_of(css, offset + match.start()), 'targets', f'{selector}: {match.group(0)}')
 
 
 DP = r'(?:NativeUi\.)?dp\((?:[^(),]+(?:\([^()]*\))?,\s*)?(-?\d+)\)'
@@ -117,9 +117,9 @@ def check_java(path: Path):
     for match in re.finditer(r'\.(top|bottom|left|right|start|end)Margin\s*=\s*' + DP, text):
         if abs(int(match.group(2))) not in SPACING:
             report(path, line_of(text, match.start()), 'spacing', f'{match.group(1)}Margin dp {match.group(2)}')
-    for match in re.finditer(r'setMinimumHeight\(' + DP + r'\)', text):
-        if int(match.group(1)) < TARGET:
-            report(path, line_of(text, match.start()), 'targets', f'setMinimumHeight dp {match.group(1)}')
+    for match in re.finditer(r'(setMin(?:imum)?(?:Width|Height))\(' + DP + r'\)', text):
+        if int(match.group(2)) < TARGET:
+            report(path, line_of(text, match.start()), 'targets', f'{match.group(1)} dp {match.group(2)}')
 
 
 def main() -> int:

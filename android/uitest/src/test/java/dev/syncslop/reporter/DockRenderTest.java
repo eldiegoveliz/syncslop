@@ -7,6 +7,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import java.io.File;
 import java.io.FileOutputStream;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -103,6 +105,130 @@ public class DockRenderTest {
             }
         }
         return null;
+    }
+
+    private void checkDock(MainActivity activity, String route) {
+        idleLayout(activity);
+        View root = activity.getWindow().getDecorView();
+        View pill = dockPill(activity);
+        View send = find(root, activity.getString(R.string.send_clipboard));
+        float density = activity.getResources().getDisplayMetrics().density;
+        int height = Math.round(52 * density);
+        org.junit.Assert.assertEquals(height, pill.getHeight());
+        org.junit.Assert.assertEquals(height, send.getWidth());
+        org.junit.Assert.assertEquals(height, send.getHeight());
+        org.junit.Assert.assertTrue(pill.getWidth() + send.getWidth() + Math.round(8 * density)
+                <= Math.round(304 * density) + 1);
+        for (String name : new String[]{"home", "folders", "devices", "settings"}) {
+            View tab = find(pill, activity.getString("home".equals(name) ? R.string.home : PeerScreen.screenTitle(name)));
+            assertNotNull(tab);
+            org.junit.Assert.assertEquals(name, name.equals(route), tab.isSelected());
+            org.junit.Assert.assertTrue(name, tab.getWidth() >= Math.round(48 * density));
+            org.junit.Assert.assertTrue(name, tab.getHeight() >= Math.round(48 * density));
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    public void compactDockKeepsTouchTargets() {
+        checkDock(engine("light"), "home");
+    }
+
+    @Test public void detailKeepsParentTabAndReturnsToList() throws Exception {
+        MainActivity activity = engine("dark");
+        for (boolean folder : new boolean[]{true, false}) {
+            String route = folder ? "folders" : "devices";
+            activity.showPeerScreen("home");
+            activity.openDetail(folder, folder ? "f2" : "laptop", folder ? "Pictures" : "Laptop", false);
+            checkDock(activity, route);
+            render(activity, route + "-detail-dark");
+            View pill = dockPill(activity);
+            find(pill, activity.getString(PeerScreen.screenTitle(route))).performClick();
+            checkDock(activity, route);
+            android.os.Bundle state = new android.os.Bundle();
+            activity.onSaveInstanceState(state);
+            org.junit.Assert.assertEquals(route, state.getString("screen"));
+        }
+    }
+
+    private static void checkTargets(View view, int minimum, String route) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (view.isClickable() && view.isEnabled()) {
+            String label = view instanceof android.widget.TextView
+                    ? ((android.widget.TextView) view).getText().toString() : String.valueOf(view.getContentDescription());
+            org.junit.Assert.assertTrue(route + " " + view.getClass().getSimpleName() + " " + label
+                    + " measures " + view.getWidth() + "x" + view.getHeight() + "px, minimum " + minimum,
+                    view.getWidth() >= minimum && view.getHeight() >= minimum);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) checkTargets(group.getChildAt(i), minimum, route);
+        }
+    }
+
+    @Test public void measuredTapTargetsOnMainScreens() {
+        MainActivity activity = engine("light");
+        int minimum = Math.round(48 * activity.getResources().getDisplayMetrics().density);
+        for (String route : new String[]{"home", "folders", "devices", "settings"}) {
+            activity.showPeerScreen(route);
+            idleLayout(activity);
+            checkTargets(activity.findViewById(android.R.id.content), minimum, route);
+        }
+    }
+
+    /** A phone with both dashboard folders and an independent folder still preparing. */
+    @Test @Config(qualifiers = "w410dp-h892dp-xxhdpi")
+    public void mixedSourcesKeepBothSetsOfFolders() throws Exception {
+        long now = System.currentTimeMillis() / 1000;
+        JSONArray folders = new JSONArray();
+        for (String name : new String[]{"Documents", "Downloads", "Pictures"}) {
+            boolean issue = name.equals("Documents");
+            folders.put(NativePeerControls.fields("name", name, "state", issue ? "attention" : "up_to_date",
+                    "pending_checks", issue ? 7 : 0, "retrying_paths", issue ? 7 : 0,
+                    "last_success_at", now - 3300, "last_error", JSONObject.NULL));
+        }
+        JSONObject online = NativePeerControls.fields("online", true);
+        SyncStatus status = SyncStatus.parse(NativePeerControls.fields("version", 1, "sampled_at", now,
+                "title", "Some changes need attention", "state", "attention",
+                "detail", "Some changes need review · 7 paths awaiting retry · 4 large files excluded",
+                "pending_checks", 7, "retrying_paths", 7, "last_success_at", now - 3300,
+                "collections", folders, "devices", NativePeerControls.fields("phone", online, "laptop", online)));
+        SyncStatus.Feed feed = org.robolectric.util.ReflectionHelpers.getStaticField(ReportService.class, "syncFeed");
+        feed.accept("", "mixed", status, android.os.SystemClock.elapsedRealtime());
+        JSONObject direct = NativePeerControls.fields("name", "Syncslop files", "state", "Preparing",
+                "mode", "sync", "phase", "scanning", "scanned", 0, "changed", 0);
+        prefs.edit().putString("token", "mixed").putBoolean("enabled", true)
+                .putBoolean("peer_enabled", true).putString(AppAppearance.THEME_KEY, "dark")
+                .putLong("peer_overview_at", System.currentTimeMillis())
+                .putString("peer_overview", NativePeerControls.fields("folders", new JSONArray().put(direct),
+                        "can_add_folder", true, "title", "Preparing").toString()).commit();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().visible().get();
+        for (String route : new String[]{"home", "folders", "devices", "settings"}) {
+            activity.showPeerScreen(route);
+            render(activity, "mixed-" + route);
+            checkDock(activity, route);
+            View root = activity.findViewById(android.R.id.content);
+            if ("folders".equals(route)) {
+                for (String name : new String[]{"Documents", "Downloads", "Pictures", "Syncslop files"})
+                    assertNotNull(name, withText(root, name));
+            }
+            if ("devices".equals(route)) assertNotNull(withText(root, activity.getString(R.string.laptop)));
+        }
+    }
+
+    @Test public void inlineThemeAndAccentPersist() {
+        MainActivity activity = engine("light");
+        activity.showPeerScreen("settings");
+        idleLayout(activity);
+        View page = activity.settingsPage("settings");
+        org.junit.Assert.assertTrue(withText(page, activity.getString(R.string.light_theme)).isSelected());
+        withText(page, activity.getString(R.string.dark_theme)).performClick();
+        org.junit.Assert.assertEquals(AppAppearance.Theme.DARK, AppAppearance.Theme.read(prefs));
+        MainActivity dark = Robolectric.buildActivity(MainActivity.class).setup().visible().get();
+        dark.showPeerScreen("settings");
+        idleLayout(dark);
+        org.junit.Assert.assertTrue(dark.appearance.dark);
+        find(dark.settingsPage("settings"), dark.getString(AppAppearance.Accent.PLUM.label)).performClick();
+        org.junit.Assert.assertEquals(AppAppearance.Accent.PLUM, AppAppearance.Accent.read(prefs));
     }
 
     @Test public void rowsUnderDockDark() throws Exception {
@@ -207,10 +333,8 @@ public class DockRenderTest {
         words.setTextSize(20);
         words.setTextColor(activity.appearance.ink);
         block.addView(words);
-        // After the last folder row: at rest it sits under the dock, so scrolling can center it there.
-        View row = withText(content, "Backups");
-        ViewGroup parent = (ViewGroup) row.getParent();
-        parent.addView(block, parent.indexOfChild(row) + 1);
+        // Keep the stripe outside the row's nested horizontal label/status layout.
+        content.addView(block, new android.widget.LinearLayout.LayoutParams(-1, -2));
         idleLayout(activity);
         return block;
     }

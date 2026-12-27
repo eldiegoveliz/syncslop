@@ -3,8 +3,11 @@ package dev.syncslop.reporter;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +22,8 @@ import java.util.List;
 
 /** Shared controls and surfaces for the native screens. */
 final class NativeUi {
+    static final String SECTION = "section";
+
     static int dp(View view, int value) {
         return Math.round(value * view.getResources().getDisplayMetrics().density);
     }
@@ -49,24 +54,80 @@ final class NativeUi {
         return icon;
     }
 
+    /** Filled pill: the one main action of a screen (DESIGN.md: 48 dp, fully rounded). */
     static void primary(MainActivity activity, Button button) {
         AppAppearance c = activity.appearance;
-        button.setTextColor(c.paper);
-        button.setBackground(surface(c.ink, Color.TRANSPARENT, dp(button, 8)));
-        button.setPadding(dp(button, 18), dp(button, 14), dp(button, 18), dp(button, 14));
+        pill(activity, button, c.paper, pressable(activity, surface(c.ink, Color.TRANSPARENT, dp(button, 24))));
+    }
+
+    /** Outlined pill for secondary actions such as Pause or Retry. */
+    static void secondary(MainActivity activity, Button button) {
+        AppAppearance c = activity.appearance;
+        GradientDrawable outline = surface(Color.TRANSPARENT, Color.TRANSPARENT, dp(button, 24));
+        outline.setStroke(dp(button, 1), hairline(c, true));
+        pill(activity, button, c.ink, pressable(activity, outline));
+    }
+
+    private static void pill(MainActivity activity, Button button, int text, Drawable background) {
+        button.setTextColor(text);
+        button.setBackground(background);
+        button.setPadding(dp(button, 24), 0, dp(button, 24), 0);
         button.setGravity(Gravity.CENTER);
         button.setCompoundDrawablesRelative(null, null, null, null);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setMinHeight(dp(button, 56));
+        button.setTextSize(17);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(button, 48));
+        button.setMinimumHeight(dp(button, 48));
+        button.setStateListAnimator(null);
+    }
+
+    static Drawable pressable(MainActivity activity, Drawable content) {
+        return new RippleDrawable(ColorStateList.valueOf(press(activity.appearance)), content, null);
+    }
+
+    static int press(AppAppearance c) {
+        return (c.ink & 0x00ffffff) | 0x1f000000;
+    }
+
+    /** Divider and outline colors: ink 8 % / white 10 %, or a stronger 16 % for outlines. */
+    static int hairline(AppAppearance c, boolean strong) {
+        if (c.dark) return strong ? 0x33ffffff : 0x1affffff;
+        return strong ? 0x2918202a : 0x1418202a;
+    }
+
+    /** Row background: press ripple over the full row, 1 dp divider along the bottom. */
+    static Drawable row(MainActivity activity) {
+        GradientDrawable line = new GradientDrawable();
+        line.setColor(hairline(activity.appearance, false));
+        LayerDrawable divider = new LayerDrawable(new Drawable[]{line});
+        divider.setLayerGravity(0, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
+        divider.setLayerHeight(0, Math.max(1, Math.round(activity.getResources().getDisplayMetrics().density)));
+        return new RippleDrawable(ColorStateList.valueOf(press(activity.appearance)), divider, new ColorDrawable(Color.WHITE));
+    }
+
+    /** Section label: 13 sp, semibold, uppercase, muted. */
+    static TextView sectionLabel(MainActivity activity, String label) {
+        TextView heading = new TextView(activity);
+        heading.setText(label.toUpperCase(AppLanguage.locale(activity)));
+        heading.setTextColor(activity.appearance.muted);
+        heading.setTextSize(activity.appearance.largeText ? 15 : 13);
+        heading.setLetterSpacing(.05f);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setIncludeFontPadding(false);
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        heading.setPadding(0, 0, 0, dp(heading, 4));
+        return heading;
     }
 
     static void field(MainActivity activity, EditText field) {
         AppAppearance c = activity.appearance;
         field.setTextColor(c.ink);
         field.setHintTextColor(c.muted);
-        field.setTextSize(16);
+        field.setTextSize(activity.appearance.largeText ? 20 : 17);
         field.setMinHeight(dp(field, 56));
-        field.setPadding(dp(field, 16), dp(field, 14), dp(field, 16), dp(field, 14));
+        field.setPadding(dp(field, 16), dp(field, 16), dp(field, 16), dp(field, 16));
         ColorStateList stroke = new ColorStateList(new int[][]{
                 new int[]{android.R.attr.state_focused}, new int[]{}}, new int[]{c.accent, c.glassEdge});
         GradientDrawable fill = surface(c.surface, Color.TRANSPARENT, dp(field, 10));
@@ -127,10 +188,20 @@ final class NativeUi {
             } else if (child instanceof Switch) {
                 Switch toggle = (Switch) child;
                 toggle.setTextColor(activity.appearance.ink);
-                toggle.setTextSize(16);
+                toggle.setTextSize(20);
+                toggle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                 toggle.setMinHeight(dp(toggle, 64));
-                toggle.setPadding(dp(toggle, 14), dp(toggle, 12), dp(toggle, 14), dp(toggle, 12));
+                toggle.setPadding(0, dp(toggle, 12), 0, dp(toggle, 12));
+                toggle.setBackground(row(activity));
+                toggle.setSwitchMinWidth(dp(toggle, 48));
+                toggle.setSwitchPadding(dp(toggle, 12));
+                toggle.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                        new int[]{activity.appearance.accent, activity.appearance.muted}));
+                toggle.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                        new int[]{(activity.appearance.accent & 0xffffff) | 0x66000000, hairline(activity.appearance, true)}));
                 control = true;
+            } else if (SECTION.equals(child.getTag())) {
+                group = null;
             } else if (child instanceof TextView && !(child instanceof Button)) {
                 TextView text = (TextView) child;
                 text.setTextColor(activity.appearance.muted);

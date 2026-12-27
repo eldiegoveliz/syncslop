@@ -165,9 +165,9 @@ final class NativeDeletionReview {
     }
     private void text(String copy, boolean bold) {
         TextView label = new TextView(activity); label.setText(copy);
-        label.setTextSize(bold ? 16 : activity.appearance.smallSize());
+        label.setTextSize(bold ? 17 : activity.appearance.smallSize());
         label.setTextColor(bold ? activity.appearance.ink : activity.appearance.muted);
-        label.setPadding(0, NativeUi.dp(label, 10), 0, NativeUi.dp(label, 4));
+        label.setPadding(0, NativeUi.dp(label, 12), 0, NativeUi.dp(label, 4));
         label.setTextIsSelectable(true);
         if (bold) label.setTypeface(null, android.graphics.Typeface.BOLD);
         content.addView(label);

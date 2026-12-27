@@ -58,7 +58,7 @@ public final class EmbeddedPageActivity extends Activity {
         });
         Button close = new Button(this); close.setAllCaps(false); close.setText(R.string.embedded_close);
         close.setTextColor(colors.ink); close.setOnClickListener(v -> finish()); root.addView(close);
-        status = new TextView(this); status.setTextColor(colors.ink); status.setTextSize(16);
+        status = new TextView(this); status.setTextColor(colors.ink); status.setTextSize(17);
         status.setPadding(20, 8, 20, 8); status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(status);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); root.addView(progress);

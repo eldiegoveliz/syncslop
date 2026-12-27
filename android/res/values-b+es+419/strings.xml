@@ -601,4 +601,41 @@
     <string name="embedded_failed">No se pudieron cargar los controles. Revisa la conexión y reintenta.</string>
     <string name="embedded_tls_error">No se pudo verificar la conexión. Revisa la dirección del servidor.</string>
     <string name="embedded_download">Usa Actualizaciones en Ajustes para instalar una actualización.</string>
+    <string name="check_now">Comprobar ahora</string>
+    <string name="phone_with">Teléfono ⇄ %1$s</string>
+    <string name="needs_you">Requiere tu atención</string>
+    <string name="recent">Reciente</string>
+    <string name="support">Ayuda</string>
+    <string name="advanced">Avanzado</string>
+    <string name="details">Detalles</string>
+    <string name="add_folder">Agregar una carpeta</string>
+    <string name="engine_and_recovery">Motor y recuperación</string>
+    <string name="pending_and_applied">%1$d en espera · %2$d aplicados</string>
+    <plurals name="folders_count">
+        <item quantity="one">%d carpeta</item>
+        <item quantity="many">%d carpetas</item>
+        <item quantity="other">%d carpetas</item>
+    </plurals>
+    <plurals name="devices_count">
+        <item quantity="one">%d dispositivo vinculado</item>
+        <item quantity="many">%d dispositivos vinculados</item>
+        <item quantity="other">%d dispositivos vinculados</item>
+    </plurals>
+    <plurals name="need_you_count">
+        <item quantity="one">%d requiere atención</item>
+        <item quantity="many">%d requieren atención</item>
+        <item quantity="other">%d requieren atención</item>
+    </plurals>
+    <string name="back_to">Volver a %1$s</string>
+    <string name="clipboard_destination">Envía a %1$s</string>
+    <plurals name="folders_need_attention">
+        <item quantity="one">%d carpeta requiere atención</item>
+        <item quantity="many">%d carpetas requieren atención</item>
+        <item quantity="other">%d carpetas requieren atención</item>
+    </plurals>
+    <plurals name="pending_checks_count">
+        <item quantity="one">%d comprobación en espera</item>
+        <item quantity="many">%d comprobaciones en espera</item>
+        <item quantity="other">%d comprobaciones en espera</item>
+    </plurals>
 </resources>

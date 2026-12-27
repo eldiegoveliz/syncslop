@@ -71,10 +71,10 @@ One floating glass pill with the four tabs, and a separate glass circle for Send
 
 | Part | Value |
 | --- | --- |
-| Pill | 64 dp tall, fully rounded, 20 dp from each side, 24 dp above the gesture inset |
-| Clipboard button | 64 dp circle, 8 dp right of the pill, upward-arrow clipboard icon in accent |
-| Tabs | Home, Folders, Devices, Settings. Icons only, 26 dp, each with an accessible name and selected state |
-| Selected tab | Solid icon in ink. No capsule, dot or label |
+| Pill | 52 dp tall, fully rounded, 16 dp above the gesture inset. Center the entire group at up to 304 dp wide with 16 dp minimum side margins where space permits |
+| Clipboard button | 52 dp circle, 8 dp right of the pill, upward-arrow clipboard icon in accent |
+| Tabs | Home, Folders, Devices, Settings. Icons only, 24 dp, each with an accessible name and selected state |
+| Selected tab | Solid icon in ink. No capsule, dot or label. Folder and device details keep their parent tab selected. Tapping it returns to the list |
 | Other tabs | Outline icon, 1.6 stroke, one step quieter than muted: #5F6B77 light, #9AA2AB dark. Light: 5.3:1 on the glass over the page, 3.7:1 worst case over black content (meets the 3:1 icon rule). High contrast uses muted |
 | Glass body | The content behind, blurred 6 dp, under a near-solid tint: #1C1C1C at 88 % dark, #FAFBFC at 85 % light. Color, motion and faint word shapes show through; sharp letters do not. Blur and tint are provisional until checked on a phone |
 | Glass edge | 1 dp hairline lit from above and below: white 22 % top, 3 % sides, 17 % bottom (dark); ink 6 % top, 10 % sides, 16 % bottom (light) |
@@ -85,6 +85,14 @@ One floating glass pill with the four tabs, and a separate glass circle for Send
 Both buttons use the same material. Android 12+ blurs on the GPU (RenderEffect). Android 8–11 draws the content behind at low resolution and scales it up. Content scrolls under the dock, and the last row scrolls clear of it.
 
 Check with `tools/android_ui_tests.sh`. It renders the dock over plain black, over rows and over a color stripe at two scroll offsets. It asserts that the glass pixels change as content moves, that the last row clears the dock and that taps on empty glass stop there. These are software renders, so check the GPU blur on a phone.
+
+## Transfer status
+
+Use the same numbers on Home, folder detail and notifications. Show a percentage only for a known batch with measured progress. While scanning, show entries checked. While waiting for a total, show the current action and use indeterminate progress.
+
+The engine's activity counters accumulate bytes by direction over the lifetime of the process. Recent files are version history. Neither gives the total size of the current transfer. The dashboard's pending checks and the direct engine's pending changes measure work items, which can include deletions.
+
+For a determinate bar, the engine needs to report the current batch, its total bytes and each object's acknowledged offset. Count resumed bytes once, replace offsets on retry and keep simultaneous peers separate. Mark a finished transfer only after the result is confirmed. Omit speed or time remaining when there is no reliable sample.
 
 ## Research
 
