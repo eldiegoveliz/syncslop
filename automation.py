@@ -175,6 +175,77 @@ def advance_baseline(baseline, snapshots, paths):
     return value
 
 
+def _same_state(left, right):
+    if left is None or right is None:
+        return left is right
+    if left["kind"] != right["kind"]:
+        return False
+    return left["kind"] == "directory" or (left["size"], left["sha256"]) == (right["size"], right["sha256"])
+
+
+def _delivered(operation, entry):
+    """True when entry is exactly the state this operation put on its destination."""
+    if operation["action"] == "quarantine":
+        return entry is None
+    if entry is None or entry["kind"] != operation["source_kind"]:
+        return False
+    if entry["kind"] == "directory":
+        return True
+    return (entry["size"], entry["sha256"]) == (operation["size"], operation["source_sha256"])
+
+
+def settle_baseline(baseline, plan, before, after, paths):
+    """Agreed state per path after a verified apply whose final check still differs.
+
+    Without this, a file delivered by the plan and then changed again on its
+    source looked changed on both devices and became a false conflict.
+
+    - Both devices hold the same state now: that state.
+    - This plan delivered the path and the destination still holds exactly the
+      delivered state: the delivered state. A later source change then syncs
+      one way, as an ordinary update.
+    - Both devices held the same state at the plan's scan: that state.
+    - Otherwise the old baseline stays, so an edit on the destination after
+      delivery is still protected as a conflict.
+    """
+    validate_snapshot(baseline)
+    def table(snapshot):
+        return {item["path"]: item for item in snapshot["entries"]}
+    agreed = table(baseline)
+    pre = {device: table(before[device]) for device in ("laptop", "phone")}
+    post = {device: table(after[device]) for device in ("laptop", "phone")}
+    operations = {item["path"]: item for item in plan["operations"]}
+    for path in paths:
+        laptop, phone = post["laptop"].get(path), post["phone"].get(path)
+        operation = operations.get(path)
+        if _same_state(laptop, phone):
+            state, known = laptop, True
+        elif operation is not None and operation["action"] in ("put", "mkdir", "quarantine"):
+            destination = post[operation["destination_device"]].get(path)
+            state, known = destination, _delivered(operation, destination)
+        elif operation is None and _same_state(pre["laptop"].get(path), pre["phone"].get(path)):
+            state, known = pre["laptop"].get(path), True
+        else:
+            known = False
+        if not known:
+            continue
+        if state is None:
+            agreed.pop(path, None)
+        else:
+            agreed[path] = state
+    kept = [agreed[path] for path in sorted(agreed)]
+    value = dict(baseline)
+    value["entries"] = kept
+    value["summary"] = dict(baseline["summary"])
+    value["summary"].update({
+        "files": sum(item["kind"] == "file" for item in kept),
+        "directories": sum(item["kind"] == "directory" for item in kept),
+        "bytes": sum(item["size"] for item in kept if item["kind"] == "file"),
+    })
+    validate_snapshot(value)
+    return value
+
+
 def atomic_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -1208,6 +1279,9 @@ class Coordinator:
         report["applied"] = applied
         if deferred is not None:
             if not plan_paths_equal(plan, converged):
+                # Keep what this batch verifiably delivered before reporting the difference.
+                atomic_json(self.baseline_path, settle_baseline(
+                    baseline, plan, current, converged, [item["path"] for item in plan["operations"]]))
                 raise AutomationError("applied batch did not converge")
             baseline = advance_baseline(
                 baseline, converged,
@@ -1231,6 +1305,10 @@ class Coordinator:
                 self.clear_pending_deletion()
             return report
         if not snapshots_equal(converged["laptop"], converged["phone"]):
+            scope = set()
+            for snapshot in (baseline, current["laptop"], current["phone"], converged["laptop"], converged["phone"]):
+                scope.update(item["path"] for item in snapshot["entries"])
+            atomic_json(self.baseline_path, settle_baseline(baseline, plan, current, converged, sorted(scope)))
             raise AutomationError("post-apply device snapshots do not match")
         atomic_json(self.baseline_path, converged["laptop"])
         report["status"] = "converged"

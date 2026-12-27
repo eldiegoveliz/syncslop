@@ -11,6 +11,8 @@ import java.util.List;
 /** Version-one status contract. No persisted success cache. */
 final class SyncStatus {
  static final long MAX_AGE_MS=90000, FUTURE_SKEW_MS=30000;
+ /** Issues kept per sample. The server's own "more" flag still marks a longer list. */
+ static final int MAX_ISSUES=200;
  final String state,title,detail;
  final long sampledAt;
  final Long lastSuccessAt;
@@ -42,6 +44,7 @@ final class SyncStatus {
 
  static final class Collection {
   final String name,state,lastError;
+  final boolean reviewRequired;
   final int pendingChecks,retryingPaths;
   final Long lastSuccessAt;
   Collection(JSONObject value) throws JSONException {
@@ -49,6 +52,7 @@ final class SyncStatus {
    pendingChecks=count(value,"pending_checks");retryingPaths=count(value,"retrying_paths");
    lastSuccessAt=nullableTime(value,"last_success_at");
    lastError=nullableText(value,"last_error");
+   reviewRequired="required".equals(value.opt("review"));
   }
  }
  private SyncStatus(String state,String title,String detail,long sampledAt,Long lastSuccessAt,
@@ -83,8 +87,8 @@ final class SyncStatus {
   List<SyncIssue> issues=new ArrayList<>();
   boolean more=problemList!=null&&problemList.optBoolean("more");
   if(rowsWithIssues!=null){
-   more=more||rowsWithIssues.length()>16;
-   for(int i=0;i<Math.min(16,rowsWithIssues.length());i++){
+   more=more||rowsWithIssues.length()>MAX_ISSUES;
+   for(int i=0;i<Math.min(MAX_ISSUES,rowsWithIssues.length());i++){
     try{issues.add(new SyncIssue(rowsWithIssues.getJSONObject(i)));}
     catch(JSONException ignored){more=true;}
    }

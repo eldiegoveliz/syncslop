@@ -734,6 +734,13 @@ final class PeerScreen {
             java.util.List<String> meta = new java.util.ArrayList<>();
             if (state.isEmpty()) state = last;
             else if (!last.isEmpty()) meta.add(last);
+            if (ready && existing) {
+                // Say what kind of problem it is, so the row is not just "needs attention".
+                int conflicts = folder.optInt("conflicts"), other = folder.optInt("other_issues"), excluded = folder.optInt("not_synced");
+                if (conflicts > 0) meta.add(activity.getResources().getQuantityString(R.plurals.conflict_count, conflicts, conflicts));
+                if (other > 0) meta.add(activity.getResources().getQuantityString(R.plurals.other_issue_count, other, other));
+                if (excluded > 0) meta.add(activity.getResources().getQuantityString(R.plurals.not_synced_count, excluded, excluded));
+            }
             if (ready && !existing && folder.has("phase")) {
                 if (folder.has("mode")) meta.add("vault".equals(folder.optString("mode")) ? activity.getString(R.string.vault_backup) : activity.getString(R.string.full_sync));
                 if (folder.optLong("scanned") > 0 || folder.optLong("changed") > 0)
@@ -786,6 +793,118 @@ final class PeerScreen {
         return null;
     }
 
+    private boolean existingFresh;
+    /** Issue rows the person opened; kept across refreshes, keyed by folder and exact path. */
+    private final java.util.Set<String> openIssues = new java.util.HashSet<>();
+
+    /**
+     * A private-server folder: what blocks it, every listed path with its cause and devices,
+     * exclusions apart from problems, and only actions the server really supports.
+     */
+    private void existingFolder(JSONObject item) {
+        JSONArray issues = item.optJSONArray("issues");
+        int conflicts = item.optInt("conflicts");
+        boolean approval = false;
+        java.util.List<JSONObject> needs = new java.util.ArrayList<>(), excluded = new java.util.ArrayList<>();
+        for (int i = 0; issues != null && i < issues.length(); i++) {
+            JSONObject issue = issues.optJSONObject(i);
+            if (issue == null) continue;
+            if (issue.optBoolean("not_synced")) excluded.add(issue);
+            else needs.add(issue);
+            approval |= issue.optBoolean("approval");
+        }
+        approval |= item.optBoolean("review_required");
+        String name = nameOf(item, activity.getString(R.string.folder));
+        if (conflicts > 0) {
+            Button resolve = actionRow(activity, R.string.compare_and_resolve, "", () -> activity.reviewConflicts(activity.detailKey, name));
+            NativeUi.primary(activity, resolve);
+            addAction(actions, resolve, 0);
+        }
+        if (approval) {
+            Button review = actionRow(activity, R.string.deletion_review, "", activity::reviewServerChanges);
+            NativeUi.secondary(activity, review);
+            addAction(actions, review, 0);
+        }
+        // A fresh status check is a 48dp circle by the title, so the main actions stay on one line.
+        titleAction(R.drawable.sync_mark, R.string.check_now, activity::refreshStatusPage);
+        if (!existingFresh) add(rows, text(activity.getString(R.string.status_stale_issues), 15, colors.accent, true), 24);
+
+        if (!needs.isEmpty() || !item.optString("issue").isEmpty()) {
+            section(activity.getString(R.string.needs_you));
+            if (conflicts > 0) add(rows, text(activity.getResources().getQuantityString(R.plurals.conflict_summary, conflicts, conflicts),
+                    17, colors.ink, false), 4);
+            else fact(activity.getString(R.string.server_reports), AppText.status(activity, item.optString("issue")));
+            for (JSONObject issue : needs) issueRow(issue);
+            if (item.optBoolean("issues_more")) add(rows, text(activity.getString(R.string.issues_more_unknown), 15, colors.muted, false), 12);
+        }
+        if (!excluded.isEmpty()) {
+            section(activity.getString(R.string.not_synced));
+            for (JSONObject issue : excluded) issueRow(issue);
+        }
+        section(activity.getString(R.string.details));
+        fact(activity.getString(R.string.last_successful_sync), AppText.status(activity, item.optString("synced_at", item.optString("last_sync"))));
+        if (item.has("pending")) fact(activity.getString(R.string.pending_checks), String.valueOf(item.optInt("pending")));
+        if (item.optInt("retries") > 0) fact(activity.getString(R.string.retries), String.valueOf(item.optInt("retries")));
+    }
+
+    /** One issue: full path and short cause; tap for cause, devices, attempts, size and the next step. */
+    private void issueRow(JSONObject issue) {
+        String path = issue.optString("path");
+        String key = activity.detailKey + "\n" + path;
+        LinearLayout row = column(activity);
+        row.setPadding(0, dp(16), 0, dp(16));
+        row.setMinimumHeight(dp(56));
+        row.setBackground(NativeUi.row(activity));
+        TextView name = text(path.isEmpty() ? activity.getString(R.string.issue_folder_root) : path, 17, colors.ink, true);
+        name.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+        row.addView(name);
+        String git = issue.optString("git");
+        String state = issue.optString("short") + (git.isEmpty() ? "" : " · " + activity.getString(R.string.issue_git, git));
+        boolean excluded = issue.optBoolean("not_synced");
+        add(row, text(state, 15, excluded ? colors.muted : colors.accent, !excluded), 4);
+        LinearLayout more = column(activity);
+        detail(more, R.string.issue_cause, issue.optString("cause"));
+        detail(more, R.string.issue_devices, issue.optString("direction"));
+        if (issue.optInt("attempts") > 0) detail(more, R.string.scan_attempts, String.valueOf(issue.optInt("attempts")));
+        if (issue.optLong("bytes") > 0) detail(more, R.string.issue_size, amount(issue.optLong("bytes")));
+        detail(more, R.string.issue_related, issue.optString("related"));
+        detail(more, R.string.scan_next_step, issue.optString("next"));
+        Button copy = actionRow(activity, R.string.copy_path, "", () -> copyPath(path));
+        NativeUi.secondary(activity, copy);
+        LinearLayout.LayoutParams copySize = new LinearLayout.LayoutParams(-2, -2);
+        copySize.topMargin = dp(12);
+        more.addView(copy, copySize);
+        boolean open = openIssues.contains(key);
+        more.setVisibility(open ? View.VISIBLE : View.GONE);
+        add(row, more, 0);
+        row.setClickable(true);
+        row.setFocusable(true);
+        Runnable describe = () -> row.setContentDescription(String.join(", ", nonEmpty(path, state,
+                activity.getString(more.getVisibility() == View.VISIBLE ? R.string.hide_details : R.string.show_details))));
+        describe.run();
+        row.setOnClickListener(v -> {
+            boolean show = more.getVisibility() != View.VISIBLE;
+            more.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) openIssues.add(key); else openIssues.remove(key);
+            describe.run();
+        });
+        add(rows, row, 0);
+    }
+
+    private void detail(LinearLayout target, int label, String value) {
+        if (value == null || value.isEmpty()) return;
+        add(target, text(activity.getString(label), 15, colors.muted, false), 12);
+        TextView text = text(value, 17, colors.ink, false);
+        text.setTextIsSelectable(true);
+        add(target, text, 2);
+    }
+
+    private void copyPath(String path) {
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(activity.getString(R.string.copy_path), path));
+        android.widget.Toast.makeText(activity, R.string.path_copied, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     private void detailPage(JSONArray list, boolean known, boolean folderPage) {
         JSONObject item = detailRow(list);
         if (item == null || !known) {
@@ -803,6 +922,10 @@ final class PeerScreen {
             lede.setTextColor(colors.status(item.optString("tone")));
             lede.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             label(lede, AppText.status(activity, state));
+        }
+        if (folderPage && activity.detailExisting) {
+            existingFolder(item);
+            return;
         }
         if (folderPage) {
             // Controls sit next to the state they change, above the details.
@@ -980,8 +1103,10 @@ final class PeerScreen {
         }
         if ("folder.detail".equals(screen) || "device.detail".equals(screen)) {
             boolean isFolder = "folder.detail".equals(screen);
+            // Private-server details keep the last status on screen, marked stale, instead of a blank page.
+            existingFresh = existingReady;
             detailPage(activity.detailExisting ? (isFolder ? existingFolders : existingDevices)
-                    : (isFolder ? folders : devices), activity.detailExisting ? existingReady : known, isFolder);
+                    : (isFolder ? folders : devices), activity.detailExisting ? (isFolder ? existingFolders : existingDevices) != null : known, isFolder);
             return;
         }
         if ("home".equals(screen)) {

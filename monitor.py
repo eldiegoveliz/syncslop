@@ -24,7 +24,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from sync_status import sync_status, recent_deliveries
 from device_reports import DeviceReports, ReportError
-from automation import Coordinator, AutomationError, value_digest
+from automation import Coordinator, AutomationError, LocalTransport, value_digest
+import bridge_conflicts
+from queue_worker import Queue
 from management import Management, ManagementError
 from web_sessions import WebSessions, SessionError
 from settings_changes import SettingsChanges
@@ -269,6 +271,32 @@ def review_device_deletions(work, value):
                           for item in deletions[offset:end]],
             'total': len(deletions), 'next_offset': end if end < len(deletions) else None,
             'approved': pending['status'] == 'approval-valid'}
+
+
+def device_conflicts(monitor, action, value):
+    """Device-token conflict routes: list and compare read; keep_both preserves both versions."""
+    fields = {'list': {'collection'}, 'compare': {'collection', 'id'},
+              'resolve': {'collection', 'id', 'keep', 'original', 'expected'}}[action]
+    if not isinstance(value, dict) or set(value) != fields:
+        raise ManagementError('Invalid conflict request')
+    collection = deletion_coordinator(monitor.work, value['collection']).collection
+    if action == 'list':
+        return bridge_conflicts.list_conflicts(monitor.work, collection)
+    coordinator = Coordinator(LocalTransport(Queue(monitor.queue)), monitor.work, collection,
+                              timeout=120, initialize=False)
+    if action == 'compare':
+        return bridge_conflicts.compare(coordinator, monitor.work, collection, value['id'])
+    if value['keep'] not in ('both', 'restore', 'remove_lock'):
+        raise ManagementError('Choose keep both, restore or remove a leftover lock file')
+    if monitor.settings.active():
+        raise bridge_conflicts.ConflictError('Wait for the folder change to finish')
+    if value['keep'] in ('restore', 'remove_lock'):
+        if value['original'] is not None:
+            raise ManagementError('This choice does not name an original')
+        action = bridge_conflicts.restore if value['keep'] == 'restore' else bridge_conflicts.remove_lock
+        return action(coordinator, monitor.work, collection, value['id'], value['expected'])
+    return bridge_conflicts.keep_both(coordinator, monitor.work, collection, value['id'],
+                                      value['original'], value['expected'])
 
 
 def approve_deletion_plan(monitor, value):
@@ -646,6 +674,16 @@ def handler_for(monitor, html, host, downloads=None):
                         result = review_device_deletions(monitor.work, value)
                     else:
                         result = approve_deletion_plan(monitor, value)
+                elif path in ('/api/device/conflicts/list', '/api/device/conflicts/compare',
+                              '/api/device/conflicts/resolve'):
+                    auth = self.headers.get('Authorization', '')
+                    if not auth.startswith('Bearer '):
+                        raise SessionError('Device credential required')
+                    try:
+                        monitor.devices.authenticate(auth[7:], self.client_address[0])
+                    except ReportError as error:
+                        raise SessionError(str(error)) from error
+                    result = device_conflicts(monitor, path.rsplit('/', 1)[1], value)
                 elif path == '/api/report':
                     auth = self.headers.get('Authorization', '')
                     if not auth.startswith('Bearer ') or not 20 <= len(auth[7:]) <= 100:

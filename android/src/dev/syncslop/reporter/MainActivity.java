@@ -558,6 +558,13 @@ public class MainActivity extends Activity {
  }
 
  private NativeDeletionReview deletionReview;
+ private NativeConflictReview conflictReview;
+ void reviewConflicts(String collection,String title){
+  if(conflictReview!=null)conflictReview.close();
+  conflictReview=new NativeConflictReview(this,ReportService.prefs(this),collection,title);
+  conflictReview.show();
+ }
+ NativeConflictReview conflictReview(){return conflictReview;}
  void reviewServerChanges(){
   if(deletionReview!=null)deletionReview.close();
   deletionReview=new NativeDeletionReview(this,ReportService.prefs(this));
@@ -565,6 +572,7 @@ public class MainActivity extends Activity {
  }
  @Override protected void onDestroy(){
   if(deletionReview!=null)deletionReview.close();
+  if(conflictReview!=null)conflictReview.close();
   super.onDestroy();
  }
  private void showControls(String url,boolean peer){

@@ -19,8 +19,12 @@ final class Net {
   return value.replaceAll("/+$", "");
  }
  static JSONObject post(String server, String route, JSONObject value, String token) throws Exception {
+  return post(server, route, value, token, 10000);
+ }
+ /** Conflict comparison and resolution wait for both devices, so they need a longer read timeout. */
+ static JSONObject post(String server, String route, JSONObject value, String token, int readTimeout) throws Exception {
   HttpURLConnection connection = (HttpURLConnection)new URL(server(server)+route).openConnection();
-  connection.setConnectTimeout(10000); connection.setReadTimeout(10000);
+  connection.setConnectTimeout(10000); connection.setReadTimeout(readTimeout);
   connection.setInstanceFollowRedirects(false); connection.setRequestMethod("POST");
   connection.setRequestProperty("Content-Type", "application/json");
   if(token != null) connection.setRequestProperty("Authorization", "Bearer "+token);
@@ -31,7 +35,7 @@ final class Net {
    InputStream input=code==200?connection.getInputStream():connection.getErrorStream();
    if(input==null) throw new ResponseException(code,"Server returned "+code);
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-   try(InputStream read=input){byte[] chunk=new byte[2048]; int size; while((size=read.read(chunk))!=-1){bytes.write(chunk,0,size); if(bytes.size()>(route.equals("/api/device/deletions/review")?2097152:65536))throw new IOException("Server response too large");}}
+   try(InputStream read=input){byte[] chunk=new byte[2048]; int size; while((size=read.read(chunk))!=-1){bytes.write(chunk,0,size); if(bytes.size()>(route.equals("/api/device/deletions/review")||route.equals("/api/device/conflicts/list")?2097152:65536))throw new IOException("Server response too large");}}
    JSONObject result;
    try{result=new JSONObject(bytes.toString("UTF-8"));}
    catch(org.json.JSONException invalid){if(code!=200)throw new ResponseException(code,"Server returned "+code);throw invalid;}

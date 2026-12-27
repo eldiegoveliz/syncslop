@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import zipfile
 
-FILES = ('automation.py', 'bridge_client.py', 'cloud.py', 'device_reports.py',
+FILES = ('automation.py', 'bridge_client.py', 'bridge_conflicts.py', 'cloud.py', 'device_reports.py',
          'device_manager.py', 'local_trash.py', 'device_agent.py', 'management.py',
          'monitor.py', 'queue_worker.py', 'reporter.py', 'resource_report.py',
          'scheduler.py', 'sync_status.py', 'settings_changes.py', 'web_sessions.py',

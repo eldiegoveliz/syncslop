@@ -43,16 +43,82 @@ JOB_LIMIT = 128 * 1024 * 1024
 RESULT_LIMIT = 128 * 1024 * 1024
 ACTIONS = {
     "ping", "scan", "inspect-paths", "send-plan", "apply-plan", "mutate-test",
-    "send-trash-plan", "archive-plan",
+    "send-trash-plan", "archive-plan", "preserve-conflict-copy",
 }
 MODES = {"read-only", "read-write", "direct", "test"}
-AGENT_VERSION = 24
+AGENT_VERSION = 25
 COMPLETED_JOB_LIMIT = 1000
 REJECTED_JOB_LIMIT = 100
 
 
 class AgentError(Exception):
     pass
+
+
+# Shared storage on Android (FUSE) and some network filesystems refuse hard links.
+LINK_UNSUPPORTED = {errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EXDEV,
+                    errno.EMLINK, errno.ENOSYS}
+RENAME_NOREPLACE = 1
+
+
+def _rename_no_replace(source, destination):
+    """renameat2(RENAME_NOREPLACE). False when this system or filesystem lacks it."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        call = libc.renameat2
+    except (OSError, AttributeError):
+        return False
+    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    if call(-100, os.fsencode(source), -100, os.fsencode(destination), RENAME_NOREPLACE) == 0:
+        return True
+    code = ctypes.get_errno()
+    if code == errno.EEXIST:
+        raise FileExistsError(code, os.strerror(code), str(destination))
+    if code in LINK_UNSUPPORTED | {errno.EINVAL}:
+        return False
+    raise OSError(code, os.strerror(code), str(destination))
+
+
+def publish_no_replace(temporary, destination, sha256):
+    """Give a verified temporary file its final name. Never replaces an existing file.
+
+    Tries a hard link, then a no-replace rename, then an exclusive-create copy
+    of the verified bytes. Returns the method used.
+    """
+    try:
+        os.link(temporary, destination)
+        return "link"
+    except FileExistsError:
+        raise
+    except OSError as error:
+        if error.errno not in LINK_UNSUPPORTED:
+            raise
+    if _rename_no_replace(temporary, destination):
+        return "rename"
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    created = os.fstat(descriptor)
+    digest = hashlib.sha256()
+    try:
+        with os.fdopen(descriptor, "wb") as writer, open(temporary, "rb") as reader:
+            for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                digest.update(chunk)
+                writer.write(chunk)
+            writer.flush()
+            os.fsync(writer.fileno())
+        if digest.hexdigest() != sha256:
+            raise AgentError("the copy could not be verified")
+        shutil.copymode(temporary, destination)
+    except BaseException:
+        # Remove only the file this call created, never one that replaced it meanwhile.
+        try:
+            current = os.lstat(destination)
+            if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
+                os.unlink(destination)
+        except OSError:
+            pass
+        raise
+    return "copy"
 
 
 def startup_phase(work, config, phase):
@@ -901,6 +967,60 @@ class Agent:
         if plan["devices"][self.device]["root"] != str(self.root):
             raise AgentError("plan root does not match this agent")
 
+    def preserve_conflict_copy(self, path, sha256, size, target):
+        """Copy one exact conflicted file to a new sibling name. Never replaces or deletes."""
+        if self.mode == "read-only":
+            raise AgentError("collection is read-only")
+        if not self.allow_apply:
+            raise AgentError("this agent was not started with --allow-apply")
+        self.check_root_identity()
+        path, target = valid_path(path), valid_path(target)
+        if (not isinstance(sha256, str) or len(sha256) != 64
+                or any(c not in "0123456789abcdef" for c in sha256)
+                or type(size) is not int or size < 0):
+            raise AgentError("conflict version is invalid")
+        if path == target or PurePosixPath(path).parent != PurePosixPath(target).parent:
+            raise AgentError("conflict copy must be a different name in the same folder")
+        for value in (path, target):
+            if any(part.casefold() == ".git" for part in PurePosixPath(value).parts):
+                raise AgentError("refusing to copy Git repository data")
+            if is_excluded_path(value, self.excludes):
+                raise AgentError("conflict copy path is excluded by the folder rules")
+        current = inspect_local_entry(self.root, path)
+        if not entry_matches(current, "file", sha256, size):
+            raise AgentError("the file changed since it was compared")
+        if inspect_local_entry(self.root, target) is not None:
+            raise AgentError("the copy name already exists")
+        source, destination = local_path(self.root, path), local_path(self.root, target)
+        temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.syncslop-copy")
+        digest = hashlib.sha256()
+        try:
+            with open(source, "rb") as reader, open(temporary, "xb") as writer:
+                for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    writer.write(chunk)
+                writer.flush()
+                os.fsync(writer.fileno())
+            if digest.hexdigest() != sha256 or temporary.stat().st_size != size:
+                raise AgentError("the file changed while it was copied")
+            shutil.copymode(source, temporary)
+            # Every method refuses an existing name, so a file created meanwhile is never replaced.
+            method = publish_no_replace(temporary, destination, sha256)
+        except FileExistsError as error:
+            raise AgentError("the copy name already exists") from error
+        finally:
+            temporary.unlink(missing_ok=True)
+        directory = os.open(destination.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        if not entry_matches(inspect_local_entry(self.root, target), "file", sha256, size):
+            raise AgentError("the copy could not be verified")
+        if not entry_matches(inspect_local_entry(self.root, path), "file", sha256, size):
+            raise AgentError("the file changed while it was copied; both names are kept")
+        return {"path": path, "target": target, "sha256": sha256, "size": size, "method": method}
+
     def mutate_test(self, operations):
         self.check_root_identity()
         if self.mode not in ("test", "direct"):
@@ -961,6 +1081,7 @@ class Agent:
                 "root": str(self.root), "mode": self.mode,
                 "policy": self.policy, "agent_version": AGENT_VERSION,
                 "trash_enabled": self.trash is not None,
+                "conflict_copy": True,
             }
         if action == "scan":
             if payload:
@@ -982,6 +1103,11 @@ class Agent:
             if set(payload) != {'plan', 'paths', 'confirm'}:
                 raise AgentError('archive-plan payload is invalid')
             return self.archive_plan(payload['plan'], payload['paths'], payload['confirm'])
+        if action == "preserve-conflict-copy":
+            if set(payload) != {"path", "sha256", "size", "target"}:
+                raise AgentError("preserve-conflict-copy payload is invalid")
+            return self.preserve_conflict_copy(
+                payload["path"], payload["sha256"], payload["size"], payload["target"])
         if action == "apply-plan":
             if set(payload) != {"plan", "execute", "confirm"}:
                 raise AgentError("apply-plan payload is invalid")

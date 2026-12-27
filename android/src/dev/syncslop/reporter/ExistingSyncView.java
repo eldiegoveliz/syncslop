@@ -26,16 +26,26 @@ final class ExistingSyncView {
         if (ready) {
             JSONArray folders = new JSONArray();
             for (SyncStatus.Collection folder : status.collections) {
+                // Every issue the server listed for this folder, with full paths; nothing is cut at a fixed count.
                 JSONArray issues = new JSONArray();
+                int conflicts = 0, notSynced = 0, other = 0;
                 for (SyncIssue issue : status.issues) {
-                    if (issues.length() == 4) break;
-                    if (folder.name.equals(issue.collection)) issues.put(clean(issue.path, 160) + " · " + issue.reason(context));
+                    if (!folder.name.equals(issue.collection)) continue;
+                    issues.put(issue.describe(context));
+                    if (issue.notSynced()) notSynced++;
+                    else if (issue.conflict()) conflicts++;
+                    else other++;
                 }
+                // A blocked batch can count paths that are not separate issues, and the server's "more"
+                // flag covers every folder, so overflow is stated without inventing a number.
+                boolean more = status.moreIssues || folder.retryingPaths > conflicts + other;
                 folders.put(NativePeerControls.fields("id", folder.name, "name", folderName(folder.name),
                         "state", AppText.status(context, SyncStatus.label(folder.state)), "tone", tone(folder.state),
                         "last_sync", relative(folder.lastSuccessAt), "synced_at", timestamp(folder.lastSuccessAt),
                         "pending", folder.pendingChecks, "retries", folder.retryingPaths,
-                        "issue", clean(folder.lastError, 160), "issues", issues));
+                        "issue", clean(folder.lastError, 160), "issues", issues,
+                        "conflicts", conflicts, "not_synced", notSynced, "other_issues", other,
+                        "issues_more", more, "review_required", folder.reviewRequired));
             }
             previousFolders = folders;
         }
