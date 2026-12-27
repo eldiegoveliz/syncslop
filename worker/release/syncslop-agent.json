@@ -1,0 +1,12 @@
+{
+  "release": {
+    "version": 1,
+    "package": "syncslop-agent",
+    "agent_version": 33,
+    "download_path": "/download/agent.zip",
+    "bytes": 66491,
+    "sha256": "4c1e8fd319ae83fca83aa4a767ebc41ff08a0bf66b3f3f466f4d127aad4a3b6d",
+    "created_at": 0
+  },
+  "signature": "ODaAKYe7Y6d1LHlAf2mjZGth7pZwKL/CVfpuSnL6P3sqs0ttU+RKN857xrENkmqoDnBKa1ChESj0mlPiJY/f45AQW0yV5kpgWVzeecJgcNYw+5xnV17ZFnR6FJeBT2V7/mvAn+bEyebc736DNkJpQOY2qWu26nblHm9XtucWcfAKl2lFDG3BZWc2/QPkAcnKXFg8pV749FNcRAocwvY2lTGooGqFfE4Lw/Dv1XIKFbmz0KzHKRf/1psGK9qWkLGLrYqlqNeanF87AhqovrNs7fIMAdUxvBCg982llXVEyTTk1V3uQXmwfUQj102I0/o/CxV+GCvVydKwCoQr/JDh6ZVLfAvf2/MlA2U8T9/BXRylS+Msje84CPaN2hsPeod9ribAjn/NmUOJCttOonGfBn8f6FiA1sMTQzxwm6uv4YzHx30HAewjMDcUVscoaW7ibnVELlSsirAF4YjaWhql3kC1RZvQkGR60tW5vQp+BlosEYsZZNIK5drJTIXlOoAD"
+}
