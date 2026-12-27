@@ -784,6 +784,24 @@ def _update_inputs(state, metadata_path=None, channel_url=None, bundle_path=None
 STABLE_CHANNEL = 'https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-peer.json'
 
 
+def _release_identity(release):
+    return {'version': release['version'], 'sha256': release['sha256']}
+
+
+def failed_release(state):
+    """The release whose last activation did not complete, or None."""
+    try:
+        value = _read(Path(state) / 'failed-update.json')
+    except (FileNotFoundError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _failed_before(state, release):
+    failed = failed_release(state) or {}
+    return {key: failed.get(key) for key in ('version', 'sha256')} == _release_identity(release)
+
+
 def desktop_update_once(state, stop):
     """Check one signed native install. Never block the sync event loop."""
     state = _plain(state)
@@ -793,8 +811,13 @@ def desktop_update_once(state, stop):
         return 'disabled'
     if stop.is_set():
         return 'stopped'
-    if not check_update(state)['update_available']:
+    found = check_update(state)
+    if not found['update_available']:
         return 'current'
+    if found['failed_before']:
+        # The rollback restarted this app. Trying the same bytes again would
+        # restart it forever; wait for another release or a manual install.
+        return 'failed_before'
     if stop.is_set():
         return 'stopped'
     # The external worker fetches and verifies the complete bundle before
@@ -830,7 +853,8 @@ def check_update(state_dir, *, metadata_path=None, channel_url=None):
     state = _plain(state_dir)
     manifest, metadata, release = _update_inputs(state, metadata_path, channel_url)
     return {'current_version': manifest['active']['version'], 'available_version': release['version'],
-        'update_available': release['version'] > manifest['highest_version'], 'signature_verified': True}
+        'update_available': release['version'] > manifest['highest_version'], 'signature_verified': True,
+        'failed_before': _failed_before(state, release)}
 
 
 def request_update(state_dir, *, bundle_path=None, metadata_path=None, channel_url=None, wait_for_idle=False, request_id=None):
@@ -1225,6 +1249,10 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
         # Native activation owns its existing activation.lock, stop/start, and
         # real failed-start restoration. No separate active pointer is created.
         previous_engine_ready = native._health(current).get('engine_ready') is True
+        # Record the attempt before interrupting the app, so a crash or power
+        # loss during the switch counts as a failure too. Success removes it.
+        failure = Path(state) / 'failed-update.json'
+        _json(failure, {**_release_identity(release), 'time': int(time.time())})
         stopped = native._run(current, 'stop', capture=True)
         if stopped.returncode:
             raise InstallError('Native peer did not stop before update activation')
@@ -1245,6 +1273,7 @@ def _windows_update(state, bundle_path, metadata_path, trusted_public_key=None):
             _windows_recover(state)
             raise
         (Path(state) / 'peer-update-activation.json').unlink()
+        failure.unlink(missing_ok=True)
         return {'running': True, 'version': release['version'], 'state_dir': str(state)}
 
 def android_overview(value):

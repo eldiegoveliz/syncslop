@@ -761,6 +761,8 @@ class PeerApplication:
                 result['available'] = result['update_available']
                 result['message'] = ('Verified version ' + str(result['available_version']) + ' is available.'
                     if result['available'] else 'This installation already has the latest selected version.')
+                if result['available'] and result['failed_before']:
+                    result['message'] += ' Its last installation did not finish and the previous version was restored. You can try it again.'
                 return result
             if action == 'updates.install':
                 if upload:

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -74,3 +75,96 @@ class DesktopUpdate(unittest.TestCase):
             finally:
                 if (root / 'activation.json').exists():
                     subprocess.run([*launch, 'stop'], env=env, timeout=40, capture_output=True)
+
+    def test_failed_release_is_not_installed_again_automatically(self):
+        with tempfile.TemporaryDirectory(prefix='desktop-loop-') as folder:
+            base = Path(folder)
+            key, public = keypair(base)
+            broken = base / 'broken'
+            shutil.copytree(SOURCE, broken, ignore=shutil.ignore_patterns(
+                '.*', '__pycache__', 'android', 'dist', 'tests', 'worker'))
+            app = broken / 'peer_app.py'
+            source = app.read_text()
+            start = '            candidate = PeerEngine(self.config)\n'
+            self.assertEqual(source.count(start), 1)
+            app.write_text(source.replace(start, "            raise RuntimeError('This release cannot start')\n"))
+            for version, files in ((11, SOURCE), (12, broken), (13, SOURCE)):
+                (base / str(version)).mkdir()
+                installer.build_bundle(files, base / str(version) / 'syncslop-peer.zip', key, public, version,
+                                       bundle_url='https://example.org/syncslop-peer.zip')
+            kit, = build(SOURCE, base / '11', '11', platform='arch-linux', update_key=public)
+            with tarfile.open(base / '11' / kit['filename']) as archive:
+                archive.extractall(base, filter='data')
+            env = dict(os.environ, HOME=folder, XDG_DATA_HOME=str(base / 'data'), XDG_CONFIG_HOME=str(base / 'config'))
+            root = base / 'data/syncslop-desktop'
+            channel = [12]
+
+            def pid():
+                self.assertTrue(installer._windows_control(root, 'status')['engine_ready'])
+                return json.loads((root / 'state/runtime.json').read_text())['pid']
+
+            def requests():
+                return set((root / 'update-requests').glob('*'))
+
+            def automatic():
+                return installer.desktop_update_once(root, threading.Event())
+
+            def run(identifier):
+                (installer._request_dir(root, identifier) / 'released').touch()
+                installer._worker(root, identifier)
+                return installer.update_request_status(root, identifier)['phase']
+
+            try:
+                result = subprocess.run([str(base / 'Syncslop Desktop/Install Syncslop.sh'), '--no-window'],
+                                        env=env, capture_output=True, text=True, timeout=90)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with patch.object(installer, '_launch_worker'), patch.object(installer, '_download',
+                        side_effect=lambda url, _: (base / str(channel[0]) / url.split('/')[-1]).read_bytes()):
+                    first = pid()
+                    self.assertEqual(run(automatic()), 'failed')
+                    restored, seen = pid(), requests()
+                    self.assertNotEqual(restored, first)  # The rollback restarted the app.
+
+                    self.assertEqual(automatic(), 'failed_before')
+                    self.assertEqual((pid(), requests()), (restored, seen))
+                    installer._windows_control(root, 'stop')
+                    installer._windows_control(root, 'start')
+                    self.assertEqual(automatic(), 'failed_before')  # Remembered across restarts.
+
+                    # A person may still choose the same release.
+                    self.assertTrue(installer.check_update(root)['failed_before'])
+                    self.assertEqual(run(installer.request_update(root)['request_id']), 'failed')
+                    self.assertEqual(automatic(), 'failed_before')
+
+                    # Losing power during the switch counts as a failure as well.
+                    (root / 'failed-update.json').unlink()
+                    identifier = automatic()
+                    (installer._request_dir(root, identifier) / 'released').touch()
+                    # Downloaded beforehand: the separate worker has no patched network.
+                    request = installer._request_dir(root, identifier) / 'request.json'
+                    installer._json(request, {**installer._read(request),
+                                              'bundle_path': str(base / '12/syncslop-peer.zip')})
+                    worker = subprocess.Popen([sys.executable, '-B', str(installer._dispatcher(root)),
+                        '--state-dir', str(root), 'worker', '--request-id', identifier], cwd=root, env=env,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    journal = root / 'peer-update-activation.json'
+                    deadline = time.monotonic() + 40
+                    while not journal.exists() and worker.poll() is None and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    worker.kill()
+                    worker.wait()
+                    self.assertTrue(journal.exists())
+                    installer._windows_control(root, 'start')
+                    self.assertFalse(journal.exists())
+                    self.assertEqual(automatic(), 'failed_before')
+
+                    channel[0] = 13
+                    self.assertEqual(run(automatic()), 'complete')
+                    self.assertIsNone(installer.failed_release(root))
+                    self.assertEqual(installer._windows_manifest(root)['highest_version'], 13)
+                    self.assertEqual(automatic(), 'current')
+                    pid()
+            finally:
+                if (root / 'activation.json').exists():
+                    subprocess.run([sys.executable, str(root / 'peer_desktop.py'), '--install-dir', str(root), 'stop'],
+                                   env=env, timeout=40, capture_output=True)
