@@ -27,6 +27,7 @@ from cloud import (
     apply_plan,
     entry_matches,
     file_digest,
+    fsync_directory,
     inspect_local_entry,
     is_excluded_path,
     local_path,
@@ -86,14 +87,16 @@ def publish_no_replace(temporary, destination, sha256):
     Tries a hard link, then a no-replace rename, then an exclusive-create copy
     of the verified bytes. Returns the method used.
     """
-    try:
-        os.link(temporary, destination)
-        return "link"
-    except FileExistsError:
-        raise
-    except OSError as error:
-        if error.errno not in LINK_UNSUPPORTED:
+    link = getattr(os, "link", None)  # Termux builds Python without it.
+    if link is not None:
+        try:
+            link(temporary, destination)
+            return "link"
+        except FileExistsError:
             raise
+        except OSError as error:
+            if error.errno not in LINK_UNSUPPORTED:
+                raise
     if _rename_no_replace(temporary, destination):
         return "rename"
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -1010,11 +1013,7 @@ class Agent:
             raise AgentError("the copy name already exists") from error
         finally:
             temporary.unlink(missing_ok=True)
-        directory = os.open(destination.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        fsync_directory(destination.parent)  # Shared storage may refuse this.
         if not entry_matches(inspect_local_entry(self.root, target), "file", sha256, size):
             raise AgentError("the copy could not be verified")
         if not entry_matches(inspect_local_entry(self.root, path), "file", sha256, size):
@@ -1179,6 +1178,14 @@ class Agent:
                             response['recovery'] = detail
                     except (OSError, CloudError, AgentError):
                         pass  # Preserve the original failure if inspection also fails.
+                except Exception as error:
+                    # The job would otherwise end the worker again after every restart until it expires.
+                    detail = failure_identity(error)
+                    response = {
+                        "version": 1, "job_id": job["id"], "device": self.device,
+                        "action": job["action"], "ok": False,
+                        "error": f"unexpected {detail['error']} at {detail['module']}:{detail['line']}",
+                    }
                 result_path = self.results / f"{job['id']}.json"
                 atomic_json(result_path, response)
                 self.client.send(
@@ -1861,6 +1868,14 @@ class MultiAgent:
                             response['recovery'] = detail
                     except (OSError, CloudError, AgentError):
                         pass  # Preserve the original failure if inspection also fails.
+                except Exception as error:
+                    # The job would otherwise end the worker again after every restart until it expires.
+                    detail = failure_identity(error)
+                    response = {
+                        "version": 1, "job_id": job["id"], "device": self.device,
+                        "action": job["action"], "ok": False,
+                        "error": f"unexpected {detail['error']} at {detail['module']}:{detail['line']}",
+                    }
                 result_path = self.results / f"{job['id']}.json"
                 atomic_json(result_path, response)
                 self.client.send(

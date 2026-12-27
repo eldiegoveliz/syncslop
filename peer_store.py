@@ -2015,6 +2015,8 @@ def _publish_no_replace(source, target, parent_fd):
             failure=ctypes.get_errno()
             if failure not in (errno.ENOSYS,errno.EINVAL,errno.ENOTSUP):
                 raise OSError(failure,os.strerror(failure))
+    if not hasattr(os,'link'):  # Termux builds Python without it.
+        raise PeerError('This filesystem does not support atomic no-overwrite restore')
     try:
         os.link(source,target,src_dir_fd=parent_fd,dst_dir_fd=parent_fd,follow_symlinks=False)
     except OSError as error:

@@ -39,8 +39,8 @@ class WorkerSourceTest(unittest.TestCase):
     def test_agent_and_manager_versions_move_together(self):
         agent = version_of(WORKER / 'device_agent.py', 'AGENT_VERSION')
         self.assertEqual(agent, version_of(WORKER / 'device_manager.py', 'MANAGED_VERSION'))
-        # 31 runs on devices; a v32 bundle without replacement retention was signed and briefly served.
-        self.assertGreaterEqual(agent, 33, 'devices skip equal versions')
+        # 33 runs on devices.
+        self.assertGreaterEqual(agent, 34, 'devices skip equal versions')
 
     def test_bundle_is_reproducible_and_complete(self):
         key = WORKER / 'release_key.json'
@@ -52,6 +52,31 @@ class WorkerSourceTest(unittest.TestCase):
                 ['__main__.py', 'bridge_client.py', 'cloud.py', 'device_agent.py', 'device_manager.py',
                  'local_trash.py', 'release_key.json', 'reporter.py', 'resource_report.py']))
             self.assertEqual(json.loads(bundle.read('release_key.json')), json.loads(key.read_bytes()))
+
+    def test_conflict_copy_works_on_a_python_without_hard_links(self):
+        """Termux's Python has no os.link; the worker used to end on every try."""
+        program = """
+import hashlib, os, sys, tempfile
+from pathlib import Path
+del os.link
+import device_agent
+folder = Path(tempfile.mkdtemp(dir=sys.argv[1]))
+(folder / 'a.new').write_text('phone')
+digest = hashlib.sha256(b'phone').hexdigest()
+if sys.argv[2] == 'copy':
+    device_agent._rename_no_replace = lambda *_: False
+print(device_agent.publish_no_replace(folder / 'a.new', folder / 'a', digest), (folder / 'a').read_text())
+(folder / 'a.new').write_text('phone')
+try:
+    device_agent.publish_no_replace(folder / 'a.new', folder / 'a', digest)
+except FileExistsError:
+    print('kept')
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            for method in ('rename', 'copy'):
+                result = subprocess.run([sys.executable, '-B', '-c', program, folder, method], capture_output=True,
+                                        text=True, timeout=60, env={**os.environ, 'PYTHONPATH': str(WORKER)})
+                self.assertEqual((result.stdout, result.stderr), (f'{method} phone\nkept\n', ''))
 
     def test_public_key_only(self):
         key = json.loads((WORKER / 'release_key.json').read_bytes())

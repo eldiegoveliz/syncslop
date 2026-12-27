@@ -201,6 +201,24 @@ class BridgeConflictTest(unittest.TestCase):
             self.assertEqual(self.read(device, path), f'laptop edit {path}')
             self.assertEqual(self.read(device, target), f'phone edit {path}')
 
+    def test_keep_both_on_a_phone_whose_python_has_no_hard_links(self):
+        import device_agent
+        link = device_agent.os.link
+        del device_agent.os.link
+        try:
+            self.test_keep_both_with_laptop_original_copies_phone_version()
+        finally:
+            device_agent.os.link = link
+
+    def test_unexpected_error_is_answered_instead_of_ending_the_worker(self):
+        item, before = self.item(ORDINARY[0]), self.files()
+        with mock.patch.object(Agent, 'preserve_conflict_copy', side_effect=AttributeError('private text')):
+            with self.assertRaisesRegex(ConflictError, 'unexpected Exception at device_agent.py') as caught:
+                bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'laptop',
+                                           self.expected(item))
+        self.assertNotIn('private text', str(caught.exception))
+        self.assertEqual(self.files(), before)
+
     def test_version_changed_after_compare_changes_nothing(self):
         path = ORDINARY[0]
         item = self.item(path)
@@ -448,6 +466,8 @@ class OtherConflictTypesTest(BridgeConflictTest):
     test_keep_both_preserves_each_version_on_both_devices = None
     test_keep_both_with_laptop_original_copies_phone_version = None
     test_version_changed_after_compare_changes_nothing = None
+    test_keep_both_on_a_phone_whose_python_has_no_hard_links = None
+    test_unexpected_error_is_answered_instead_of_ending_the_worker = None
     test_stale_expected_versions_are_refused = None
     test_git_internals_and_lock_files_are_never_resolved_or_copied = None
     test_lock_file_clears_itself_once_the_document_is_closed = None
