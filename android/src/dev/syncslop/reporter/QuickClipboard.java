@@ -5,27 +5,11 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.res.ColorStateList;
-import android.widget.ImageButton;
-import android.widget.ImageView;
 import android.widget.Toast;
 import org.json.JSONObject;
 
 final class QuickClipboard {
-    static ImageButton action(MainActivity activity) {
-        ImageButton button = new ImageButton(activity);
-        button.setImageResource(activity.getResources().getIdentifier("clipboard_toolbar", "drawable", activity.getPackageName()));
-        button.setScaleType(ImageView.ScaleType.CENTER);
-        button.setImageTintList(ColorStateList.valueOf(activity.appearance.accent));
-        button.setBackground(NativeUi.feedback(activity, null, 10));
-        button.setPadding(0, 0, 0, 0);
-        button.setContentDescription(activity.getString(R.string.send_clipboard));
-        button.setTooltipText(activity.getString(R.string.send_clipboard));
-        button.setOnClickListener(v -> preview(activity));
-        return button;
-    }
-
-    private static void preview(MainActivity activity) {
+    static void preview(MainActivity activity) {
         if (!ReportService.prefs(activity).getBoolean("enabled", false)) {
             toast(activity, activity.getString(R.string.connect_server_first));
             return;

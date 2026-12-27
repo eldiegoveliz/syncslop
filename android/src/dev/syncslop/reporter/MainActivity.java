@@ -411,7 +411,6 @@ public class MainActivity extends Activity {
   clipboardStatus=new TextView(this);clipboard.addView(clipboardStatus);
  }
  LinearLayout settingsPage(String route){return settingsPages.getOrDefault(route,settingsPages.get("settings"));}
- View overviewAction(){return QuickClipboard.action(this);}
  String pageTitle(String route){
   if("folder.detail".equals(route)||"device.detail".equals(route))return detailTitle;
   return settingsTitles.getOrDefault(route,getString(PeerScreen.screenTitle(route)));

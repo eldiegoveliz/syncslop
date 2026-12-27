@@ -5,6 +5,8 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -83,8 +85,6 @@ final class PeerScreen {
         title.setLetterSpacing(-.025f);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        View toolbarAction = "home".equals(screen) ? activity.overviewAction() : null;
-        if (toolbarAction != null) toolbar.addView(toolbarAction, new LinearLayout.LayoutParams(dp(48), dp(48)));
         add(content, toolbar, 8);
 
         if (isSettings(screen)) {
@@ -238,35 +238,85 @@ final class PeerScreen {
     private Dock addDock(Dock previousDock) {
         Dock next = previousDock == null ? new Dock(activity) : previousDock;
         if (next.getParent() instanceof ViewGroup) ((ViewGroup) next.getParent()).removeView(next);
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(contentWidth(), -2,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        position.bottomMargin = dp(Dock.LIFT);
         root.addView(next, position);
         next.reserveSpace(content);
         next.select(screen);
         return next;
     }
 
-    static final class Dock extends FrameLayout {
+    /** Floating glass pill with four tabs, plus the send-clipboard circle beside it. See DESIGN.md, Dock. */
+    static final class Dock extends LinearLayout {
+        static final int HEIGHT = 64, SIDE = 20, LIFT = 24, GAP = 8, ICON = 26;
         private final String[] destinations = {"home", "folders", "devices", "settings"};
-        private final LinearLayout[] tabs = new LinearLayout[destinations.length];
-        private final FrameLayout[] indicators = new FrameLayout[destinations.length];
+        private final int[] outline = {R.drawable.dock_home, R.drawable.dock_folders, R.drawable.dock_devices, R.drawable.dock_settings};
+        private final int[] solid = {R.drawable.dock_home_on, R.drawable.dock_folders_on, R.drawable.dock_devices_on, R.drawable.dock_settings_on};
+        private final FrameLayout[] tabs = new FrameLayout[destinations.length];
         private final ImageView[] icons = new ImageView[destinations.length];
         private final MainActivity activity;
-        private final LinearLayout strip;
+        private final LinearLayout pill;
         private int selected = -1;
         private LinearLayout scrollContent;
 
         Dock(MainActivity activity) {
             super(activity);
             this.activity = activity;
-            AppAppearance colors = activity.appearance;
-            setBackgroundColor(colors.surface);
-            strip = new LinearLayout(activity);
-            addView(strip, new FrameLayout.LayoutParams(-1, -2));
-            addTab(0, R.drawable.tab_overview);
-            addTab(1, R.drawable.tab_folders);
-            addTab(2, R.drawable.tab_devices);
-            addTab(3, R.drawable.settings_gear);
+            setClipChildren(false);
+            setClipToPadding(false);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(dp(activity, SIDE), 0, dp(activity, SIDE), 0);
+
+            pill = new LinearLayout(activity);
+            pill.setBackground(new GlassDrawable(activity));
+            pill.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
+            pill.setClipChildren(false);
+            for (int i = 0; i < destinations.length; i++) addTab(i);
+            addView(pill, new LinearLayout.LayoutParams(0, dp(activity, HEIGHT), 1));
+
+            LinearLayout.LayoutParams circle = new LinearLayout.LayoutParams(dp(activity, HEIGHT), dp(activity, HEIGHT));
+            circle.setMarginStart(dp(activity, GAP));
+            addView(clipboardButton(), circle);
+        }
+
+        private View clipboardButton() {
+            FrameLayout button = new FrameLayout(activity);
+            button.setBackground(new GlassDrawable(activity));
+            button.setForeground(press(activity));
+            button.setFocusable(true);
+            button.setClickable(true);
+            button.setDefaultFocusHighlightEnabled(false);
+            String label = activity.getString(R.string.send_clipboard);
+            button.setContentDescription(label);
+            button.setTooltipText(label);
+            button.setAccessibilityDelegate(buttonRole(false));
+            button.setOnClickListener(v -> QuickClipboard.preview(activity));
+            ImageView image = new ImageView(activity);
+            image.setImageDrawable(icon(activity, R.drawable.clipboard_send, activity.appearance.accent));
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            button.addView(image, new FrameLayout.LayoutParams(dp(activity, ICON), dp(activity, ICON), Gravity.CENTER));
+            return button;
+        }
+
+        private static Drawable press(MainActivity activity) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setColor(0xffffffff);
+            mask.setCornerRadius(dp(activity, HEIGHT / 2));
+            int ink = activity.appearance.ink;
+            return new RippleDrawable(ColorStateList.valueOf(ink & 0x00ffffff | 0x1f000000), null, mask);
+        }
+
+        private static View.AccessibilityDelegate buttonRole(boolean selectable) {
+            return new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Button.class.getName());
+                    if (selectable) info.setSelected(host.isSelected());
+                }
+            };
         }
 
         void reserveSpace(LinearLayout content) {
@@ -277,7 +327,7 @@ final class PeerScreen {
         private void updateContentSpace() {
             if (scrollContent == null || getHeight() == 0) return;
             scrollContent.setPadding(scrollContent.getPaddingLeft(), scrollContent.getPaddingTop(),
-                    scrollContent.getPaddingRight(), getHeight() + dp(activity, 36));
+                    scrollContent.getPaddingRight(), getHeight() + dp(activity, LIFT + 16));
         }
 
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
@@ -285,54 +335,33 @@ final class PeerScreen {
             updateContentSpace();
         }
 
-        private void addTab(int index, int iconId) {
+        private void addTab(int index) {
             String destination = destinations[index];
-            String title = activity.getString(screenTitle(destination));
-            LinearLayout tab = column(activity);
-            tab.setMinimumHeight(dp(activity, 56));
-            tab.setPadding(dp(activity, 3), dp(activity, 4), dp(activity, 3), dp(activity, 4));
-            tab.setGravity(Gravity.CENTER);
-            tab.setDefaultFocusHighlightEnabled(false);
+            FrameLayout tab = new FrameLayout(activity);
+            tab.setForeground(press(activity));
             tab.setFocusable(true);
-            tab.setContentDescription(index == 0 ? activity.getString(R.string.home) : title);
+            tab.setClickable(true);
+            tab.setDefaultFocusHighlightEnabled(false);
+            tab.setContentDescription(index == 0 ? activity.getString(R.string.home) : activity.getString(screenTitle(destination)));
             tab.setTooltipText(tab.getContentDescription());
-            tab.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-                @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-                    super.onInitializeAccessibilityNodeInfo(host, info);
-                    info.setClassName(Button.class.getName());
-                    info.setSelected(host.isSelected());
-                }
-            });
+            tab.setAccessibilityDelegate(buttonRole(true));
             tab.setOnClickListener(v -> { if (selected != index) activity.showPeerScreen(destination); });
-            strip.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
-            tabs[index] = tab;
-
             ImageView image = new ImageView(activity);
-            image.setImageDrawable(icon(activity, iconId, activity.appearance.muted));
-            image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            FrameLayout indicator = new FrameLayout(activity);
-            indicator.setDuplicateParentStateEnabled(true);
-            image.setDuplicateParentStateEnabled(true);
-            indicator.addView(image, new FrameLayout.LayoutParams(dp(activity, 24), dp(activity, 24), Gravity.CENTER));
-            tab.addView(indicator, new LinearLayout.LayoutParams(dp(activity, 62), dp(activity, 44)));
-            indicators[index] = indicator;
+            tab.addView(image, new FrameLayout.LayoutParams(dp(activity, ICON), dp(activity, ICON), Gravity.CENTER));
+            pill.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
+            tabs[index] = tab;
             icons[index] = image;
-
-
         }
 
         void select(String destination) {
+            AppAppearance colors = activity.appearance;
             for (int i = 0; i < destinations.length; i++) {
                 boolean active = destinations[i].equals(destination);
                 if (active) selected = i;
                 tabs[i].setSelected(active);
-                AppAppearance colors = activity.appearance;
-                indicators[i].setBackground(active ? NativeUi.surface(colors.dark ? 0xff303439 : 0xffe5e8eb,
-                        0, dp(activity, 22)) : null);
-                icons[i].setImageTintList(new ColorStateList(new int[][]{
-                        {android.R.attr.state_pressed}, {android.R.attr.state_focused}, {}
-                }, new int[]{colors.accent, colors.accent, active ? colors.ink : colors.muted}));
+                icons[i].setImageDrawable(icon(activity, active ? solid[i] : outline[i], active ? colors.ink : colors.muted));
             }
         }
     }
