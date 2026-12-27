@@ -1,0 +1,277 @@
+"""The private-server worker the app carries: bundle rules and offline local install.
+
+Installs run real worker processes in temporary homes, signed with a throwaway key.
+No server is reachable; the install must never fetch.
+"""
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+SOURCE = Path(__file__).resolve().parents[1]
+WORKER = SOURCE / 'worker'
+sys.path.insert(0, str(SOURCE))
+from tools.build_agent_release import build, bundle_bytes  # noqa: E402
+from tools.generate_release_key import public_json  # noqa: E402
+
+OFFLINE = 'http://127.0.0.1:9'
+
+
+def version_of(path, name):
+    match = re.search(r'^' + name + r' = (\d+)$', Path(path).read_text(), re.M)
+    return int(match[1])
+
+
+class WorkerSourceTest(unittest.TestCase):
+    def test_agent_and_manager_versions_move_together(self):
+        agent = version_of(WORKER / 'device_agent.py', 'AGENT_VERSION')
+        self.assertEqual(agent, version_of(WORKER / 'device_manager.py', 'MANAGED_VERSION'))
+        self.assertGreaterEqual(agent, 32, 'devices already run 31 and skip equal versions')
+
+    def test_bundle_is_reproducible_and_complete(self):
+        key = WORKER / 'release_key.json'
+        _, first = bundle_bytes(key, WORKER)
+        _, second = bundle_bytes(key, WORKER)
+        self.assertEqual(first, second)
+        with zipfile.ZipFile(io.BytesIO(first)) as bundle:
+            self.assertEqual(sorted(bundle.namelist()), sorted(
+                ['__main__.py', 'bridge_client.py', 'cloud.py', 'device_agent.py', 'device_manager.py',
+                 'local_trash.py', 'release_key.json', 'reporter.py', 'resource_report.py']))
+            self.assertEqual(json.loads(bundle.read('release_key.json')), json.loads(key.read_bytes()))
+
+    def test_public_key_only(self):
+        key = json.loads((WORKER / 'release_key.json').read_bytes())
+        self.assertEqual(set(key), {'algorithm', 'e', 'n'})
+        self.assertEqual(int(key['n'], 16).bit_length(), 3072)
+
+    def test_no_deployment_addresses_and_strict_host_keys(self):
+        for path in WORKER.glob('*.py'):
+            text = path.read_text()
+            for address in re.findall(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', text):
+                self.assertIn(address, ('127.0.0.1', '0.0.0.0'), f'{path.name} names {address}')
+            self.assertNotRegex(text, r'/home/|/root/|ed25519', path.name)
+        for name in ('device_agent.py', 'bridge_client.py'):
+            self.assertIn('parser.add_argument("--host", required=True)', (WORKER / name).read_text())
+        self.assertIn('"StrictHostKeyChecking=yes"', (WORKER / 'bridge_client.py').read_text())
+
+
+class LocalInstallTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keys = tempfile.TemporaryDirectory(prefix='syncslop-worker-keys-')
+        root = Path(cls.keys.name)
+        cls.private = root / 'signing.pem'
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048',
+                        '-out', str(cls.private)], check=True, capture_output=True)
+        cls.key = public_json(cls.private)
+        cls.public = root / 'public.json'
+        cls.public.write_text(json.dumps(cls.key))
+        cls.releases = {}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.keys.cleanup()
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='syncslop-worker-home-')
+        self.home = Path(self.temporary.name)
+        self.managers = []
+        code = (WORKER / 'device_manager.py').read_text()
+        self.module = {'__name__': 'syncslop_test_manager', 'SYNCSLOP_RELEASE_KEY': self.key,
+                       'SYNCSLOP_MANAGER_SOURCE': code}
+        exec(compile(code, 'device_manager.py', 'exec'), self.module)
+
+    def tearDown(self):
+        for manager in self.managers:
+            try:
+                manager.stop()
+            except Exception:
+                pass
+        for manager in self.managers:
+            child = getattr(manager, 'supervisor_process', None)
+            if child is not None:
+                child.wait(timeout=20)
+        self.temporary.cleanup()
+
+    @classmethod
+    def release(cls, version, broken=False, private=None):
+        """A signed bundle of worker/ at another version, as the app or server would carry it."""
+        label = (version, broken, private)
+        if label not in cls.releases:
+            source = Path(tempfile.mkdtemp(prefix='syncslop-worker-src-', dir=cls.keys.name))
+            for path in WORKER.iterdir():
+                if path.is_file():
+                    shutil.copy2(path, source / path.name)
+            agent = (source / 'device_agent.py').read_text()
+            agent = re.sub(r'^AGENT_VERSION = \d+$', f'AGENT_VERSION = {version}', agent, flags=re.M)
+            if broken:
+                agent = agent.replace(f'AGENT_VERSION = {version}\n',
+                                      f'AGENT_VERSION = {version}\nraise SystemExit(3)\n', 1)
+            (source / 'device_agent.py').write_text(agent)
+            manager = (source / 'device_manager.py').read_text()
+            (source / 'device_manager.py').write_text(
+                re.sub(r'^MANAGED_VERSION = \d+$', f'MANAGED_VERSION = {version}', manager, flags=re.M))
+            output = source / 'out' / 'syncslop-agent.zip'
+            if private is None:
+                build(output, cls.private, cls.public, 0, source)
+            else:
+                # Signed by someone else, but the bundle still names our key.
+                _, data = bundle_bytes(cls.public, source)
+                output.parent.mkdir(parents=True)
+                output.write_bytes(data)
+                metadata = json.loads(json.dumps(cls.signed_by(private, data, version)))
+                output.with_suffix('.json').write_text(json.dumps(metadata))
+            cls.releases[label] = (json.loads(output.with_suffix('.json').read_text()), output.read_bytes())
+        metadata, data = cls.releases[label]
+        return json.loads(json.dumps(metadata)), data
+
+    @staticmethod
+    def signed_by(private, data, version):
+        import base64
+        release = {'version': 1, 'package': 'syncslop-agent', 'agent_version': version,
+                   'download_path': '/download/agent.zip', 'bytes': len(data),
+                   'sha256': hashlib.sha256(data).hexdigest(), 'created_at': 0}
+        message = json.dumps(release, sort_keys=True, separators=(',', ':')).encode()
+        signature = subprocess.check_output(['openssl', 'dgst', '-sha256', '-sign', str(private)], input=message)
+        return {'release': release, 'signature': base64.b64encode(signature).decode()}
+
+    def manager(self):
+        manager = self.module['DeviceManager']('phone', OFFLINE, self.home)
+        self.managers.append(manager)
+        return manager
+
+    def installed(self, version=31, running=True, desired=None):
+        """A phone with a managed worker at an older version, its folders, config and pairing key."""
+        metadata, data = self.release(version)
+        target = self.home / '.local/share/syncslop/agent/releases' / f"{version}-{metadata['release']['sha256'][:16]}"
+        target.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+            bundle.extractall(target)
+        folder = self.home / 'storage/documents'
+        folder.mkdir(parents=True)
+        (folder / 'keep.txt').write_text('untouched during update')
+        config = self.home / '.config/syncslop-agent/config.json'
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({'version': 1, 'device': 'phone', 'peer': 'laptop',
+                                      'collections': {'documents': {'root': str(folder), 'mode': 'direct',
+                                                                    'exclude': []}}}))
+        pairing = self.home / '.ssh/test-pairing-key'
+        pairing.parent.mkdir()
+        pairing.write_text('Not a real SSH key')
+        pairing.chmod(0o600)
+        state = {'bundle': str(target), 'config': str(config), 'desired': False,
+                 'argv': [sys.executable, str(target / 'device_agent.py'), '--config', str(config),
+                          '--work', str(self.home / '.local/state/bridge-agent'), '--host', '127.0.0.1',
+                          '--key', str(pairing), '--interval', '1', '--idle-interval', '5', '--allow-apply', 'run']}
+        root = self.home / '.local/state/syncslop-manager'
+        root.mkdir(parents=True, exist_ok=True)
+        (root / 'local.json').write_text(json.dumps(state))
+        manager = self.manager()
+        if running:
+            manager.start()
+            self.assertTrue(manager.probe()['running'])
+        if desired is not None:
+            manager.state['desired'] = desired
+            manager.save()
+        return manager, config.read_bytes(), folder
+
+    def install(self, metadata, data):
+        with mock.patch.dict(self.module, {'fetch': mock.Mock(side_effect=AssertionError('fetched'))}):
+            return self.module['install_local']('phone', OFFLINE, metadata, data, self.home)
+
+    def test_running_worker_is_upgraded_offline_and_keeps_everything(self):
+        manager, config, folder = self.installed(31)
+        result = self.install(*self.release(32))
+        self.assertEqual(result['result'], 'installed', result)
+        self.assertEqual((result['previous_version'], result['agent_version']), (31, 32))
+        self.assertTrue(result['running'])
+        current = self.manager()
+        self.assertEqual(current.probe()['agent_version'], 32)
+        self.assertEqual(Path(current.state['config']).read_bytes(), config)
+        self.assertEqual((folder / 'keep.txt').read_text(), 'untouched during update')
+        self.assertIn('--key', current.state['argv'])
+        self.assertEqual(current.state['argv'][current.state['argv'].index('--host') + 1], '127.0.0.1')
+        self.assertTrue(current.state['desired'])
+        self.assertIn('conflict_copy', (Path(current.state['bundle']) / 'device_agent.py').read_text())
+
+    def test_paused_worker_stays_paused(self):
+        self.installed(31, running=False, desired=False)
+        result = self.install(*self.release(32))
+        self.assertEqual(result['result'], 'installed', result)
+        self.assertFalse(result['running'])
+        self.assertFalse(result['desired'])
+        self.assertEqual(self.manager().probe()['agent_version'], 32)
+
+    def test_worker_that_should_run_but_is_down_is_started(self):
+        self.installed(31, running=False, desired=True)
+        result = self.install(*self.release(32))
+        self.assertEqual(result['result'], 'installed', result)
+        self.assertTrue(result['running'])
+        self.assertTrue(result['desired'])
+
+    def test_equal_or_newer_worker_is_left_alone(self):
+        manager, config, _ = self.installed(33)
+        before = json.loads((self.home / '.local/state/syncslop-manager/local.json').read_bytes())
+        for version in (32, 33):
+            result = self.install(*self.release(version))
+            self.assertEqual(result['result'], 'current', result)
+            self.assertEqual(result['agent_version'], 33)
+        self.assertEqual(json.loads((self.home / '.local/state/syncslop-manager/local.json').read_bytes()), before)
+        self.assertTrue(self.manager().probe()['running'])
+
+    def test_tampered_or_foreign_bundle_is_refused_before_anything_stops(self):
+        manager, config, _ = self.installed(31)
+        pid = manager.running()
+        metadata, data = self.release(32)
+        tampered = bytearray(data)
+        tampered[len(tampered) // 2] ^= 1
+        with self.assertRaisesRegex(ValueError, 'hash differs'):
+            self.install(metadata, bytes(tampered))
+        other = Path(self.keys.name) / 'other.pem'
+        if not other.exists():
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048',
+                            '-out', str(other)], check=True, capture_output=True)
+        with self.assertRaisesRegex(ValueError, 'signature differs'):
+            self.install(*self.release(32, private=other))
+        current = self.manager()
+        self.assertEqual(current.running(), pid)
+        self.assertEqual(current.probe()['agent_version'], 31)
+        self.assertEqual(Path(current.state['config']).read_bytes(), config)
+
+    def test_failed_start_restores_the_previous_worker(self):
+        manager, config, folder = self.installed(31)
+        with self.assertRaises(ValueError):
+            self.install(*self.release(34, broken=True))
+        current = self.manager()
+        report = current.probe()
+        self.assertEqual(report['agent_version'], 31)
+        self.assertTrue(report['running'], report)
+        self.assertTrue(current.state['desired'])
+        self.assertEqual(Path(current.state['config']).read_bytes(), config)
+        self.assertEqual((folder / 'keep.txt').read_text(), 'untouched during update')
+
+    def test_no_managed_worker_means_nothing_is_installed(self):
+        result = self.install(*self.release(32))
+        self.assertEqual(result, {'result': 'absent'})
+        self.assertFalse((self.home / '.local/share/syncslop/agent').exists())
+
+    def test_another_operation_holding_the_lock_is_reported(self):
+        self.installed(31, running=False)
+        with open(self.home / '.local/state/syncslop-manager/manager.lock', 'a+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.install(*self.release(32)), {'result': 'busy'})
+        self.assertEqual(self.manager().probe()['agent_version'], 31)
+
+
+if __name__ == '__main__':
+    unittest.main()

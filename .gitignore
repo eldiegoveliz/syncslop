@@ -11,6 +11,8 @@ __pycache__/
 *.jks
 *.keystore
 release_key.json
+# Public worker verification key, pinned by the phone; never a private key.
+!worker/release_key.json
 peer_release_key.json
 .env
 .env.*
