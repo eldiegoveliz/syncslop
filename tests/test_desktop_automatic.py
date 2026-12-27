@@ -76,6 +76,68 @@ class DesktopUpdate(unittest.TestCase):
                 if (root / 'activation.json').exists():
                     subprocess.run([*launch, 'stop'], env=env, timeout=40, capture_output=True)
 
+    def test_signed_kit_repairs_an_install_replaced_by_an_unsigned_one(self):
+        with tempfile.TemporaryDirectory(prefix='desktop-repair-') as folder:
+            base = Path(folder)
+            key, public = keypair(base)
+            (base / 'other').mkdir()
+            other = keypair(base / 'other')
+            kits = {}
+            for name, version, (private, trusted) in (('old', 10, (key, public)), ('first', 11, (key, public)),
+                                                      ('repair', 12, (key, public)), ('foreign', 13, other)):
+                out = base / name
+                out.mkdir(exist_ok=True)
+                installer.build_bundle(SOURCE, out / 'syncslop-peer.zip', private, trusted, version,
+                                       bundle_url='https://example.org/syncslop-peer.zip')
+                kit, = build(SOURCE, out, str(version), platform='arch-linux', update_key=trusted)
+                with tarfile.open(out / kit['filename']) as archive:
+                    archive.extractall(out, filter='data')
+                kits[name] = out / 'Syncslop Desktop'
+            env = dict(os.environ, HOME=folder, XDG_DATA_HOME=str(base / 'data'), XDG_CONFIG_HOME=str(base / 'config'))
+            root = base / 'data/syncslop-desktop'
+
+            def install(name):
+                return subprocess.run([str(kits[name] / 'Install Syncslop.sh'), '--no-window'],
+                                      env=env, capture_output=True, text=True, timeout=90)
+            try:
+                self.assertEqual(install('first').returncode, 0)
+                config = root / 'state/config.json'
+                before = json.loads(config.read_text())
+                user = Path(before['collections'][0]['root']) / 'file.txt'
+                user.write_text('preserve')
+                # Earlier unsigned kits activated themselves over a signed install.
+                unsigned = base / 'unsigned'
+                shutil.copytree(kits['first'] / 'app', unsigned, ignore=shutil.ignore_patterns('update'))
+                with (unsigned / 'peer_dashboard.css').open('a') as style:
+                    style.write('\n')
+                native = installer._windows_launcher(root)
+                native.activate(root, native.install_source(root, unsigned, Path(sys.executable), config))
+                with self.assertRaises(installer.InstallError):
+                    installer._windows_manifest(root)
+                with (root / 'peer_installer.py').open('a') as dispatcher:
+                    dispatcher.write('# An older release wrote this dispatcher.\n')
+                pinned = (root / 'peer-updates.json').read_bytes()
+                for name in ('old', 'foreign'):
+                    self.assertNotEqual(install(name).returncode, 0)
+                    self.assertEqual((root / 'peer-updates.json').read_bytes(), pinned)
+
+                result = install('repair')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                manifest = installer._windows_manifest(root)
+                self.assertEqual((manifest['highest_version'], manifest['release_version']), (12, 12))
+                self.assertEqual(manifest['trusted_key'], installer._key(public))
+                self.assertEqual((root / 'peer_installer.py').read_bytes(), (SOURCE / 'peer_installer.py').read_bytes())
+                after = json.loads(config.read_text())
+                self.assertEqual([after[k] for k in ('device_id', 'collections')],
+                                 [before[k] for k in ('device_id', 'collections')])
+                self.assertEqual(user.read_text(), 'preserve')
+                self.assertTrue(installer._windows_control(root, 'status')['engine_ready'])
+                self.assertEqual(install('repair').returncode, 0)  # Running it again is harmless.
+            finally:
+                if (root / 'activation.json').exists():
+                    subprocess.run([sys.executable, str(root / 'peer_desktop.py'), '--install-dir', str(root), 'stop'],
+                                   env=env, timeout=40, capture_output=True)
+
     def test_failed_release_is_not_installed_again_automatically(self):
         with tempfile.TemporaryDirectory(prefix='desktop-loop-') as folder:
             base = Path(folder)

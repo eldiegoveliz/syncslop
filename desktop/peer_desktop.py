@@ -112,11 +112,16 @@ def install(root, source, *, data_dir=None, hidden_data=False, autostart=False, 
         if existing:
             if not updates.is_dir():
                 raise ValueError('A signed installation requires a signed desktop kit')
-            saved = installer._windows_manifest(root)
+            if installer.recover_windows(root)['busy']:
+                raise ValueError('An update is in progress. Try again when it finishes')
+            saved = installer._read(root / 'peer-updates.json', installer.MAX_FILE)
             if saved['trusted_key'] != installer._key(key):
                 raise ValueError('Desktop kit signing identity differs')
             if release['version'] < saved['highest_version']:
                 raise ValueError('An older kit cannot replace an updated desktop')
+            # Unsigned kits could activate themselves over a signed install,
+            # which stops its updates. This verified kit takes over again.
+            existing = native._read_manifest(root)['version'] == saved['active_native_version']
         for name in ('peer_desktop.py', 'peer_platform.py', 'peer_windows_launcher.py', 'peer_windows_vendor.py'):
             atomic_copy(source / name, root / name)
         icon = source / 'syncslop.svg'

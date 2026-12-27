@@ -1075,15 +1075,23 @@ def adopt_windows(state_dir, trusted_public_key, *, reviewed_source=False, bundl
     with _lock(state):
         sidecar = state / 'peer-updates.json'
         if sidecar.exists():
-            if _read(sidecar, MAX_FILE)['trusted_key'] != key:
+            saved = _read(sidecar, MAX_FILE)
+            if saved['trusted_key'] != key:
                 raise InstallError('Windows release trust cannot be replaced')
         else:
+            saved = None
+        # A verified bundle may also take over an activation made outside the
+        # signed updater. The trust pin and version floor stay in force.
+        repair = saved is not None and bool(bundle_path)
+        if saved is None or repair:
             app = _plain(active['app'])
             version = 0
             if bool(bundle_path) != bool(metadata_path):
                 raise InstallError('Initial signed Windows adoption requires both bundle and metadata')
             if bundle_path:
                 release = verify_metadata(metadata_path, key)
+                if repair and release['version'] < saved['highest_version']:
+                    raise InstallError('Windows release cannot be downgraded')
                 data = _bundle(bundle_path, release, key)
                 for name, content in data.items():
                     if name in ('peer_release_key.json', 'install-peer.sh'):
@@ -1096,9 +1104,10 @@ def adopt_windows(state_dir, trusted_public_key, *, reviewed_source=False, bundl
             _json(sidecar, {'format': 1, 'package': PACKAGE, 'trusted_key': key,
                 'highest_version': version, 'release_version': version,
                 'vendor': vendor, 'bootstrap_sha256': hashlib.sha256(bootstrap).hexdigest(),
-                'active_native_version': active['version'], 'release_versions': {active['version']: version}})
+                'active_native_version': active['version'],
+                'release_versions': {**(saved or {}).get('release_versions', {}), active['version']: version}})
         launcher = state / 'peer_installer.py'
-        if launcher.exists() and launcher.read_bytes() != Path(__file__).read_bytes():
+        if not repair and launcher.exists() and launcher.read_bytes() != Path(__file__).read_bytes():
             raise InstallError('Windows already has another stable updater dispatcher')
         _write(launcher, Path(__file__).read_bytes())
         config = _read(active['config'])
