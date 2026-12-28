@@ -2,11 +2,11 @@
   "release": {
     "version": 1,
     "package": "syncslop-agent",
-    "agent_version": 33,
+    "agent_version": 34,
     "download_path": "/download/agent.zip",
-    "bytes": 66491,
-    "sha256": "4c1e8fd319ae83fca83aa4a767ebc41ff08a0bf66b3f3f466f4d127aad4a3b6d",
+    "bytes": 66760,
+    "sha256": "f6444e8651904df09cf1c72b1468f2416c23fde9a7733856aebd796df668cef9",
     "created_at": 0
   },
-  "signature": "ODaAKYe7Y6d1LHlAf2mjZGth7pZwKL/CVfpuSnL6P3sqs0ttU+RKN857xrENkmqoDnBKa1ChESj0mlPiJY/f45AQW0yV5kpgWVzeecJgcNYw+5xnV17ZFnR6FJeBT2V7/mvAn+bEyebc736DNkJpQOY2qWu26nblHm9XtucWcfAKl2lFDG3BZWc2/QPkAcnKXFg8pV749FNcRAocwvY2lTGooGqFfE4Lw/Dv1XIKFbmz0KzHKRf/1psGK9qWkLGLrYqlqNeanF87AhqovrNs7fIMAdUxvBCg982llXVEyTTk1V3uQXmwfUQj102I0/o/CxV+GCvVydKwCoQr/JDh6ZVLfAvf2/MlA2U8T9/BXRylS+Msje84CPaN2hsPeod9ribAjn/NmUOJCttOonGfBn8f6FiA1sMTQzxwm6uv4YzHx30HAewjMDcUVscoaW7ibnVELlSsirAF4YjaWhql3kC1RZvQkGR60tW5vQp+BlosEYsZZNIK5drJTIXlOoAD"
+  "signature": "Wy+SoKNRa0jMG7noCax/RKpHNYiKGgzeJurR3KoBJq33/jMz+5sY5JuBomone4vu2Ei50xbD5OZbpvDGabitvX4szcYfEcUxxIdzgGFLTJfMrmw7bLV681z1Ucggk3fGb2qlM0phbD1HHbmlxNkN0wwxxN30C5dlXlnxzJl03q93edUlq1sFYemqcB4pTUzj15E/wZx/Fz+orNsAH413RB7VXiL6BQGG3hO1Ufcv2HbY+OHRk+qEemsjnK+O0F947npg4kVZmEvsVObX9isLWcwIBOgTQaavJH4GVVUxZrsyHMz3bsuvAr0mU56dHAEAKh/9ZL4VOvSRMqzevbUhI7Qn40C4agMxKqYe3ytsST4qfay8qE7Mp25K3vUfgwGuNI58uyAew3vX4TG6KGNF+RLkD+Bup7giiX8QnzatuCVzLw94Q3sA26Li5mu/x5m/6/G5uz2GRqu7xT25XmtWDHvsgmJ1bVTE0gGLsj3WytYlkwITJjpmbqP0VcG+44fm"
 }
