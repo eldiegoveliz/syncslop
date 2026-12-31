@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import subprocess
 import tempfile
+import time
 import sys
 import unittest
 
@@ -106,6 +107,45 @@ class ReviewChecks(unittest.TestCase):
             except PeerError:
                 pass
             self.assertTrue(b.status()['conflict_count'], 'Conflict vanished before the new edit was reviewed')
+
+    def choose_version(self, winner):
+        """Same name, different bytes: b picks one version by its content, whichever is newer."""
+        with laboratory() as lab:
+            for device in 'ab':
+                lab.write(device, 'doc', f'written on {device}'.encode())
+                lab.scan(device)
+            for device in 'ab':
+                lab.start(device)
+            lab.sync('a', 'b')
+            lab.sync('b', 'a')
+            b = lab.engines['b']
+            conflict, = b.list_conflicts()
+            versions = {v['origin']: v for v in conflict['versions']}
+            self.assertEqual({k: v['here'] for k, v in versions.items()}, {'a': False, 'b': True})
+            self.assertTrue(all(abs(v['saved_at'] - time.time()) < 600 for v in versions.values()))
+            with self.assertRaisesRegex(PeerError, 'versions changed'):
+                b.resolve_conflict('shared', 'doc', versions[winner]['id'], expected_versions=[versions['a']['id']])
+            self.assertEqual(lab.file('b', 'doc').read_bytes(), b'written on b')
+
+            b.resolve_conflict('shared', 'doc', versions[winner]['id'],
+                               expected_versions=[v['id'] for v in conflict['versions']])
+            lab.sync('b', 'a')
+            lab.engines['a'].apply_pending()
+            loser = 'a' if winner == 'b' else 'b'
+            for device in 'ab':
+                engine = lab.engines[device]
+                self.assertEqual(lab.file(device, 'doc').read_bytes(), f'written on {winner}'.encode())
+                self.assertEqual(engine.status()['conflict_count'], 0)
+                self.assertEqual(len(engine.store.trash_records()), int(device == loser))
+            record, = lab.engines[loser].store.trash_records()
+            lab.engines[loser].restore_trash(record['id'], 'doc from trash')
+            self.assertEqual(lab.file(loser, 'doc from trash').read_bytes(), f'written on {loser}'.encode())
+
+    def test_choosing_the_other_devices_content(self):
+        self.choose_version('a')
+
+    def test_choosing_this_devices_content(self):
+        self.choose_version('b')
 
 
 if __name__ == '__main__':

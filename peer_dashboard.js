@@ -359,7 +359,8 @@ async function reviewVersions(collection,operation='list',args={}){
     versionBox.lastChild.remove();
     if(operation==='resolve'){
       if(!data.resolved)throw Error('No confirmation received.');
-      versionBox.append(node('p','Choice saved for '+data.path+'. Check both devices after sync.'),back);
+      versionBox.append(node('p',data.copy?'The '+data.original+' version will be used for '+data.path+'. The '+data.copy.device+' version is saved as '+data.copy.path+'.'
+        :'Choice saved for '+data.path+'. Check both devices after sync.'),back);
       lastPoll=0;
       return;
     }
@@ -379,25 +380,27 @@ async function reviewVersions(collection,operation='list',args={}){
       return;
     }
     versionBox.append(node('h3',data.path,'path'));
-    for(const side of ['laptop','phone']){
-      const file=data[side];
-      versionBox.append(row(side==='phone'?'Phone':'Laptop',file.kind==='file'?
-        bytes(file.size)+' · '+new Date(file.modified_at*1000).toLocaleString()+' · '+file.sha256.slice(0,12):file.kind||'Missing'));
+    const both=data.current&&data.resolvable&&!data.git_repository&&data.action==='both';
+    if(both)versionBox.append(node('p','Choose the version to use on both devices. The other one is saved beside it as a copy.'));
+    const sides=['laptop','phone'],newest=data.laptop.modified_at===data.phone.modified_at?null:Math.max(...sides.map(side=>data[side].modified_at||0));
+    for(const side of sides){
+      const file=data[side],other=side==='phone'?'laptop':'phone';
+      const entry=row(side==='phone'?'Phone':'Laptop',file.kind==='file'?
+        bytes(file.size)+' · changed '+new Date(file.modified_at*1000).toLocaleString()+(file.modified_at===newest?' · Newer':''):file.kind||'Missing');
+      versionBox.append(entry);
+      if(both)choice('Use the '+side+' version',side,'Both devices will have the '+side+' version. The '+other+' version is saved first as:\n'+
+        data.copy_names[other],entry);
     }
-    function choice(label,original=null){
-      versionBox.append(button(label,()=>{
-        if(!confirm(label+'?\n'+data.path+'\n'+(data.action==='remove_lock'?'Only continue if the document is closed on both devices.':'This change will sync to both devices.')))return;
+    function choice(label,original=null,detail='This change will sync to both devices.',root=versionBox){
+      root.append(button(label,()=>{
+        if(!confirm(label+'?\n'+data.path+'\n\n'+detail))return;
         return reviewVersions(collection,'resolve',{id:data.id,keep:data.action,original,
           expected:{laptop:data.laptop.sha256,phone:data.phone.sha256}});
       }));
     }
     if(!data.current||!data.resolvable||data.git_repository)versionBox.append(node('p','These versions cannot be changed here. Refresh after the next sync.'));
-    else if(data.action==='both'){
-      versionBox.append(node('p','Both versions will be kept. The other version gets a new filename.'));
-      choice('Keep phone at original name','phone');
-      choice('Keep laptop at original name','laptop');
-    }else if(data.action==='restore')choice('Restore the missing copy');
-    else if(data.action==='remove_lock')choice('Remove leftover lock');
+    else if(data.action==='restore')choice('Restore the missing copy');
+    else if(data.action==='remove_lock')choice('Remove leftover lock',null,'Only continue if the document is closed on both devices.');
     versionBox.append(back);
   }catch(error){
     if(request!==versionRequest)return;
@@ -589,10 +592,49 @@ function recoveryPager(key,total){
   controls.replaceChildren(prev,node('span',offset>=total?'No more items':`${offset+1}–${Math.min(offset+100,total)} of ${total}`),next);
 }
 
+// Choosing between versions decides what a file contains, so it also speaks Spanish.
+const spanish=/^es\b/i.test(navigator.language||'');
+const versionText={
+  title:['Choose a version','Elige una versión'],
+  noConflicts:['No conflicting files.','No hay archivos con versiones distintas.'],
+  thisDevice:['This device','Este dispositivo'],
+  help:['Different content on each device. Choose which one to use everywhere.','El contenido es distinto en cada dispositivo. Elige cuál usar en todos.'],
+  deleted:['Deleted there','Eliminado ahí'],folder:['Folder','Carpeta'],
+  saved:['saved here ','guardado aquí el '],
+  here:['the file on this device now','es el archivo que está ahora en este dispositivo'],
+  use:['Use this version','Usar esta versión'],
+  remove:['Delete the file','Eliminar el archivo'],
+  confirmUse:['Use this version on every device sharing the folder?','¿Usar esta versión en todos los dispositivos que comparten la carpeta?'],
+  confirmRemove:['Delete this file on every device sharing the folder?','¿Eliminar este archivo en todos los dispositivos que comparten la carpeta?'],
+  trash:['A file it replaces goes to the trash of the device that has it and can be restored for 30 days.','El archivo reemplazado va a la papelera del dispositivo que lo tiene y se puede restaurar durante 30 días.'],
+  chosen:['Version chosen. It will reach your other devices when they sync.','Versión elegida. Llegará a tus otros dispositivos cuando se sincronicen.'],
+};
+function say(key){return versionText[key][spanish?1:0];}
+function conflictChoice(conflict,status){
+  const item=node('div',undefined,'conflict');
+  if(spanish)item.lang='es';
+  item.append(node('div',conflict.collection+'/'+conflict.path,'path'),node('p',say('help')));
+  for(const version of conflict.versions){
+    const removed=version.kind==='deleted',name=version.origin===status.device_id?say('thisDevice'):peerName(version.origin,status);
+    const detail=[removed?say('deleted'):version.kind==='directory'?say('folder'):bytes(version.size)];
+    if(!removed&&version.saved_at)detail.push(say('saved')+new Date(version.saved_at*1000).toLocaleString());
+    if(version.here&&!removed)detail.push(say('here'));
+    const entry=row(name,detail.join(' · ')),use=button(say(removed?'remove':'use'),async b=>{
+      if(!confirm([say(removed?'confirmRemove':'confirmUse'),conflict.collection+'/'+conflict.path,name+' · '+detail.join(' · '),say('trash')].join('\n\n')))return;
+      await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:version.id,
+        expected_versions:conflict.versions.map(value=>value.id)},b);
+      notice(say('chosen'));await refresh();
+    });
+    use.setAttribute('aria-label',use.textContent+' · '+name+' · '+conflict.path);
+    entry.append(use);item.append(entry);
+  }
+  return item;
+}
 function renderRecovery(status){
   serverState(status);
   recoveryPager('holds',status.held_deletion_count||0);
   recoveryPager('conflicts',status.conflict_count||0);
+  $('#conflicts-title').textContent=say('title');
   const approvals=$('#deletion-approvals');
   if(recoveryChanged(approvals,(status.held_deletions||[]).map(batch=>batch.id))){
     const opened=new Set([...approvals.querySelectorAll('details[open]')].map(detail=>detail.dataset.id));
@@ -606,17 +648,8 @@ function renderRecovery(status){
   }
   const conflicts=$('#conflicts');
   if(recoveryChanged(conflicts,[status.device_id,status.conflicts||[]])){
-    const selections=new Map([...conflicts.querySelectorAll('select')].map(select=>[select.dataset.key,select.value]));
-    if(!(status.conflicts||[]).length)empty(conflicts,'No conflicting files.');else{
-      conflicts.replaceChildren();for(const conflict of status.conflicts){
-        const item=row(conflict.collection+'/'+conflict.path,'All versions are preserved until you choose.'),controls=node('div',undefined,'actions'),select=node('select');
-        select.dataset.key=JSON.stringify([conflict.collection,conflict.path]);select.setAttribute('aria-label','Version to keep for '+conflict.path);
-        const placeholder=node('option','Choose a version…');placeholder.value='';select.append(placeholder);
-        for(const version of conflict.versions){const option=node('option',`${version.kind==='deleted'?'Deletion':bytes(version.size)} · ${peerName(version.origin,status)}`);option.value=version.id;select.append(option);}
-        select.value=conflict.versions.some(version=>version.id===selections.get(select.dataset.key))?selections.get(select.dataset.key):'';
-        const keep=button('Keep selected',async b=>{if(!select.value)return;if(!confirm('Keep '+select.selectedOptions[0].textContent+' for '+conflict.collection+'/'+conflict.path+'? This choice will sync to devices sharing the folder.'))return;await action('conflict.resolve',{collection:conflict.collection,path:conflict.path,version_id:select.value,expected_versions:conflict.versions.map(version=>version.id)},b);await refresh();});
-        keep.disabled=!select.value;select.addEventListener('change',()=>{keep.disabled=!select.value;});controls.append(select,keep);item.append(controls);conflicts.append(item);
-      }
+    if(!(status.conflicts||[]).length)empty(conflicts,say('noConflicts'));else{
+      conflicts.replaceChildren();for(const conflict of status.conflicts)conflicts.append(conflictChoice(conflict,status));
     }
   }
   const trash=$('#trash');

@@ -115,17 +115,14 @@ async function check(browser, width) {
 
     await scenario('recovery');
     await page.locator('#sync-next').click();
-    const choices = page.locator('#conflicts select');
-    assert.equal(await page.getByRole('button', {name: 'Keep selected', exact: true}).isDisabled(), true);
-    await choices.selectOption('laptop-version');
+    const conflict = page.locator('#conflicts .conflict').first();
+    const laptop = conflict.locator('.row').filter({hasText: '200 B'});
+    assert.match(await laptop.innerText(), /saved here/);
+    assert.doesNotMatch(await laptop.innerText(), /on this device now/);
+    assert.match(await conflict.locator('.row').filter({hasText: '100 B'}).innerText(), /on this device now/);
     await page.getByText('Review exact paths', {exact: true}).click();
     await refresh();
-    assert.equal(await choices.inputValue(), 'laptop-version', 'Polling reset the selected version');
     assert.equal(await page.locator('#deletion-approvals details').evaluate(element => element.open), true);
-    // Even a new unrelated conflict preserves the existing selection.
-    fixture.status().conflicts.push({collection: 'photos', path: 'other.jpg', versions: [{id: 'another', origin: 'phone', size: 2, kind: 'file'}]});
-    await refresh();
-    assert.equal(await choices.first().inputValue(), 'laptop-version');
     await page.locator('#trash').getByRole('button', {name: 'Restore', exact: true}).click();
     await visibleText('#trash', 'Restore target already exists');
     await page.locator('#trash input[name=target]').fill('holiday-restored.jpg');
@@ -135,13 +132,28 @@ async function check(browser, width) {
     await visibleText('#notice', 'Restored holiday-restored.jpg');
     assert.deepEqual(fixture.actions.at(-1), {action: 'trash.restore', args: {id: 'trash-photo', target: 'holiday-restored.jpg'}});
     await screenshot('recovery');
-    page.once('dialog', dialog => dialog.dismiss());
-    await page.getByRole('button', {name: 'Keep selected', exact: true}).first().click();
+    let question = '';
+    page.once('dialog', dialog => {question = dialog.message(); return dialog.dismiss();});
+    await laptop.getByRole('button').click();
+    assert.match(question, /photos\/holiday\.jpg/);
+    assert.match(question, /200 B/);
+    assert.match(question, /trash/);
     assert.equal(fixture.actions.some(value => value.action === 'conflict.resolve'), false);
     page.once('dialog', dialog => dialog.accept());
-    await page.getByRole('button', {name: 'Keep selected', exact: true}).first().click();
+    await laptop.getByRole('button').click();
     await visibleText('#conflicts', 'No conflicting files');
-    assert.equal(fixture.actions.at(-1).args.version_id, 'laptop-version');
+    assert.deepEqual(fixture.actions.at(-1).args, {collection: 'photos', path: 'holiday.jpg',
+      version_id: 'laptop-version', expected_versions: ['phone-version', 'laptop-version']});
+
+    const spanish = await browser.newPage({viewport: {width, height: 900}, locale: 'es-CL'});
+    fixture.setScenario('recovery');
+    await spanish.goto(fixture.url, {waitUntil: 'networkidle'});
+    await spanish.locator('#sync-next').click();
+    await spanish.locator('#conflicts-title').getByText('Elige una versión').waitFor();
+    assert.equal(await spanish.locator('#conflicts').getByRole('button', {name: /^Usar esta versión/}).count(), 2);
+    assert.match(await spanish.locator('#conflicts').innerText(), /está ahora en este dispositivo/);
+    if (output) await spanish.screenshot({path: path.join(output, 'recovery-es-' + width + '.png'), fullPage: true});
+    await spanish.close();
 
     await scenario('missing-storage');
     await visibleText('#sync-state', 'Waiting for this device storage');

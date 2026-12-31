@@ -1,6 +1,9 @@
 """Real vault scans and the Android snapshot retain actionable local failures."""
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -164,7 +167,7 @@ class VaultScanDiagnosticTests(unittest.TestCase):
         value['engine_ready'] = False
         self.assertTrue(android_overview(value)['storage_blocked'])
 
-    def test_scan_resources_have_spanish_translations(self):
+    def test_scan_resources_have_spanish_translations_and_legacy_message_mapping(self):
         root = Path(__file__).resolve().parents[1] / 'android/res'
         english = {s.attrib['name']: ''.join(s.itertext()) for s in ET.parse(root / 'values/strings.xml').findall('string')}
         spanish = {s.attrib['name']: ''.join(s.itertext()) for s in ET.parse(root / 'values-b+es+419/strings.xml').findall('string')}
@@ -172,6 +175,63 @@ class VaultScanDiagnosticTests(unittest.TestCase):
             if key.startswith('scan_'):
                 self.assertIn(key, spanish)
                 self.assertNotEqual(english[key], spanish[key])
+        legacy = (root / 'values/legacy_statuses.xml').read_text()
+        self.assertIn('@string/scan_retrying_folder', legacy)
+        self.assertIn('@string/scan_open_error_details', legacy)
+
+    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required for real AppText localization')
+    def test_production_apptext_localizes_scan_states_and_advice_in_spanish(self):
+        root = Path(__file__).resolve().parents[1]
+        english = {s.attrib['name']: ''.join(s.itertext()) for s in ET.parse(root / 'android/res/values/strings.xml').findall('string')}
+        spanish = {s.attrib['name']: ''.join(s.itertext()) for s in ET.parse(root / 'android/res/values-b+es+419/strings.xml').findall('string')}
+        names = list(english)
+        ids = {name: index + 1 for index, name in enumerate(names)}
+        legacy = [ids[s.text.removeprefix('@string/')] for s in ET.parse(root / 'android/res/values/legacy_statuses.xml').findall('array/item')]
+        package = 'dev.syncslop.reporter'
+        files = {
+            'android/content/res/Configuration.java': 'package android.content.res; public class Configuration { public java.util.Locale locale; public void setLocale(java.util.Locale value) {locale=value;} }',
+            'android/content/res/TypedArray.java': 'package android.content.res; public class TypedArray { private final int[] ids; public TypedArray(int[] value){ids=value;} public int length(){return ids.length;} public int getResourceId(int index,int fallback){return ids[index];} public void recycle(){} }',
+            'android/content/res/Resources.java': 'package android.content.res; public class Resources { public TypedArray obtainTypedArray(int id){return new TypedArray(dev.syncslop.reporter.Fixture.LEGACY);} }',
+            'android/content/Context.java': '''package android.content; public class Context {
+                public final java.util.Locale locale; public Context(java.util.Locale value){locale=value;}
+                public String getString(int id,Object... args){String value=("es".equals(locale.getLanguage())?dev.syncslop.reporter.Fixture.ES:dev.syncslop.reporter.Fixture.EN)[id];return String.format(locale,value,args);}
+                public Context createConfigurationContext(android.content.res.Configuration config){return new Context(config.locale);}
+                public android.content.res.Resources getResources(){return new android.content.res.Resources();}}
+            ''',
+            'dev/syncslop/reporter/AppLanguage.java': 'package '+package+'; final class AppLanguage { static java.util.Locale locale(android.content.Context context){return context.locale;} }',
+            'dev/syncslop/reporter/R.java': 'package '+package+'; final class R { static final class string { '+''.join('static final int '+name+'='+str(i)+';' for name,i in ids.items())+'} static final class array { static final int legacy_statuses=1; } }',
+            'dev/syncslop/reporter/Fixture.java': 'package '+package+'; public final class Fixture { public static final String[] EN={"",'+','.join(json.dumps(english[name]) for name in names)+'}; public static final String[] ES={"",'+','.join(json.dumps(spanish.get(name, english[name])) for name in names)+'}; public static final int[] LEGACY={'+','.join(map(str,legacy))+'}; }',
+            'dev/syncslop/reporter/VerifyScanText.java': '''package dev.syncslop.reporter;
+                public final class VerifyScanText {
+                  static void equal(String expected,String actual){if(!expected.equals(actual))throw new AssertionError(expected+" != "+actual);}
+                  public static void main(String[] args){
+                    android.content.Context es=new android.content.Context(new java.util.Locale("es"));
+                    equal(es.getString(R.string.scan_retrying_folder),AppText.scanPhase(es,"retrying"));
+                    equal(es.getString(R.string.scan_allow_access),AppText.scanHint(es,"[Errno 13] Permission denied"));
+                    equal(es.getString(R.string.scan_rename_path),AppText.scanHint(es,"photos/bad:name.jpg: Path is not portable across paired devices"));
+                    equal(es.getString(R.string.scan_rename_path),AppText.scanHint(es,"Case-colliding paths require explicit renaming"));
+                    equal(es.getString(R.string.scan_wait_for_file),AppText.scanHint(es,"File changed before capture"));
+                    equal(es.getString(R.string.scan_reconnect_path),AppText.scanHint(es,"Collection root identity changed"));
+                    equal(es.getString(R.string.scan_free_space),AppText.scanHint(es,"Object exceeds configured size limit"));
+                    equal(es.getString(R.string.scan_retrying_folder),AppText.status(es,"Retrying folder scan"));
+                    equal(es.getString(R.string.scan_open_error_details),AppText.status(es,"Open a folder to see the error, affected path, and retry time."));
+                    equal("exact local OS diagnostic",AppText.status(es,"exact local OS diagnostic"));
+                  }
+                }''',
+        }
+        with tempfile.TemporaryDirectory(prefix='syncslop-scan-text-') as temporary:
+            work = Path(temporary)
+            for name, text in files.items():
+                path = work / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            shutil.copy2(root / 'android/src/dev/syncslop/reporter/AppText.java', work / 'dev/syncslop/reporter/AppText.java')
+            classes = work / 'classes'
+            classes.mkdir()
+            subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '8', '-d', str(classes),
+                            *map(str, work.rglob('*.java'))], capture_output=True, text=True, check=True, timeout=90)
+            subprocess.run(['java', '-Xmx64m', '-cp', str(classes), package+'.VerifyScanText'],
+                           capture_output=True, text=True, check=True, timeout=30)
 
 
 if __name__ == '__main__':

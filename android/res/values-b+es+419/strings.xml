@@ -648,7 +648,7 @@
     <string name="issue_short_retry">Se reintentará</string>
     <string name="issue_short_excluded">Excluido de la sincronización</string>
     <string name="issue_git">Datos de Git en %1$s</string>
-    <string name="issue_conflict_step">Usa Comparar y resolver para ver ambas versiones y conservar las dos. Si tu servidor todavía no puede hacerlo, primero guarda con otro nombre la versión que quieres en su dispositivo y luego cambia la otra.</string>
+    <string name="issue_conflict_step">Usa Comparar y resolver para ver ambas versiones y elegir cuál usar. La otra se guarda como copia. Si tu servidor todavía no puede hacerlo, primero guarda con otro nombre la versión que quieres en su dispositivo y luego cambia la otra.</string>
     <string name="issue_cause">Causa</string>
     <string name="issue_devices">Dispositivos</string>
     <string name="issue_size">Tamaño</string>
@@ -700,12 +700,17 @@
     <string name="version_detail">%1$s · modificado %2$s</string>
     <string name="version_newer">Más reciente</string>
     <string name="version_changed_since">Cambió desde que se detectó el conflicto</string>
-    <string name="keep_both_original">Conservar ambos · la versión de %1$s conserva el nombre</string>
-    <string name="keep_both_confirm">La versión de %1$s queda en:\n%2$s\n\nLa versión de %3$s primero se guarda en %3$s como:\n%4$s\n\nLuego ambos archivos se sincronizan en ambos dispositivos. No se elimina nada.</string>
+    <string name="conflict_choose">Elige la versión que quieres usar en ambos dispositivos. La otra se guarda al lado como copia, así que no se pierde nada.</string>
+    <string name="use_phone_version">Usar la versión del teléfono</string>
+    <string name="use_laptop_version">Usar la versión de la computadora</string>
+    <string name="use_phone_confirm">Ambos dispositivos tendrán la versión del teléfono (%1$s) en:\n%2$s\n\nLa versión de la computadora (%3$s) se guarda primero como:\n%4$s\n\nLa copia también se sincroniza en ambos dispositivos. Elimínala después si no la necesitas.</string>
+    <string name="use_laptop_confirm">Ambos dispositivos tendrán la versión de la computadora (%1$s) en:\n%2$s\n\nLa versión del teléfono (%3$s) se guarda primero como:\n%4$s\n\nLa copia también se sincroniza en ambos dispositivos. Elimínala después si no la necesitas.</string>
+    <string name="use_version_button">Usar esta versión</string>
+    <string name="conflict_resolved_phone">Elegiste la versión del teléfono. La versión de la computadora se guardó como:\n%1$s</string>
+    <string name="conflict_resolved_laptop">Elegiste la versión de la computadora. La versión del teléfono se guardó como:\n%1$s</string>
     <string name="restore_file">Conservar el archivo en ambos dispositivos</string>
     <string name="restore_confirm">La versión de %1$s se copia de nuevo a %2$s. No se elimina nada. Si querías eliminar el archivo, elimínalo también en %1$s.</string>
     <string name="conflict_confirm_button">Conservar</string>
-    <string name="conflict_resolved_both">Se conservaron ambas versiones. La versión de %1$s se guardó como %2$s y se sincronizará pronto en ambos dispositivos.</string>
     <string name="conflict_resolved_restore">El archivo se copiará de nuevo a %1$s en breve.</string>
     <string name="conflict_changed">Una versión cambió. Compara de nuevo antes de elegir.</string>
     <string name="conflict_server_update">Tu servidor privado necesita una actualización para resolver conflictos desde el teléfono. No se cambió nada.</string>
@@ -716,6 +721,7 @@
     <string name="conflict_back">Todos los conflictos</string>
     <string name="conflict_lock_orphan_step">Este archivo de bloqueo solo está en %1$s. Probablemente quedó de una sincronización anterior después de cerrar %2$s. Si %2$s no está abierto en %1$s, elimina el archivo de bloqueo sobrante. Irá a la papelera de %1$s.</string>
     <string name="remove_lock">Eliminar el archivo de bloqueo sobrante</string>
+    <string name="remove_lock_button">Eliminar</string>
     <string name="remove_lock_confirm">¿Eliminar el archivo de bloqueo de %1$s? Irá a la papelera de %1$s. Hazlo solo si %2$s no está abierto en %1$s. El documento no cambia.</string>
     <string name="conflict_resolved_lock">El archivo de bloqueo sobrante irá a la papelera de %1$s en breve.</string>
     <string name="conflict_queued">En cola. Se sincroniza en el próximo ciclo.</string>

@@ -1,3 +1,18 @@
+## 0.4.6.22
+
+- When a file is different on the phone and the laptop, choose which **content** to use:
+  **Use the phone version** or **Use the laptop version**. Each choice sits under that
+  version's size and date. The chosen content replaces the file on both devices.
+- The other version is never lost. It is saved first as a separate copy with its own name,
+  and that copy also syncs to both devices.
+- If either file changed since you compared them, nothing is changed and Syncslop asks you
+  to compare again.
+- In device-to-device sync, each version shows its device, size and date with its own
+  **Use this version** button, in English and Latin American Spanish. The replaced file goes
+  to that device's trash for 30 days.
+- `syncslop status` shows the last contact with each device from its transfers, even when
+  the phone does not share diagnostics.
+
 ## 0.4.6.21
 
 - Android no longer stays on **Checking your sync…** when the private server cannot be

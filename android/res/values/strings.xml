@@ -643,7 +643,7 @@
     <string name="issue_short_retry">Will retry</string>
     <string name="issue_short_excluded">Excluded from sync</string>
     <string name="issue_git">Git data in %1$s</string>
-    <string name="issue_conflict_step">Use Compare and resolve to see both versions and keep both. If your server cannot do that yet, first save the version you want under a new name on its device, then change the other.</string>
+    <string name="issue_conflict_step">Use Compare and resolve to see both versions and choose which one to use. The other is saved as a copy. If your server cannot do that yet, first save the version you want under a new name on its device, then change the other.</string>
     <string name="issue_cause">Cause</string>
     <string name="issue_devices">Devices</string>
     <string name="issue_size">Size</string>
@@ -691,12 +691,17 @@
     <string name="version_detail">%1$s · changed %2$s</string>
     <string name="version_newer">Newer</string>
     <string name="version_changed_since">Changed since the conflict was found</string>
-    <string name="keep_both_original">Keep both · %1$s version keeps the name</string>
-    <string name="keep_both_confirm">The %1$s version stays at:\n%2$s\n\nThe %3$s version is first saved on the %3$s as:\n%4$s\n\nThen both files sync to both devices. Nothing is deleted.</string>
+    <string name="conflict_choose">Choose the version to use on both devices. The other one is saved beside it as a copy, so nothing is lost.</string>
+    <string name="use_phone_version">Use the phone version</string>
+    <string name="use_laptop_version">Use the laptop version</string>
+    <string name="use_phone_confirm">Both devices will have the phone version (%1$s) at:\n%2$s\n\nThe laptop version (%3$s) is saved first as:\n%4$s\n\nThe copy also syncs to both devices. Delete it later if you don\'t need it.</string>
+    <string name="use_laptop_confirm">Both devices will have the laptop version (%1$s) at:\n%2$s\n\nThe phone version (%3$s) is saved first as:\n%4$s\n\nThe copy also syncs to both devices. Delete it later if you don\'t need it.</string>
+    <string name="use_version_button">Use this version</string>
+    <string name="conflict_resolved_phone">You chose the phone version. The laptop version is saved as:\n%1$s</string>
+    <string name="conflict_resolved_laptop">You chose the laptop version. The phone version is saved as:\n%1$s</string>
     <string name="restore_file">Keep the file on both devices</string>
     <string name="restore_confirm">The %1$s version is copied back to the %2$s. Nothing is deleted. If you meant to delete the file, delete it on the %1$s too.</string>
     <string name="conflict_confirm_button">Keep</string>
-    <string name="conflict_resolved_both">Both versions kept. The %1$s version is saved as %2$s and will sync to both devices shortly.</string>
     <string name="conflict_resolved_restore">The file will be copied back to the %1$s shortly.</string>
     <string name="conflict_changed">A version changed. Compare again before choosing.</string>
     <string name="conflict_server_update">Your private server needs an update before conflicts can be resolved from the phone. Nothing was changed.</string>
@@ -707,6 +712,7 @@
     <string name="conflict_back">All conflicts</string>
     <string name="conflict_lock_orphan_step">This lock file is only on the %1$s. It was probably left over by an earlier sync after %2$s was closed. If %2$s is not open on the %1$s, remove the leftover lock file. It goes to the %1$s\'s trash.</string>
     <string name="remove_lock">Remove the leftover lock file</string>
+    <string name="remove_lock_button">Remove</string>
     <string name="remove_lock_confirm">Remove the lock file from the %1$s? It goes to the %1$s\'s trash. Do this only if %2$s is not open on the %1$s. The document itself is not changed.</string>
     <string name="conflict_resolved_lock">The leftover lock file will move to the %1$s\'s trash shortly.</string>
     <string name="conflict_queued">Queued. It syncs in the next cycle.</string>

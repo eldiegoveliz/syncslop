@@ -7,6 +7,7 @@ device and deleted on the other, one created on both, three edited on both.
 """
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import time
@@ -197,6 +198,39 @@ class BridgeConflictTest(ConflictFixture):
         for device in ('laptop', 'phone'):
             self.assertEqual(self.read(device, path), f'laptop edit {path}')
             self.assertEqual(self.read(device, target), f'phone edit {path}')
+
+    def test_the_chosen_content_wins_even_when_the_other_file_is_newer(self):
+        path = ORDINARY[0]
+        for chosen, other in (('laptop', 'phone'), ('phone', 'laptop')):
+            with self.subTest(chosen=chosen):
+                if chosen == 'phone':
+                    self.tearDown()
+                    self.setUp()
+                for device, age in ((chosen, 86400), (other, 0)):
+                    os.utime(self.root(device) / path, (time.time() - age,) * 2)
+                item = self.item(path)
+                result = bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], chosen,
+                                                    self.expected(item))
+                target = result['copy']['path']
+                self.assertEqual(self.coordinator.cycle(execute=True, confirm=COLLECTION, paths=[path, target])['status'],
+                                 'converged')
+                for device in ('laptop', 'phone'):
+                    self.assertEqual(self.read(device, path), f'{chosen} edit {path}')
+                    self.assertEqual(self.read(device, target), f'{other} edit {path}')
+
+    def test_the_other_file_edited_after_the_choice_is_not_replaced(self):
+        path = ORDINARY[0]
+        item = self.item(path)
+        target = bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'phone',
+                                            self.expected(item))['copy']['path']
+        self.write('laptop', path, 'written after the choice')
+        report = self.coordinator.cycle(execute=True, confirm=COLLECTION, paths=[path, target])
+        self.assertEqual(report['status'], 'conflict')
+        self.assertEqual(self.read('laptop', path), 'written after the choice')
+        self.assertEqual(self.read('phone', path), f'phone edit {path}')
+        self.assertEqual(self.read('laptop', target), f'laptop edit {path}')
+        self.block([path])
+        self.assertNotEqual(self.item(path)['id'], item['id'], 'the new edit needs its own decision')
 
     def test_keep_both_on_a_phone_whose_python_has_no_hard_links(self):
         import device_agent

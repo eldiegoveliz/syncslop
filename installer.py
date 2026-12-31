@@ -1264,6 +1264,17 @@ def queue_summary(setup):
     return ready, held
 
 
+def last_contact(setup, device, reports):
+    """Newest sign of a device: its optional report or any transfer it sent or confirmed."""
+    s, seen = setup.state, reports.get(device, {}).get('received_at') or 0
+    with closing(sqlite3.connect((Path(s['queue']) / 'state/bridge.sqlite').as_uri() + '?mode=ro', uri=True, timeout=30)) as db:
+        moved = db.execute("""SELECT max(strftime('%s', at)) FROM (
+            SELECT created_at AS at FROM transfers WHERE source=:agent
+            UNION ALL SELECT acknowledged_at FROM transfers WHERE destination=:agent)""",
+                           {'agent': 'agent-' + device}).fetchone()[0]
+    return max(seen, int(moved or 0))
+
+
 def status(setup):
     """Short facts about each part. Returns 0 only when everything asked for runs."""
     s, healthy = setup.state, True
@@ -1286,9 +1297,9 @@ def status(setup):
                 paired = load(Path(s['monitor_state']) / 'credentials.json', {})
                 reports = load(Path(s['monitor_state']) / 'reports.json', {})
                 for device in s['devices']:
-                    seen = reports.get(device, {}).get('received_at')
+                    seen = last_contact(setup, device, reports)
                     print('  ' + device.capitalize() + ': ' + ('paired' if device in paired else 'not paired') +
-                          (', last seen ' + time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(seen)) if seen else ''))
+                          (', last contact ' + time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(seen)) if seen else ''))
             except (OSError, ValueError, sqlite3.Error) as error:
                 healthy = False
                 print('  Queue status is unavailable: ' + str(error))

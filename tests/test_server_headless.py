@@ -3,6 +3,7 @@
 systemd is replaced by a small stand-in that runs each unit's real ExecStart.
 Every system location is redirected into a temporary folder.
 """
+import calendar
 import contextlib
 import fcntl
 import grp
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest.mock import patch
 import urllib.request
@@ -373,6 +375,25 @@ class MigrationTests(HeadlessFixture):
         shutil.move(self.work, self.base / 'moved-work')
         self.assertIn('Saved server state is missing', self.cli('repair', expect=1))
         self.assertFalse(self.work.exists())
+
+
+class LastContactTests(unittest.TestCase):
+    def test_transfers_count_when_diagnostic_reports_are_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'state').mkdir()
+            setup = types.SimpleNamespace(state={'queue': folder})
+            with contextlib.closing(sqlite3.connect(Path(folder) / 'state/bridge.sqlite')) as db, db:
+                db.execute('CREATE TABLE transfers(source TEXT,destination TEXT,created_at TEXT,acknowledged_at TEXT)')
+                db.executemany('INSERT INTO transfers VALUES(?,?,?,?)', [
+                    ('agent-phone', 'agent-laptop', '2026-12-30 10:00:00', None),
+                    ('coordinator', 'agent-phone', '2026-12-31 09:00:00', '2026-12-31 10:00:00'),
+                    ('coordinator', 'agent-laptop', '2026-12-31 11:00:00', None)])
+            when = lambda text: calendar.timegm(time.strptime(text, '%Y-%m-%d %H:%M'))
+            old = {'phone': {'received_at': when('2026-12-07 20:03')}}
+            self.assertEqual(installer.last_contact(setup, 'phone', old), when('2026-12-31 10:00'))
+            newer = {'phone': {'received_at': when('2026-12-31 12:00')}}
+            self.assertEqual(installer.last_contact(setup, 'phone', newer), when('2026-12-31 12:00'))
+            self.assertEqual(installer.last_contact(setup, 'laptop', {}), 0, 'a transfer still waiting is not contact')
 
 
 class ModeTests(HeadlessFixture):

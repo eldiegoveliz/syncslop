@@ -35,6 +35,37 @@ async function check(browser, width) {
       assert.match(await page.locator(selector).innerText(), pattern);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
+    // Private server conflict: each version has its own choice, and only the compared versions are sent.
+    const sha = {phone: 'b'.repeat(64), laptop: 'a'.repeat(64)}, sent = [];
+    const item = {id: '1'.repeat(32), path: 'reports/model.ods', reason: 'both_changed', action: 'both', resolvable: true, git_repository: ''};
+    await page.route('**/api/coordinator/conflicts/*', async route => {
+      const operation = route.request().url().split('/').pop(), body = route.request().postDataJSON();
+      if (operation === 'list') return route.fulfill({json: {items: [item], total: 1, more: false}});
+      if (operation === 'compare') return route.fulfill({json: {...item, current: true,
+        phone: {kind: 'file', size: 2048, modified_at: 1766750000, sha256: sha.phone},
+        laptop: {kind: 'file', size: 4096, modified_at: 1766760000, sha256: sha.laptop},
+        copy_names: {phone: 'reports/model (phone copy).ods', laptop: 'reports/model (laptop copy).ods'}}});
+      sent.push(body);
+      const other = body.original === 'phone' ? 'laptop' : 'phone';
+      return route.fulfill({json: {resolved: 'keep_both', path: item.path, original: body.original,
+        copy: {device: other, path: 'reports/model (' + other + ' copy).ods'}, scheduled: true}});
+    });
+    for (const [chosen, other] of [['phone', 'laptop'], ['laptop', 'phone']]) {
+      await page.evaluate(() => {reviewVersions('downloads');});
+      await page.getByRole('button', {name: 'Compare', exact: true}).click();
+      const version = page.locator('#version-review .row').filter({hasText: chosen === 'phone' ? /^Phone/ : /^Laptop/});
+      const use = version.getByRole('button', {name: 'Use the ' + chosen + ' version', exact: true});
+      await use.waitFor();
+      assert.equal((await version.innerText()).includes('Newer'), chosen === 'laptop');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      if (process.env.OUTPUT) await page.screenshot({path: process.env.OUTPUT + '/server-conflict-' + width + '.png'});
+      let question = '';
+      page.once('dialog', dialog => {question = dialog.message(); return dialog.accept();});
+      await use.click();
+      await page.locator('#version-review').getByText('The ' + chosen + ' version will be used').waitFor();
+      assert.ok(question.includes('reports/model (' + other + ' copy).ods'), question);
+      assert.deepEqual(sent.at(-1), {collection: 'downloads', id: item.id, keep: 'both', original: chosen, expected: {laptop: sha.laptop, phone: sha.phone}});
+    }
     offline = true;
     await page.evaluate(() => pollServer(serverIdentity));
     await page.locator('[data-page="overview"]').click();

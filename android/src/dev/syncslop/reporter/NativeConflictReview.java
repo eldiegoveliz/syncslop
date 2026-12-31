@@ -18,8 +18,9 @@ import org.json.JSONObject;
 
 /**
  * One folder's open conflicts on the private server: list, compare live versions, then an
- * explicit choice that keeps every version. Requests carry the server's opaque conflict id and
- * the exact versions compared; paths are only displayed, never used to address a change.
+ * explicit choice of the content to use. The server first saves the other version as a copy, so
+ * every version is kept. Requests carry the server's opaque conflict id and the exact versions
+ * compared; paths are only displayed, never used to address a change.
  */
 final class NativeConflictReview {
     interface Poster { JSONObject post(String route, JSONObject value, int timeoutMillis) throws Exception; }
@@ -115,8 +116,8 @@ final class NativeConflictReview {
                     ? activity.getString(R.string.conflict_resolved_restore, device(result.optString("to")))
                     : "remove_lock".equals(resolved)
                     ? activity.getString(R.string.conflict_resolved_lock, device(result.optString("from")))
-                    : activity.getString(R.string.conflict_resolved_both,
-                            device(result.optJSONObject("copy") == null ? "" : result.optJSONObject("copy").optString("device")),
+                    : activity.getString("laptop".equals(result.optString("original"))
+                                    ? R.string.conflict_resolved_laptop : R.string.conflict_resolved_phone,
                             result.optJSONObject("copy") == null ? "" : result.optJSONObject("copy").optString("path"));
             // Without a scheduler wake the server applies it on its next retry; say so to prevent repeats.
             outcomeNote = activity.getString(result.optBoolean("scheduled", false)
@@ -233,7 +234,11 @@ final class NativeConflictReview {
         text(selected.optString("path"), true);
         text(reason(activity, selected), false);
         if (compared == null) return;
-        long newest = Math.max(compared.optJSONObject("laptop").optLong("modified_at"), compared.optJSONObject("phone").optLong("modified_at"));
+        boolean choice = compared.optBoolean("current") && compared.optBoolean("resolvable")
+                && "both".equals(compared.optString("action"));
+        if (choice) text(activity.getString(R.string.conflict_choose), false);
+        long laptopTime = compared.optJSONObject("laptop").optLong("modified_at"), phoneTime = compared.optJSONObject("phone").optLong("modified_at");
+        long newest = laptopTime == phoneTime ? 0 : Math.max(laptopTime, phoneTime);
         for (String id : new String[]{"phone", "laptop"}) {
             JSONObject version = compared.optJSONObject(id);
             text(device(id), true);
@@ -241,14 +246,11 @@ final class NativeConflictReview {
             String recorded = selected.optJSONObject(id) == null ? "" : selected.optJSONObject(id).optString("sha256");
             if (!recorded.equals(version.optString("sha256")) && !(recorded.equals("null") && version.isNull("sha256")))
                 text(activity.getString(R.string.version_changed_since), false);
+            if (choice) action(activity.getString(useVersion(id)), () -> confirmUse(id));
         }
         if (!compared.optBoolean("current")) { text(activity.getString(R.string.conflict_changed), true); return; }
         if (!compared.optBoolean("resolvable")) { text(manualStep(activity, compared), false); return; }
-        if ("both".equals(compared.optString("action"))) {
-            for (String original : new String[]{"phone", "laptop"}) {
-                action(activity.getString(R.string.keep_both_original, device(original)), () -> confirmKeepBoth(original));
-            }
-        } else if ("restore".equals(compared.optString("action"))) {
+        if ("restore".equals(compared.optString("action"))) {
             action(activity.getString(R.string.restore_file), this::confirmRestore);
         } else if ("remove_lock".equals(compared.optString("action"))) {
             text(manualStep(activity, compared), false);
@@ -265,31 +267,40 @@ final class NativeConflictReview {
         return newest > 0 && version.optLong("modified_at") == newest ? text + " · " + activity.getString(R.string.version_newer) : text;
     }
 
-    private void confirmKeepBoth(String original) {
-        String other = "phone".equals(original) ? "laptop" : "phone";
+    private static int useVersion(String device) {
+        return "laptop".equals(device) ? R.string.use_laptop_version : R.string.use_phone_version;
+    }
+
+    /** `chosen` keeps the path on both devices; the server saves the other version first. */
+    private void confirmUse(String chosen) {
+        String other = "phone".equals(chosen) ? "laptop" : "phone";
         String copy = compared.optJSONObject("copy_names") == null ? "" : compared.optJSONObject("copy_names").optString(other);
-        confirm(activity.getString(R.string.keep_both_confirm, device(original), compared.optString("path"), device(other), copy),
-                () -> resolve("both", original));
+        confirm(activity.getString(useVersion(chosen)),
+                activity.getString("laptop".equals(chosen) ? R.string.use_laptop_confirm : R.string.use_phone_confirm,
+                        versionText(compared.optJSONObject(chosen), 0), compared.optString("path"),
+                        versionText(compared.optJSONObject(other), 0), copy),
+                R.string.use_version_button, () -> resolve("both", chosen));
     }
 
     private void confirmRestore() {
         String missing = compared.optString("reason").replace("deleted_on_", "");
         String holder = "laptop".equals(missing) ? "phone" : "laptop";
-        confirm(activity.getString(R.string.restore_confirm, device(holder), device(missing)), () -> resolve("restore", null));
+        confirm(null, activity.getString(R.string.restore_confirm, device(holder), device(missing)), R.string.conflict_confirm_button,
+                () -> resolve("restore", null));
     }
 
     private void confirmRemoveLock() {
         String holder = "file".equals(compared.optJSONObject("phone").optString("kind")) ? "phone" : "laptop";
-        confirm(activity.getString(R.string.remove_lock_confirm, device(holder), compared.optString("lock_for")),
-                () -> resolve("remove_lock", null));
+        confirm(null, activity.getString(R.string.remove_lock_confirm, device(holder), compared.optString("lock_for")),
+                R.string.remove_lock_button, () -> resolve("remove_lock", null));
     }
 
-    private void confirm(String message, Runnable accept) {
+    private void confirm(String title, String message, int button, Runnable accept) {
         if (busy || confirmation != null) return;
         JSONObject bound = compared;
-        confirmation = new AlertDialog.Builder(activity).setMessage(message)
+        confirmation = new AlertDialog.Builder(activity).setTitle(title).setMessage(message)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.conflict_confirm_button, (d, w) -> { if (compared == bound) accept.run(); })
+                .setPositiveButton(button, (d, w) -> { if (compared == bound) accept.run(); })
                 .create();
         confirmation.setOnDismissListener(d -> confirmation = null);
         confirmation.show();

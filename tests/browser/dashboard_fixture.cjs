@@ -46,8 +46,8 @@ function statusFor(scenario) {
   } else if (scenario === 'recovery') {
     status.collections[0].mode = 'sync';
     status.conflicts = [{collection: 'photos', path: 'holiday.jpg', versions: [
-      {id: 'phone-version', origin: 'phone', kind: 'file', size: 100},
-      {id: 'laptop-version', origin: 'laptop', kind: 'file', size: 200}]}];
+      {id: 'phone-version', origin: 'phone', kind: 'file', size: 100, here: true, saved_at: 1795650000},
+      {id: 'laptop-version', origin: 'laptop', kind: 'file', size: 200, here: false, saved_at: 1795659000}]}];
     status.conflict_count = 1;
     status.held_deletions = [{id: 'batch', collection: 'photos', deletions: [{path: 'review-this.jpg'}]}];
     status.trash = [{id: 'trash-photo', collection: 'photos', path: 'occupied.jpg', size: 100, deleted_at: 1795659000, expires_at: 1798251000}];

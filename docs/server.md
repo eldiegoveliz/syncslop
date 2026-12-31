@@ -105,7 +105,7 @@ laptop or phone that you are setting up again.
 
 | Command | Result |
 | --- | --- |
-| `syncslop status` | What runs, what waits, and when each device was last seen |
+| `syncslop status` | What runs, what waits, and the last contact with each device |
 | `syncslop doctor --live` | Checks services, databases, storage, and pairing |
 | `syncslop update` | Installs the newest signed release; returns to the previous one if it fails |
 | `syncslop update --retry` | Tries a release that failed before |

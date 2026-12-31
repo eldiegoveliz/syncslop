@@ -248,6 +248,8 @@ public class ConflictScreensTest {
                 "copy_names", NativePeerControls.fields("laptop", "", "phone", ""));
     }
 
+    static String copyName(String device) { return "reports/Example Co/model (" + device + " copy 2026-12-27).ods"; }
+
     static final class FakeServer implements NativeConflictReview.Poster {
         final List<String> routes = new ArrayList<>();
         final List<JSONObject> bodies = new ArrayList<>();
@@ -261,9 +263,9 @@ public class ConflictScreensTest {
             if (timeout) throw new java.net.SocketTimeoutException("read timed out");
             if ("remove_lock".equals(value.optString("keep")))
                 return NativePeerControls.fields("resolved", "remove_lock", "path", CONFLICTS[1], "from", "phone", "scheduled", false);
-            return NativePeerControls.fields("resolved", "keep_both", "path", CONFLICTS[0], "original", "phone",
-                    "copy", NativePeerControls.fields("device", "laptop", "path", "reports/Example Co/model (laptop copy 2026-12-27).ods"),
-                    "scheduled", true);
+            String chosen = value.getString("original"), other = "phone".equals(chosen) ? "laptop" : "phone";
+            return NativePeerControls.fields("resolved", "keep_both", "path", CONFLICTS[0], "original", chosen,
+                    "copy", NativePeerControls.fields("device", other, "path", copyName(other)), "scheduled", true);
         }
     }
 
@@ -319,37 +321,75 @@ public class ConflictScreensTest {
         renderDialog(review, "conflicts-review-list");
     }
 
-    @Test public void keepBothSendsOnlyTheIdAndComparedVersions() throws Exception {
+    /** Picks one version's content; checks the button sits under it and what the server is asked. */
+    private void choose(String chosen, int button, int resolved, String render) throws Exception {
+        String other = "phone".equals(chosen) ? "laptop" : "phone";
         MainActivity activity = privateServer();
         FakeServer server = new FakeServer();
         NativeConflictReview review = open(activity, server);
         dialogButton(review, activity.getString(R.string.compare_versions)).performClick();
         settle(review);
         List<String> text = review.visibleText();
-        assertTrue(text.contains(activity.getString(R.string.phone)));
+        assertTrue(text.contains(activity.getString(R.string.conflict_choose)));
         assertTrue(anyContains(text, activity.getString(R.string.version_newer)));
-        renderDialog(review, "conflicts-review-compare");
-        String keepPhone = activity.getString(R.string.keep_both_original, activity.getString(R.string.phone));
-        dialogButton(review, keepPhone).performClick();
+        int phone = text.indexOf(activity.getString(R.string.phone)), laptop = text.indexOf(activity.getString(R.string.laptop));
+        assertEquals("under the phone's size and date", phone + 2, text.indexOf(activity.getString(R.string.use_phone_version)));
+        assertEquals("under the laptop's size and date", laptop + 2, text.indexOf(activity.getString(R.string.use_laptop_version)));
+        String details = text.get(("phone".equals(chosen) ? phone : laptop) + 1).split(" · " + activity.getString(R.string.version_newer))[0];
+        renderDialog(review, "conflicts-review-compare" + render);
+
+        dialogButton(review, activity.getString(button)).performClick();
         AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(activity.getString(button), shadowOf(confirm).getTitle().toString());
         String message = shadowOf(confirm).getMessage().toString();
-        assertTrue(message, message.contains("reports/Example Co/model (laptop copy 2026-12-27).ods"));
-        assertTrue(message, message.contains(CONFLICTS[0]));
+        assertTrue(message, message.contains(details));
+        assertTrue(message, message.indexOf(CONFLICTS[0]) < message.indexOf(copyName(other)) && message.contains(CONFLICTS[0]));
+        assertFalse(message, message.contains(copyName(chosen)));
+        assertFalse("nothing sent before the confirmation", server.routes.contains("/api/device/conflicts/resolve"));
+        assertEquals(activity.getString(R.string.use_version_button), confirm.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
         confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         settle(review);
-        int resolve = server.routes.indexOf("/api/device/conflicts/resolve");
-        JSONObject body = server.bodies.get(resolve);
+
+        JSONObject body = server.bodies.get(server.routes.indexOf("/api/device/conflicts/resolve"));
         assertEquals(MODEL_ID, body.getString("id"));
         assertEquals("both", body.getString("keep"));
-        assertEquals("phone", body.getString("original"));
+        assertEquals(chosen, body.getString("original"));
         assertEquals(SHA_L, body.getJSONObject("expected").getString("laptop"));
         assertEquals(SHA_P, body.getJSONObject("expected").getString("phone"));
         assertFalse("never addressed by path", body.has("path"));
         assertEquals("/api/device/conflicts/list", server.routes.get(server.routes.size() - 1));
-        assertTrue(review.visibleText().contains(activity.getString(R.string.conflict_resolved_both,
-                activity.getString(R.string.laptop), "reports/Example Co/model (laptop copy 2026-12-27).ods")));
+        assertTrue(review.visibleText().contains(activity.getString(resolved, copyName(other))));
         assertTrue(review.visibleText().contains(activity.getString(R.string.conflict_queued)));
         assertFalse(review.visibleText().contains(activity.getString(R.string.conflict_waiting)));
+    }
+
+    @Test public void phoneContentCanBeChosen() throws Exception {
+        choose("phone", R.string.use_phone_version, R.string.conflict_resolved_phone, "");
+    }
+
+    @Test public void laptopContentCanBeChosenEvenWhenItIsOlder() throws Exception {
+        choose("laptop", R.string.use_laptop_version, R.string.conflict_resolved_laptop, "-laptop");
+    }
+
+    @Test @Config(qualifiers = "b+es+419-w393dp-h852dp-xxhdpi")
+    public void spanishVersionChoice() throws Exception {
+        choose("laptop", R.string.use_laptop_version, R.string.conflict_resolved_laptop, "-es");
+        MainActivity activity = privateServer();
+        assertEquals("Usar la versión del teléfono", activity.getString(R.string.use_phone_version));
+        assertEquals("Usar la versión de la computadora", activity.getString(R.string.use_laptop_version));
+    }
+
+    @Test public void cancellingAChoiceSendsNothing() throws Exception {
+        MainActivity activity = privateServer();
+        FakeServer server = new FakeServer();
+        NativeConflictReview review = open(activity, server);
+        dialogButton(review, activity.getString(R.string.compare_versions)).performClick();
+        settle(review);
+        dialogButton(review, activity.getString(R.string.use_phone_version)).performClick();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        settle(review);
+        assertFalse(server.routes.contains("/api/device/conflicts/resolve"));
+        assertNotNull("still offered", dialogButton(review, activity.getString(R.string.use_phone_version)));
     }
 
     @Test public void leftoverLockIsRemovedOnlyAfterAnExplicitChoice() throws Exception {
@@ -367,6 +407,7 @@ public class ConflictScreensTest {
         dialogButton(review, activity.getString(R.string.remove_lock)).performClick();
         AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(shadowOf(confirm).getMessage().toString().contains("model.ods"));
+        assertEquals(activity.getString(R.string.remove_lock_button), confirm.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
         confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         settle(review);
         JSONObject body = server.bodies.get(server.routes.indexOf("/api/device/conflicts/resolve"));
@@ -389,7 +430,8 @@ public class ConflictScreensTest {
         settle(review);
         assertTrue(review.visibleText().contains(activity.getString(R.string.conflict_changed)));
         assertTrue(review.visibleText().contains(activity.getString(R.string.version_changed_since)));
-        assertNull(dialogButton(review, activity.getString(R.string.keep_both_original, activity.getString(R.string.phone))));
+        assertNull(dialogButton(review, activity.getString(R.string.use_phone_version)));
+        assertNull(dialogButton(review, activity.getString(R.string.use_laptop_version)));
     }
 
     @Test public void olderServerAndLostAnswersAreHonest() throws Exception {
@@ -405,11 +447,11 @@ public class ConflictScreensTest {
         review = open(activity, slow);
         dialogButton(review, activity.getString(R.string.compare_versions)).performClick();
         settle(review);
-        dialogButton(review, activity.getString(R.string.keep_both_original, activity.getString(R.string.laptop))).performClick();
+        dialogButton(review, activity.getString(R.string.use_laptop_version)).performClick();
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         settle(review);
         assertTrue("a lost answer is not called a failure",
                 review.visibleText().contains(activity.getString(R.string.conflict_no_answer)));
-        assertFalse(anyContains(review.visibleText(), activity.getString(R.string.conflict_resolved_both, "", "").substring(0, 10)));
+        assertFalse(anyContains(review.visibleText(), activity.getString(R.string.conflict_resolved_laptop, "").substring(0, 14)));
     }
 }

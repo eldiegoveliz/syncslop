@@ -1642,10 +1642,18 @@ class PeerEngine(VaultEngineMixin):
         self._pagination(limit,offset)
         with self.lock:
             active=self.sync_collections()
-            return [{'collection':collection,'path':path,'versions':self.store.heads(collection,path)}
+            return [{'collection':collection,'path':path,'versions':self._conflict_versions(collection,path)}
                     for collection,path in self.store.db.execute('''SELECT collection,path FROM path_status
                     WHERE conflict=1 AND collection IN ('''+(','.join('?' for _ in active) or 'NULL')+
                     ') ORDER BY collection,path LIMIT ? OFFSET ?',(*active,limit,offset))]
+
+    def _conflict_versions(self, collection, path):
+        """Heads plus what this device knows about each: is it the file here, and when it arrived."""
+        installed=(self.store.installed(collection,path) or {}).get('id')
+        saved=lambda digest: self.store.db.execute(
+            'SELECT created_at FROM object_catalog WHERE digest=?',(digest,)).fetchone() if digest else None
+        return [{**head,'here':head['id']==installed,'saved_at':(saved(head['digest']) or (None,))[0]}
+                for head in self.store.heads(collection,path)]
 
     def list_trash(self, *, limit=100, offset=0):
         self._pagination(limit,offset)
