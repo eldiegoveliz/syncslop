@@ -25,7 +25,7 @@ class VaultAppTests(AppFixture):
         self.assertEqual(vault.status()['vault_sources'], [source_id])
 
         content = b'archive app bytes survive deletion of the original'
-        (source.files / 'archived.txt').write_bytes(content)
+        self.place(source, 'archived.txt', content)
         eventually(lambda: source.status().get('archive_archived_count') == 1,
                    description='installed app receives durable vault confirmation')
         records = self.archive_page(vault)['records']
@@ -95,7 +95,7 @@ class VaultAppTests(AppFixture):
         rules[0]['archive_targets'] = [vault_id]
         source.action('settings.save', {'collections': rules})
         content = b'archive-only destination with no matching collection'
-        (source.files / 'dedicated.txt').write_bytes(content)
+        self.place(source, 'dedicated.txt', content)
         eventually(lambda: source.status().get('archive_archived_count') == 1,
                    description='archive-only pairing delivery')
         eventually(lambda: source.status()['peers'][vault_id]['pending'] == 0,

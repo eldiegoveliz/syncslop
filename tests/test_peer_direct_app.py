@@ -15,8 +15,7 @@ class DirectVaultAppTests(AppFixture):
         rules[0].update(mode='vault', sender_bridge=False, archive_targets=[vault_id])
         source.action('settings.save', {'collections': rules})
         content = b'direct original photo bytes\n' * 100000
-        original = source.files / 'photo.jpg'
-        original.write_bytes(content)
+        original = self.place(source, 'photo.jpg', content)
         eventually(lambda: source.status().get('archive_archived_count') == 1,
                    description='direct original receives a vault receipt')
         self.assertFalse((vault.files / 'photo.jpg').exists())

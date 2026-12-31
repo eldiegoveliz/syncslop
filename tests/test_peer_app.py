@@ -245,6 +245,12 @@ class AppFixture(unittest.TestCase):
         eventually(lambda: bool(left.status()["peers"]) and bool(right.status()["peers"]), description="two-way pairing")
         return invitation, reply
 
+    def place(self, device, name, content):
+        """Add a file already complete; a vault rightly keeps any partial version it sees."""
+        ready = device.base / name
+        ready.write_bytes(content)
+        return ready.rename(device.files / name)
+
     def wait_bytes(self, device, relative, content):
         path = device.files / relative
         return eventually(lambda: path.is_file() and path.read_bytes() == content,

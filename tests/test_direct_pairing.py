@@ -52,8 +52,7 @@ class DirectPairingTests(AppFixture):
         rules[0]['archive_targets'] = [peer]
         laptop.action('settings.save', {'collections': rules})
         content = b'only the vault still has this' * 5000
-        original = laptop.files / 'photo.bin'
-        original.write_bytes(content)
+        original = self.place(laptop, 'photo.bin', content)
         eventually(lambda: laptop.status().get('archive_archived_count') == 1, description='vault receipt')
         original.unlink()
         vault.restart()
