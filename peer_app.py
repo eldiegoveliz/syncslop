@@ -317,6 +317,7 @@ class PeerApplication:
         self.peer = None
         self.runtime_file = self.private / 'runtime.json'
         self.error = None
+        self.last_pairing = None
         self.next_purge = 0
         self.update_lock = threading.Lock()
         self.update_drain_until = 0
@@ -372,6 +373,7 @@ class PeerApplication:
                 self._listen(candidate)
                 candidate.start_watching()
             self.engine = candidate
+            candidate.receive_pairing = self.receive_pairing
             if not self.config.get('device_id'):
                 from peer_platform import durable_write_json
                 self.config['device_id'] = candidate.device_id
@@ -655,6 +657,7 @@ class PeerApplication:
                 'mode': collection.get('mode', 'sync'), 'sender_bridge': collection.get('sender_bridge', True)}
                 for collection in self.config.get('collections', [])],
             'vault_sources': self.config.get('vault_sources', []),
+            'last_pairing': self.last_pairing,
             'network': self.config.get('network', {'choice': 'existing'}),
             'runtime_error': self.error or self.backend_error or self.listen_error})
         names = {peer['id']: peer.get('name') for peer in self.config.get('peers', [])}
@@ -697,6 +700,7 @@ class PeerApplication:
         self.config = load_config(self.config_file)
         try:
             self.engine = PeerEngine(self.config)
+            self.engine.receive_pairing = self.receive_pairing
             network = ('peer_host', 'peer_port', 'server_tls', 'network_mode')
             if all(self.config.get(key) == previous.get(key) for key in network):
                 # An address that is missing right now is no reason to undo an
@@ -726,6 +730,15 @@ class PeerApplication:
         self._write_runtime()
         if failure:
             raise failure
+
+    def receive_pairing(self, code):
+        """Finish an invitation this device marked for direct replies."""
+        from peer_setup import SetupController
+        ticket, proof = SetupController(self).accept_direct_reply(code)
+        # Confirming restarts the listener that is serving this request, so the
+        # control queue does it. The ticket makes a repeated reply harmless.
+        self.journal.call('submit', ticket, 'pairing.confirm', {'code': code})
+        return {'accepted': True, 'proof': proof}
 
     def execute(self, action, args):
         if action.startswith('updates.'):
@@ -823,9 +836,23 @@ class PeerApplication:
                 raise ValueError('Reconnect this device storage to review deletions')
             return self.engine.approve_deletions(args['id'])
         from peer_setup import SetupController
-        result = SetupController(self).execute(action, args)
-        if result.pop('_reload', False):
-            self.reload()
+        if action != 'pairing.confirm':
+            result = SetupController(self).execute(action, args)
+            if result.pop('_reload', False):
+                self.reload()
+            return result
+        # A direct reply is confirmed without a request from this dashboard, so
+        # its outcome is shown through the status instead.
+        from peer_setup import decode_code
+        ticket = decode_code(args['code'])['ticket']
+        try:
+            result = SetupController(self).execute(action, args)
+            if result.pop('_reload', False):
+                self.reload()
+        except Exception:
+            self.last_pairing = {'ticket': ticket, 'failed': True}
+            raise
+        self.last_pairing = {'ticket': ticket, 'peer_id': result['paired']}
         return result
 
     def _work_local(self):

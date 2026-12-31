@@ -91,6 +91,7 @@ class DeviceReports:
         self.addresses = dict(addresses or {})
         self.lock = threading.RLock()
         self.pending = {}
+        self.redeemed = {}
         path = self.root / 'credentials.json'
         self.credentials = json.loads(path.read_bytes()) if path.exists() else {}
         path = self.root / 'reports.json'
@@ -131,7 +132,21 @@ class DeviceReports:
             self.save('credentials.json', credentials)
             self.credentials = credentials
             del self.pending[code]
+            self.redeemed = {k: v for k, v in self.redeemed.items() if v['at'] > time.time() - 3600}
+            self.redeemed[code] = {'device': device, 'at': time.time()}
             return {'device': device, 'token': token}
+
+    def progress(self, code):
+        """Tell whoever holds this code whether its device really connected."""
+        with self.lock:
+            waiting = self.pending.get(code)
+            if waiting and waiting['expires_at'] > time.time():
+                return {'state': 'waiting', 'already_paired': waiting['device'] in self.credentials}
+            used = self.redeemed.get(code)
+            if not used:
+                return {'state': 'expired'}
+            report = self.reports.get(used['device'], {}).get('received_at', 0)
+            return {'state': 'connected' if report >= used['at'] else 'paired'}
 
     def authenticate(self, token, address):
         if not isinstance(token, str) or not 20 <= len(token) <= 100:

@@ -81,19 +81,14 @@ def verify(fixture, browser, mode, width, captures):
         expect(computer.locator('#invite-review')).to_contain_text('Device name in this code:')
         assert not other.status()['peers'], 'Pasting must wait for explicit consent'
         computer.locator('#join-pairing button[type=submit]').click()
-        expect(computer.locator('#reply')).to_be_visible()
-        reply = computer.locator('#reply-code').input_value()
-        computer.locator('#share-reply').click()
-        assert computer.evaluate('window.pairflowShared') == {'text': reply}
+        # One code is enough. Both pages report the real connection.
+        expect(computer.locator('#join-progress-text')).to_contain_text('Connected to', timeout=30000)
+        expect(phone.locator('#invite-progress')).to_contain_text('Connected to', timeout=30000)
         # Wrong-kind codes and local browser tickets never become actions.
+        phone.locator('#manual-reply summary').click()
         phone.locator('#confirm-pairing textarea').fill(invite)
         phone.locator('#confirm-pairing button[type=submit]').click()
         expect(phone.locator('#notice')).to_contain_text('Paste the reply')
-        assert not source.status()['peers'], 'Reply confirmation is still required'
-        phone.evaluate('(code) => window.pairflowPaste = code', reply)
-        phone.locator('#paste-pairing-reply').click()
-        expect(phone.locator('#reply-review')).to_contain_text('Device name in this code:')
-        phone.locator('#confirm-pairing button[type=submit]').click()
         expect(phone.locator('#invitation')).not_to_be_visible()
         expect(next_step).to_be_enabled()
         next_step.click()

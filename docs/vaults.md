@@ -5,6 +5,8 @@ indefinitely. Deleting or editing the source file leaves the vault's older
 versions available. Ordinary sync continues to mirror the current files and
 deletions between devices that share a folder.
 
+To keep the copies on a Linux server, follow the [server guide](server.md).
+
 ## Back up phone photos directly to a Windows laptop
 
 1. On a new laptop installation, choose **Receive and keep backups from my phone**.

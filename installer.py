@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Guided Linux/Termux alpha setup; owns only its private files and named units."""
+"""Guided Linux/Termux and headless server setup; owns only its private files and named units."""
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, closing
 import fcntl
 import grp
 import hashlib
@@ -13,7 +14,9 @@ from pathlib import Path
 import re
 import secrets
 import signal
+import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -38,6 +41,24 @@ UNITS = {
     'laptop': ('syncslop-agent.service', 'syncslop-reporter.service'),
     'phone': (),
 }
+
+
+# Settings of an older bridge installation that move over unchanged. An unknown
+# option stops the migration: dropping it could change what gets deleted.
+LEGACY = {
+    'queue': ('queue_worker.py', 'watch', {'interval': 1, 'fallback': 1, 'debounce': 1}),
+    'scheduler': ('scheduler.py', 'run', {
+        'queue': 1, 'work': 1, 'controls': 1, 'timeout': 1, 'interval': 1, 'debounce': 1,
+        'ignore-oversized': 0, 'auto-approve-deletions': 1, 'collection': 1}),
+    'monitor': ('monitor.py', None, {
+        'listen': 1, 'port': 1, 'interval': 1, 'queue': 1, 'work': 1, 'state': 1, 'devices': 1,
+        'artifacts': 1, 'service-scope': 1, 'local-update-socket': 1}),
+}
+VAULT_UNIT = 'syncslop-vault.service'
+# Fixed system locations, in one place so tests can never touch the real ones.
+SYSTEM = {'units': Path('/etc/systemd/system'), 'command': Path('/usr/local/bin/syncslop'), 'runtime': Path('/run/syncslop-monitor'),
+          'vault': Path('/var/lib/syncslop-vault'), 'backups': Path('/var/backups/syncslop')}
+PEER_CHANNEL = 'https://github.com/eldiegoveliz/syncslop/releases/latest/download/syncslop-peer.json'
 
 
 class SetupError(ValueError):
@@ -180,7 +201,14 @@ def folder_check(root, protected=()):
     return root
 
 
+HEADLESS = False
+
+
 def prompt(label, default=None):
+    if HEADLESS:
+        if default is not None:
+            return default
+        raise SetupError(label + ' is required. Give it as an option; see --help.')
     suffix = ' [' + str(default) + ']' if default is not None else ''
     answer = input(label + suffix + ': ').strip()
     if not answer and default is not None:
@@ -190,22 +218,116 @@ def prompt(label, default=None):
     return answer
 
 
+def legacy_options(argv, role):
+    """Split one old service command into (code folder, options)."""
+    script, action, known = LEGACY[role]
+    at = next((i for i, item in enumerate(argv) if Path(item).name == script), None)
+    if at is None or not Path(argv[at]).is_absolute() or not Path(argv[0]).is_absolute():
+        raise SetupError('The old ' + role + ' service runs an unknown command.')
+    options, positional, rest = [], [], list(argv[at + 1:])
+    while rest:
+        item = rest.pop(0)
+        if not item.startswith('--'):
+            positional.append(item)
+            continue
+        name, equals, value = item[2:].partition('=')
+        if name not in known or (equals and not known[name]):
+            raise SetupError('The old ' + role + ' service uses an unsupported option: --' + name)
+        if known[name] and not equals:
+            if not rest:
+                raise SetupError('The old ' + role + ' service has an incomplete option: --' + name)
+            value = rest.pop(0)
+        options.append((name, value if known[name] else None))
+    expected = ([action] if action else []) + (['queue'] if role == 'queue' else [])
+    if len(positional) != len(expected) or (action and positional[0] != action):
+        raise SetupError('The old ' + role + ' service runs an unsupported action.')
+    if role == 'queue':
+        options.append(('queue', positional[1]))
+    return Path(argv[at]).parent, options
+
+
+def unit_command(path):
+    """The effective ExecStart of a unit file and its drop-ins."""
+    command = None
+    for file in [path, *sorted(path.with_name(path.name + '.d').glob('*.conf'))]:
+        for line in re.sub(r'\\\n\s*', ' ', file.read_text()).splitlines():
+            name, equals, value = line.strip().partition('=')
+            if equals and name.strip() == 'ExecStart':
+                if value.strip() and command:
+                    raise SetupError('The old service has several commands: ' + path.name)
+                command = value.strip()
+    if not command:
+        raise SetupError('The old service has no command: ' + path.name)
+    return [item.replace('%%', '%').replace('$$', '$') for item in shlex.split(command)]
+
+
+def file_digest(path):
+    with open(path, 'rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def inspect_bridge(queue, work, monitor):
+    """Read what no device can recreate. Raises when any of it is unusable."""
+    queue, work, monitor = Path(queue), Path(work), Path(monitor)
+    result = {}
+    for name, path in (('queue', queue / 'state/bridge.sqlite'), ('scheduler', work / 'scheduler.sqlite')):
+        if not path.is_file():
+            raise SetupError('The ' + name + ' database is missing: ' + str(path))
+        with closing(sqlite3.connect(path.absolute().as_uri() + '?mode=ro', uri=True, timeout=30)) as db:
+            if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                raise SetupError('The ' + name + ' database is damaged. Restore it before moving this server.')
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if name == 'queue':
+                result['transfers'] = dict(db.execute('SELECT state,count(*) FROM transfers GROUP BY state'))
+                staged = db.execute('SELECT id,size,sha256 FROM phone_relay WHERE sha256 IS NOT NULL').fetchall() \
+                    if 'phone_relay' in tables else []
+                for token, size, digest in staged:
+                    blob = queue / 'state/phone-relay' / (token + '.blob')
+                    if not blob.is_file() or blob.stat().st_size != size or file_digest(blob) != digest:
+                        raise SetupError('A phone file waiting for the laptop is missing or damaged. Nothing was changed.')
+                result['staged_phone_files'] = len(staged)
+            elif 'pending_paths' in tables:
+                result['pending_paths'] = db.execute('SELECT count(*) FROM pending_paths').fetchone()[0]
+    result['baselines'] = {}
+    for meta in sorted(work.glob('collections/*/baseline.meta.json')):
+        snapshot = meta.with_name('baseline.snapshot.json')
+        load(meta)
+        if not snapshot.is_file():
+            raise SetupError('The saved history is incomplete for: ' + meta.parent.name)
+        result['baselines'][meta.parent.name] = [file_digest(meta), file_digest(snapshot)]
+    credentials = load(monitor / 'credentials.json')
+    if not credentials:
+        raise SetupError('Device pairing is missing from ' + str(monitor) + '. Continuing would force every device to pair again.')
+    result['paired'] = sorted(credentials)
+    return result
+
+
+def disk_bytes(*folders):
+    total = 0
+    for folder in folders:
+        for base, _, names in os.walk(folder):
+            total += sum(os.lstat(Path(base) / name).st_blocks * 512 for name in names)
+    return total
+
+
 class Installer:
-    def __init__(self, home, source=None, system=False):
+    def __init__(self, home, source=None, system=False, create=True):
         self.home = Path(home).expanduser().resolve()
         self.source = Path(source or Path(__file__).parent).resolve()
         self.app = self.home / '.local/share/syncslop'
         self.config = self.home / '.config/syncslop'
         self.state_root = self.home / '.local/state/syncslop-setup'
-        self.state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if create:
+            self.state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.record = self.state_root / 'progress.json'
         self.state = load(self.record, {'version': 1, 'steps': {}})
         self.system = system or self.state.get('system', False)
-        self.units = ((Path('/etc/systemd/system') if self.home == Path.home().resolve()
+        self.units = ((SYSTEM['units'] if self.home == Path.home().resolve()
                        else self.app / 'deploy/system') if self.system else self.home / '.config/systemd/user')
         self.connection = None
         self.code = None
         self.force_companion = False
+        self.settle = 3
 
     def checkpoint(self, step, action):
         self.state['step'] = step
@@ -230,14 +352,15 @@ class Installer:
                  self.home / '.local/state/syncslop-manager', self.home / '.local/share/syncslop-manager',
                  self.home / '.local/share/syncslop-reporter', self.home / '.config/syncslop-reporter',
                  self.home / '.config/syncslop-agent', self.home / '.termux/boot', self.units]
-        for name in ('queue', 'work', 'monitor_state', 'ssh_key'):
+        for name in ('queue', 'work', 'monitor_state', 'ssh_key', 'vault_root'):
             if self.state.get(name):
                 paths.append(Path(self.state[name]))
         return paths
 
     def release(self):
         files = RUNTIME
-        if self.state['role'] == 'server' and (self.state.get('server_signed') or (self.source / 'server-signature.json').exists()):
+        headless = self.state.get('role') == 'server' or self.state.get('vault_root') or self.state.get('vault_root_planned')
+        if headless and (self.state.get('server_signed') or (self.source / 'server-signature.json').exists()):
             import server_update
             if not self.state.get('public_key'):
                 raise SetupError('Signed server installation requires an external --public-key.')
@@ -247,7 +370,11 @@ class Installer:
             if number < self.state.get('highest_server', 0):
                 raise SetupError('Refusing a server downgrade.')
             self.state.update(server_signed=True, highest_server=number)
-            files = (*server_update.FILES, server_update.STAMP)
+            files = (*server_update.names(load(self.source / server_update.STAMP)), server_update.STAMP)
+        if self.state.get('server_signed') and self.state.get('release') and Path(self.state['release']).resolve() == self.source:
+            # Repair runs from the installed release: keep it and its rollback.
+            self.pointer(self.source)
+            return self.source
         missing = [name for name in files if not (self.source / name).is_file()]
         if missing:
             raise SetupError('Source bundle is incomplete: ' + ', '.join(missing))
@@ -326,7 +453,12 @@ class Installer:
 
     def unit(self, name, argv, writes=(), after='network-online.target', runtime_directory=None):
         text = '[Unit]\nDescription=Syncslop ' + name.removeprefix('syncslop-').removesuffix('.service') + '\n'
-        text += 'After=' + after + '\n[Service]\nType=simple\nUMask=0077\n'
+        text += 'After=' + after + '\n'
+        if self.state.get('mount'):
+            # An unmounted queue must look unavailable, never empty.
+            text += 'RequiresMountsFor=' + unit_quote(self.state['mount']) + '\n'
+            text += 'ConditionPathIsMountPoint=' + self.state['mount'].replace('%', '%%') + '\n'
+        text += '[Service]\nType=simple\nUMask=0077\n'
         text += 'Environment=PYTHONDONTWRITEBYTECODE=1\n'
         if self.state.get('public_key'):
             text += 'Environment=' + unit_quote('SYNCSLOP_RELEASE_PUBLIC_KEY=' + self.state['public_key']).replace('$$', '$') + '\n'
@@ -380,8 +512,10 @@ class Installer:
                 from server_update import timer
                 timer(self)
                 bundle = self.app / 'current'
+            options = s.get('options', {})
             save_json(self.config / 'devices.json', s['devices'])
             queue, work, monitor = Path(s['queue']), Path(s['work']), Path(s['monitor_state'])
+            self.guard_state()
             for path in (queue, work, monitor):
                 path.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
@@ -390,18 +524,24 @@ class Installer:
                 raise SetupError('Configured SFTP shared group is missing. Reopen setup with --queue-group naming an existing group.') from error
             environment = {**os.environ, 'SYNCSLOP_QUEUE_GROUP': s['queue_group']}
             subprocess.run([sys.executable, str(bundle / 'queue_worker.py'), 'init', str(queue)], check=True, capture_output=True, env=environment)
-            if self.home == Path.home().resolve() and os.geteuid() == 0:
+            bound = subprocess.run([sys.executable, str(bundle / 'scheduler.py'), '--queue', str(queue), '--work', str(work),
+                                    *(['--adopt'] if s.get('adopted') or s.get('installed') else []), 'bind'],
+                                   capture_output=True, text=True, env=environment)
+            if bound.returncode:
+                raise SetupError('Server state check failed: ' + bound.stderr.strip()[-400:])
+            # An adopted queue keeps the permissions its SFTP account already uses.
+            if self.home == Path.home().resolve() and os.geteuid() == 0 and not s.get('adopted'):
                 os.chown(queue / 'incoming', 0, shared_gid)
                 (queue / 'incoming').chmod(0o2770)
-            self.unit('syncslop-queue.service', [sys.executable, str(bundle / 'queue_worker.py'), 'watch', str(queue)], [queue], 'local-fs.target')
+            self.unit('syncslop-queue.service', [sys.executable, str(bundle / 'queue_worker.py'), 'watch', str(queue), *options.get('queue', [])], [queue], 'local-fs.target')
             self.unit('syncslop-scheduler.service', [sys.executable, str(bundle / 'scheduler.py'), '--queue', str(queue),
-                      '--work', str(work), '--controls', str(monitor), '--timeout', '3600', 'run'], [queue, work, monitor])
-            update_socket = Path('/run/syncslop-monitor/update.sock') if self.system else monitor / 'update.sock'
+                      '--work', str(work), '--controls', str(monitor), *options.get('scheduler', ['--timeout', '3600']), 'run'], [queue, work, monitor])
+            update_socket = SYSTEM['runtime'] / 'update.sock' if self.system else monitor / 'update.sock'
             self.unit('syncslop-monitor.service', [sys.executable, str(bundle / 'monitor.py'), '--listen', s['listen'],
                       '--port', str(s['port']), '--queue', str(queue), '--work', str(work), '--state', str(monitor),
                       '--devices', str(self.config / 'devices.json'), '--artifacts', str(s['artifacts']),
                       '--service-scope', 'system' if self.system else 'user',
-                      '--local-update-socket', str(update_socket)], [queue, work, monitor],
+                      '--local-update-socket', str(update_socket), *options.get('monitor', [])], [queue, work, monitor],
                       runtime_directory='syncslop-monitor' if self.system else None)
             credentials = monitor / 'credentials.json'
             connection = self.config / 'laptop-connection.json'
@@ -412,6 +552,7 @@ class Installer:
                 save_json(credentials, {'laptop': hashlib.sha256(token.encode()).hexdigest()})
                 save_json(connection, {'version': 1, 'device': 'laptop', 'server': s['server'], 'token': token,
                                        'sftp_host': s['listen'], 'sftp_user': s['sftp_user']})
+            s['state_created'] = True
             return
         config = self.config / 'agent.json'
         manager_path = self.home / '.local/state/syncslop-manager/local.json'
@@ -472,9 +613,46 @@ class Installer:
             # This name does not take over another app or old private worker's boot entry.
             self.write_owned(self.home / '.termux/boot/30-syncslop-companion', boot, 0o700)
 
-    def systemctl(self, *args):
+    def systemctl(self, *args, check=True):
         command = ['systemctl'] + ([] if self.system else ['--user']) + list(args)
-        subprocess.run(command, check=True, timeout=30, capture_output=True, text=True)
+        return subprocess.run(command, check=check, timeout=120, capture_output=True, text=True)
+
+    def unit_state(self, question, unit):
+        return self.systemctl(question, unit, check=False).stdout.strip()
+
+    def guard_state(self):
+        """Existing servers reuse their exact state; missing parts are never recreated."""
+        s = self.state
+        if s.get('mount') and not os.path.ismount(s['mount']):
+            raise SetupError('The queue storage is not mounted at ' + s['mount'] + '.')
+        if not (s.get('adopted') or s.get('state_created') or s.get('installed')):
+            return
+        for path in (Path(s['queue']) / 'state/bridge.sqlite', Path(s['work']), Path(s['monitor_state']) / 'credentials.json'):
+            if not path.exists():
+                raise SetupError('Saved server state is missing: ' + str(path) + '. Restore it from a backup; '
+                                 'starting empty could bring back deleted files or reset device pairing.')
+
+    def other_writers(self):
+        """Programs or enabled services outside this installation that use its state."""
+        s, found = self.state, []
+        paths = {str(Path(s[name])) for name in ('queue', 'work')}
+        for process in Path('/proc').glob('[0-9]*'):
+            try:
+                argv = [os.fsdecode(item) for item in (process / 'cmdline').read_bytes().split(b'\0')]
+            except OSError:
+                continue
+            script = next((item for item in argv[:6] if Path(item).name in ('scheduler.py', 'queue_worker.py')), None)
+            if script and paths & {item.partition('=')[2] or item for item in argv} and not script.startswith(str(self.app) + '/'):
+                found.append('process ' + process.name)
+        for folder in {self.units, Path(s.get('legacy', {}).get('folder', self.units))}:
+            for unit in sorted(folder.glob('*.service')) if folder.is_dir() else ():
+                if owned(unit) or not unit.is_file():
+                    continue
+                text = ' '.join(file.read_text(errors='replace') for file in [unit, *sorted(unit.with_name(unit.name + '.d').glob('*.conf'))])
+                if (any(name in text for name in ('scheduler.py', 'queue_worker.py')) and any(path in text for path in paths)
+                        and self.unit_state('is-enabled', unit.name) in ('enabled', 'enabled-runtime')):
+                    found.append(unit.name)
+        return found
 
     def start(self):
         if self.home != Path.home().resolve():
@@ -484,6 +662,11 @@ class Installer:
                 raise SetupError('The phone role starts only from Termux on Android.')
             subprocess.run([sys.executable, str(self.home / '.termux/boot/30-syncslop-companion')], check=True)
         else:
+            if self.state['role'] == 'server':
+                writers = self.other_writers()
+                if writers:
+                    raise SetupError('Another installation still uses this queue: ' + ', '.join(writers) +
+                                     '. Use "migrate" to move it here; two servers must never share a queue.')
             self.systemctl('daemon-reload')
             units = list(UNITS[self.state['role']])
             if self.state['role'] == 'laptop':
@@ -534,8 +717,10 @@ class Installer:
     def doctor(self, live=False, services=True):
         issues = []
         s = self.state
-        if not s.get('role'):
+        if not s.get('role') and not s.get('vault_root'):
             return ['Setup has not run in this home.']
+        if s.get('using_legacy'):
+            return []
         for name in RUNTIME:
             if not (Path(s.get('release', '/nonexistent')) / name).is_file():
                 issues.append('Missing installed source: ' + name)
@@ -543,6 +728,10 @@ class Installer:
             path = Path(s['public_key'])
             if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != s['public_key_sha256']:
                 issues.append('Release verification key differs or is missing.')
+        if s.get('vault_root'):
+            issues += self.vault_doctor(live and services)
+        if not s.get('role'):
+            return issues
         for name in UNITS[s['role']]:
             path = self.units / name
             if not owned(path):
@@ -561,6 +750,14 @@ class Installer:
         else:
             if not (Path(s['queue']) / 'state/bridge.sqlite').is_file():
                 issues.append('Queue database is missing.')
+            else:
+                try:
+                    self.guard_state()
+                    if s.get('state_created'):
+                        inspect_bridge(s['queue'], s['work'], s['monitor_state'])
+                except (OSError, ValueError, sqlite3.Error) as error:
+                    issues.append(str(error))
+                issues += ['Another installation also uses this queue: ' + writer for writer in (self.other_writers() if live else [])]
         if live:
             if services and s['role'] == 'phone' and not self.phone_companion_pid():
                 issues.append('The Termux companion is not running; reopen setup locally.')
@@ -587,8 +784,38 @@ class Installer:
                     issues.append('SFTP queue connection: ' + str(error))
         return issues
 
+    def vault_doctor(self, live):
+        issues = []
+        root = Path(self.state['vault_root'])
+        if self.state.get('vault_mount') and not os.path.ismount(self.state['vault_mount']):
+            return ['Vault storage is not mounted at ' + self.state['vault_mount'] + '.']
+        if not (root / 'app/installation.json').is_file() or not (root / 'app/device.json').is_file():
+            return ['Vault installation is missing from ' + str(root) + '.']
+        if not owned(self.units / VAULT_UNIT):
+            issues.append('Owned service is missing: ' + VAULT_UNIT)
+        config = load(root / 'app/device.json')
+        if config['collections']:
+            issues.append('This vault also has synced folders. Remove them in its settings if it should only receive backups.')
+        if live:
+            try:
+                value = vault_health(self, 5)
+                if value.get('runtime_error'):
+                    issues.append('Vault: ' + value['runtime_error'])
+            except (OSError, ValueError) as error:
+                issues.append(str(error))
+        return issues
+
     def uninstall(self, stop=False):
         role = self.state.get('role')
+        if self.state.get('vault_root'):
+            if stop:
+                self.systemctl('disable', '--now', VAULT_UNIT)
+            if owned(self.units / VAULT_UNIT):
+                (self.units / VAULT_UNIT).unlink()
+            print('Vault archives and keys were kept in ' + self.state['vault_root'])
+        if not role:
+            self.state['installed'] = False
+            save_json(self.record, self.state)
         if not role:
             return
         if stop and self.home != Path.home().resolve():
@@ -612,6 +839,543 @@ class Installer:
         print('Startup files removed. Config, credentials, releases, queue, trash, and sync folders were retained.')
 
 
+def legacy_plan(setup, args):
+    """Read an older bridge server's services and state. Changes nothing."""
+    folder, prefix = Path(args.legacy_units or SYSTEM['units']), args.legacy_name
+    commands, code = {}, set()
+    for role in LEGACY:
+        path = folder / (prefix + '-' + role + '.service')
+        if path.is_symlink() or not path.is_file():
+            raise SetupError('No older ' + role + ' service was found at ' + str(path) + '.')
+        if owned(path):
+            raise SetupError('This server already uses the current installer. Use update instead.')
+        source, commands[role] = legacy_options(unit_command(path), role)
+        code.add(source)
+    if len(code) != 1:
+        raise SetupError('The older services run from different folders. Review them before moving.')
+    code = code.pop()
+
+    def one(role, name, default=None):
+        values = [value for option, value in commands[role] if option == name]
+        if len(values) > 1:
+            raise SetupError('The old ' + role + ' service repeats --' + name + '.')
+        return values[0] if values else default
+
+    def rest(role, *consumed):
+        result = []
+        for name, value in commands[role]:
+            if name not in consumed:
+                result += ['--' + name] + ([] if value is None else [value])
+        return result
+
+    queue, work, controls = one('queue', 'queue'), one('scheduler', 'work'), one('scheduler', 'controls')
+    monitor = one('monitor', 'state', controls)
+    if not queue or not work or not monitor:
+        raise SetupError('The older scheduler does not name its queue, work and pairing folders.')
+    for other in (one('scheduler', 'queue'), one('monitor', 'queue', queue)):
+        if other != queue:
+            raise SetupError('The older services use different queues.')
+    if one('monitor', 'work', work) != work or (controls or monitor) != monitor:
+        raise SetupError('The older services use different work or pairing folders.')
+    for path in (queue, work, monitor):
+        if not Path(path).is_absolute() or Path(path).resolve() != Path(path) or not Path(path).is_dir():
+            raise SetupError('Server state must be an existing folder without links: ' + path)
+    listen = private_ipv4(one('monitor', 'listen', '127.0.0.1'))
+    if args.listen and args.listen != listen:
+        raise SetupError('The server address cannot change during a move; devices already use ' + listen + '.')
+    port = int(one('monitor', 'port', '8787'))
+    devices = load(one('monitor', 'devices')) if one('monitor', 'devices') else {}
+    devices = {name: getattr(args, name + '_address') or devices.get(name) for name in ('laptop', 'phone')}
+    if not all(devices.values()):
+        raise SetupError('This older version keeps device addresses in its code. Give them with --laptop-address and --phone-address.')
+    devices = {name: private_ipv4(value) for name, value in devices.items()}
+    if devices['laptop'] == devices['phone']:
+        raise SetupError('Each device needs its own private address.')
+    group = args.queue_group or grp.getgrgid((Path(queue) / 'outgoing').stat().st_gid).gr_name
+    artifacts = args.artifacts or one('monitor', 'artifacts') or next(
+        (code / name for name in ('downloads', 'dist') if (code / name).is_dir()), code / 'dist')
+    mount = Path(queue)
+    while not mount.is_mount():
+        mount = mount.parent
+    # Only the three services, and units that would start one of them again.
+    # Other services may share the name prefix and are left alone.
+    units = [prefix + '-' + role + '.service' for role in LEGACY]
+    for path in sorted(folder.iterdir()):
+        if path.suffix in ('.timer', '.path', '.socket') and path.is_file():
+            target = re.findall(r'(?m)^\s*(?:Unit|Service)\s*=\s*(\S+)', path.read_text(errors='replace'))
+            if (target[-1] if target else path.stem + '.service') in units[:len(LEGACY)]:
+                units.append(path.name)
+    return {
+        'state': {'listen': listen, 'port': port, 'server': 'http://' + listen + ':' + str(port), 'devices': devices,
+                  'queue': queue, 'work': work, 'monitor_state': monitor, 'artifacts': str(artifacts),
+                  'sftp_user': args.sftp_user or group, 'queue_group': group, 'mount': str(mount) if mount != Path('/') else None,
+                  'options': {'queue': rest('queue', 'queue'),
+                              'scheduler': rest('scheduler', 'queue', 'work', 'controls'),
+                              'monitor': rest('monitor', 'listen', 'port', 'queue', 'work', 'state', 'devices', 'artifacts',
+                                              'service-scope', 'local-update-socket')}},
+        'legacy': {'folder': str(folder), 'code': str(code), 'units': units},
+        'inspection': inspect_bridge(queue, work, monitor),
+    }
+
+
+def report_plan(plan):
+    s, found = plan['state'], plan['inspection']
+    print('Older bridge server found: ' + s['server'])
+    print('  Queue, work and pairing stay in place: ' + ', '.join((s['queue'], s['work'], s['monitor_state'])))
+    print('  Paired devices kept: ' + ', '.join(found['paired']))
+    print('  Saved history: ' + (', '.join(found['baselines']) or 'none'))
+    print('  Waiting changes: ' + str(found.get('pending_paths', 0)) + '; phone files held for the laptop: ' + str(found['staged_phone_files']))
+    print('  Kept settings: ' + shlex.join(s['options']['queue'] + s['options']['scheduler'] + s['options']['monitor']))
+
+
+def idle_locks(setup, locks):
+    """Hold each collection's operation lock. A running sync refuses the switch."""
+    for path in sorted((Path(setup.state['work']) / 'collections').glob('*/.operation.lock')):
+        lock = locks.enter_context(path.open('r+'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise SetupError('A sync is running for ' + path.parent.name + '. Try again when it finishes.') from error
+
+
+def backup_bridge(setup, plan):
+    """Copy stopped state with its links and owners, then prove the copy is usable."""
+    s, legacy = setup.state, setup.state['legacy']
+    root = Path(s['backup_root'])
+    target = root / ('bridge-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-' + secrets.token_hex(3))
+    target.mkdir(parents=True, mode=0o700)
+    target.chmod(0o700)
+    folder = Path(legacy['folder'])
+    units = [folder / name for name in legacy['units']]
+    units += [path.with_name(path.name + '.d') for path in units if path.with_name(path.name + '.d').is_dir()]
+    (target / 'units').mkdir()
+    subprocess.run(['cp', '-a', '--', *map(str, units), str(target / 'units')], check=True, capture_output=True, text=True)
+    for name, source in (('queue', s['queue']), ('work', s['work']), ('monitor', s['monitor_state']), ('code', legacy['code'])):
+        subprocess.run(['cp', '-a', '--', source, str(target / name)], check=True, capture_output=True, text=True)
+    before, after = inspect_bridge(s['queue'], s['work'], s['monitor_state']), inspect_bridge(target / 'queue', target / 'work', target / 'monitor')
+    if before != after:
+        raise SetupError('The backup differs from the server state.')
+    save_json(target / 'manifest.json', {'version': 1, 'created': int(time.time()), 'state': after,
+                                        'folders': {name: s[key] for name, key in (('queue', 'queue'), ('work', 'work'), ('monitor', 'monitor_state'))},
+                                        'code': legacy['code'], 'enabled': legacy['enabled'], 'active': legacy['active']})
+    os.sync()
+    return target, after
+
+
+def restore_legacy(setup):
+    """Return to the older services. They continue from the current state files."""
+    s, legacy = setup.state, setup.state['legacy']
+    ours = [unit for unit in (*UNITS['server'], 'syncslop-update.timer') if owned(setup.units / unit)]
+    if ours:
+        setup.systemctl('daemon-reload')
+        setup.systemctl('disable', '--now', *ours)
+        for unit in ours:
+            if setup.unit_state('is-active', unit) == 'active':
+                raise SetupError('The new service did not stop: ' + unit)
+    if legacy['enabled']:
+        setup.systemctl('enable', *legacy['enabled'])
+    if legacy['active']:
+        setup.systemctl('start', *legacy['active'])
+        time.sleep(setup.settle)
+        for unit in legacy['active']:
+            if setup.unit_state('is-active', unit) != 'active':
+                raise SetupError('The older service did not start again: ' + unit + '. Its files and state are unchanged; check its log.')
+    s.pop('legacy_switch', None)
+    s.update(installed=False, started=False, using_legacy=True)
+    save_json(setup.record, s)
+
+
+def migrate(setup, args):
+    """Move an older bridge server to this signed installation, state in place."""
+    from server_update import health
+    s = setup.state
+    if s.get('legacy_switch') and args.check:
+        raise SetupError('An earlier move was interrupted. Run migrate without --check to return to the older services first. Nothing was changed.')
+    if s.get('legacy_switch'):
+        print('An earlier move was interrupted. Returning to the older services first.')
+        restore_legacy(setup)
+    if s.get('role') and not (s.get('adopted') and not s.get('installed')):
+        raise SetupError('This home already has an installation. Use status or update.')
+    plan = legacy_plan(setup, args)
+    report_plan(plan)
+    state, legacy = plan['state'], plan['legacy']
+    backup_root = Path(args.backup_dir or (SYSTEM['backups'] if setup.units == SYSTEM['units'] else setup.state_root / 'backups')).absolute()
+    existing = next(path for path in (backup_root, *backup_root.parents) if path.exists())
+    needed = disk_bytes(state['queue'], state['work'], state['monitor_state'], legacy['code'])
+    if shutil.disk_usage(existing).free < needed * 1.2 + 256 * 1024**2:
+        raise SetupError('Not enough free space for a full backup in ' + str(backup_root) + '.')
+    if args.check:
+        with ExitStack() as locks:
+            probe = argparse.Namespace(state=state)
+            idle_locks(probe, locks)
+        print('Ready to move. Nothing was changed. The move stops the server briefly and needs about ' + str(needed // 1024**2 + 1) + ' MB for its backup.')
+        return
+    if not setup.system or os.geteuid() != 0 and setup.units == SYSTEM['units']:
+        raise SetupError('Run the move as root with --system.')
+    if not (setup.source / 'server-signature.json').is_file():
+        raise SetupError('Move only to a signed server release. Extract syncslop-server.zip and run its installer.')
+    if not args.public_key and not s.get('public_key'):
+        raise SetupError('Give the release verification key with --public-key.')
+    legacy['active'] = [unit for unit in legacy['units'] if setup.unit_state('is-active', unit) == 'active']
+    legacy['enabled'] = [unit for unit in legacy['units'] if setup.unit_state('is-enabled', unit) == 'enabled']
+    if not {args.legacy_name + '-' + role + '.service' for role in LEGACY} <= set(legacy['active']):
+        raise SetupError('The older services are not all running. Fix them first, so a failed move can return to them.')
+    setup.trust(args.public_key)
+    s.update(state, role='server', system=True, adopted=True, legacy=legacy, backup_root=str(backup_root))
+    save_json(setup.record, s)
+    setup.release()
+    with ExitStack() as locks:
+        idle_locks(setup, locks)
+        # Recorded first: a crash from here on returns to the older services.
+        s['legacy_switch'] = 'started'
+        save_json(setup.record, s)
+        try:
+            setup.systemctl('stop', *[unit for unit in legacy['active'] if not unit.endswith('.service')],
+                            *[unit for unit in legacy['active'] if unit.endswith('.service')])
+            for unit in legacy['active']:
+                if setup.unit_state('is-active', unit) == 'active':
+                    raise SetupError('The older service did not stop: ' + unit)
+            for path in (Path(s['work']) / 'scheduler.lock', Path(s['queue']) / 'state/worker.lock'):
+                with path.open('a+') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            print('• Backing up', flush=True)
+            backup, saved = backup_bridge(setup, plan)
+            legacy['backup'] = str(backup)
+            save_json(setup.record, s)
+            print('  Backup verified: ' + str(backup))
+            locks.close()
+            print('• Starting the new services', flush=True)
+            setup.generate()
+            current = inspect_bridge(s['queue'], s['work'], s['monitor_state'])
+            if {**current, 'transfers': None} != {**saved, 'transfers': None}:
+                raise SetupError('Server state changed while it was stopped.')
+            setup.systemctl('daemon-reload')
+            setup.systemctl('start', *UNITS['server'])
+            health(setup)
+            time.sleep(setup.settle)
+            health(setup)
+            if load(Path(s['monitor_state']) / 'credentials.json') != load(backup / 'monitor/credentials.json'):
+                raise SetupError('Device pairing changed during the move.')
+            setup.systemctl('enable', *UNITS['server'])
+            setup.systemctl('disable', *legacy['units'])
+        except BaseException as error:
+            locks.close()
+            print('The move did not finish: ' + str(error) + '. Returning to the older services.', file=sys.stderr)
+            restore_legacy(setup)
+            print('The older server is running again with its own state.', file=sys.stderr)
+            raise
+    s.pop('legacy_switch')
+    s.pop('using_legacy', None)
+    s.update(installed=True, started=True)
+    save_json(setup.record, s)
+    if not args.no_timer:
+        setup.systemctl('enable', '--now', 'syncslop-update.timer')
+    install_command(setup)
+    print('The server now runs the signed release. The older files stay in ' + legacy['code'] + '.')
+    print('Check both devices end to end. To return: syncslop rollback --to-legacy')
+
+
+def install_command(setup):
+    """A short command for people. Never replaces somebody else's program."""
+    path = SYSTEM['command'] if setup.units == SYSTEM['units'] else setup.home / '.local/bin/syncslop'
+    if (path.exists() or path.is_symlink()) and not owned(path):
+        print('Kept the existing ' + str(path) + '. Run ' + str(setup.app / 'current/installer.py') + ' directly.')
+        return
+    text = '#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', '-E', '-s', str(setup.app / 'current/installer.py'),
+                                          '--home', str(setup.home)]) + ' "$@"\n'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    setup.write_owned(path, text, 0o755)
+
+
+def vault_config(setup, args=None):
+    from peer_installer import InstallConfig
+    root = Path(setup.state['vault_root'])
+    return InstallConfig(home=setup.home, private_dir=root / 'app', data_root=root / 'data', startup=False, open_browser=False,
+                         receive_only=True, device_name=(args and args.name) or None)
+
+
+def vault_release(args, key, folder):
+    """The signed app bundle, from local files or the public release."""
+    from peer_installer import MAX_BUNDLE, MAX_METADATA, _download, verify_metadata
+    if bool(args and args.vault_bundle) != bool(args and args.vault_metadata):
+        raise SetupError('Give --vault-bundle and --vault-metadata together.')
+    if args and args.vault_bundle:
+        return Path(args.vault_bundle), Path(args.vault_metadata), verify_metadata(Path(args.vault_metadata).absolute(), key)
+    metadata, bundle = Path(folder) / 'syncslop-peer.json', Path(folder) / 'syncslop-peer.zip'
+    metadata.write_bytes(_download(PEER_CHANNEL, MAX_METADATA))
+    release = verify_metadata(metadata, key)
+    if not release.get('bundle_url'):
+        raise SetupError('The published vault release has no download address.')
+    bundle.write_bytes(_download(release['bundle_url'], MAX_BUNDLE))
+    return bundle, metadata, release
+
+
+def vault_local(setup, path, value=None):
+    from peer_installer import _local, _manifest
+    state = Path(setup.state['vault_root']) / 'app'
+    return _local(state, _manifest(state), path, value)
+
+
+def vault_action(setup, action, args, timeout=60):
+    identity = secrets.token_hex(16)
+    vault_local(setup, '/api/actions', {'id': identity, 'action': action, 'args': args})
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = vault_local(setup, '/api/jobs/' + identity)
+        if job['state'] == 'failed':
+            raise SetupError(job['result'].get('message', 'The vault could not finish this request.'))
+        if job['state'] == 'done':
+            return job['result']
+        time.sleep(.2)
+    raise SetupError('The vault is still working. Check status and try again.')
+
+
+def vault_install(setup, args):
+    from peer_installer import control, install_bundle, plan_install
+    s = setup.state
+    root = Path(args.vault_dir or s.get('vault_root') or (SYSTEM['vault'] if setup.units == SYSTEM['units']
+                else setup.home / '.local/state/syncslop-vault')).absolute()
+    if s.get('vault_root') and str(root) != s['vault_root']:
+        raise SetupError('The vault already uses ' + s['vault_root'] + '. Its archives cannot be moved by installing again.')
+    for name in ('queue', 'work', 'monitor_state'):
+        other = Path(s[name]) if s.get(name) else None
+        if other and (root == other or root in other.parents or other in root.parents):
+            raise SetupError('Keep the vault separate from the bridge folders.')
+    if not s.get('vault_root') and root.exists() and any(root.iterdir()):
+        raise SetupError('The vault folder is not empty: ' + str(root) + '. Choose a new one, or restore its installation record.')
+    mount = root if root.exists() else next(path for path in root.parents if path.exists())
+    while not mount.is_mount():
+        mount = mount.parent
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    s.update(vault_root=str(root), vault_mount=str(mount) if mount != Path('/') else None)
+    save_json(setup.record, s)
+    config = vault_config(setup, args)
+    if not (config.state_dir / 'installation.json').exists():
+        blockers = plan_install(config)['blockers']
+        if blockers:
+            raise SetupError(blockers[0])
+        with tempfile.TemporaryDirectory(prefix='syncslop-vault-') as folder:
+            bundle, metadata, _ = vault_release(args, Path(s['public_key']), folder)
+            install_bundle(config, bundle, metadata, Path(s['public_key']))
+        control(config.state_dir, 'stop')
+    address = args.vault_address or args.listen
+    settings = config.state_dir / 'device.json'
+    value = load(settings)
+    if address and value['peer_host'] != private_ipv4(address):
+        # The vault serves pinned HTTPS on this one private address.
+        control(config.state_dir, 'start')
+        try:
+            vault_action(setup, 'network.apply', {'choice': 'existing', 'local_network': True, 'device_address': private_ipv4(address)})
+        finally:
+            control(config.state_dir, 'stop')
+        value = load(settings)
+    if args.vault_port and value.get('peer_port') != args.vault_port:
+        if value.get('peers'):
+            raise SetupError('Paired devices already use port ' + str(value['peer_port']) + '.')
+        value['peer_port'] = args.vault_port
+        save_json(settings, value)
+    text = '[Unit]\nDescription=Syncslop vault\nAfter=network-online.target\nWants=network-online.target\n'
+    if s.get('vault_mount'):
+        text += 'RequiresMountsFor=' + unit_quote(s['vault_mount']) + '\nConditionPathIsMountPoint=' + s['vault_mount'].replace('%', '%%') + '\n'
+    text += '[Service]\nType=simple\nUMask=0077\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nExecStart=' + ' '.join(unit_quote(item) for item in (
+        sys.executable, '-B', '-E', '-s', setup.app / 'current/installer.py', '--home', setup.home, 'vault-run')) + '\n'
+    text += 'Restart=on-failure\nRestartSec=5\nTimeoutStopSec=60\nNice=10\nNoNewPrivileges=true\nPrivateTmp=true\n'
+    if setup.system:
+        text += 'ProtectSystem=strict\nReadWritePaths=' + unit_quote(root) + '\n'
+    text += '[Install]\nWantedBy=' + ('multi-user.target' if setup.system else 'default.target') + '\n'
+    setup.write_owned(setup.units / VAULT_UNIT, text)
+
+
+def vault_run(setup):
+    """Become the verified vault program in this service's process."""
+    from peer_installer import _lock, _manifest, _recover, _verify_installed
+    state = Path(setup.state['vault_root']) / 'app'
+    with _lock(state):
+        _recover(state)
+        manifest = _manifest(state)
+        source = _verify_installed(state, manifest['active'])
+    os.chdir(source)
+    os.execv(manifest['python'], [manifest['python'], '-B', str(source / 'peer_app.py'), '--config', manifest['config_file'], 'run'])
+
+
+def vault_health(setup, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            status = vault_local(setup, '/api/status')
+            if status.get('running') and status.get('engine_ready'):
+                return status
+        except (OSError, ValueError, KeyError, RuntimeError):
+            pass
+        time.sleep(.5)
+    raise SetupError('The vault did not become ready. Its archives are unchanged; check journalctl -u ' + VAULT_UNIT + '.')
+
+
+def vault_switch(setup, change):
+    """Run a signed version change with the service stopped, then prove health."""
+    from peer_installer import control
+    state = Path(setup.state['vault_root']) / 'app'
+    active = setup.unit_state('is-active', VAULT_UNIT) == 'active'
+    if active:
+        setup.systemctl('stop', VAULT_UNIT)
+    try:
+        # This restores the previous version by itself when the new one fails.
+        change(state)
+    finally:
+        control(state, 'stop')
+        if active:
+            setup.systemctl('start', VAULT_UNIT)
+            vault_health(setup)
+
+
+def vault_update(setup, args=None, retry=False):
+    from peer_installer import _manifest, update_bundle
+    s = setup.state
+    if not s.get('installed'):
+        return 'not installed'
+    failure = setup.state_root / 'vault-failed-update.json'
+    with tempfile.TemporaryDirectory(prefix='syncslop-vault-') as folder:
+        bundle, metadata, release = vault_release(args, Path(s['public_key']), folder)
+        if release['version'] <= _manifest(Path(s['vault_root']) / 'app')['highest_version']:
+            return 'current'
+        identity = {'version': release['version'], 'sha256': release['sha256']}
+        if not retry and load(failure, {}) == identity:
+            return 'failed_before'
+        save_json(failure, identity)
+        vault_switch(setup, lambda state: update_bundle(state, bundle, metadata))
+        failure.unlink()
+    return 'updated'
+
+
+def queue_summary(setup):
+    s = setup.state
+    with closing(sqlite3.connect((Path(s['queue']) / 'state/bridge.sqlite').as_uri() + '?mode=ro', uri=True, timeout=30)) as db:
+        ready = db.execute("SELECT count(*) FROM transfers WHERE state='ready' AND destination!='coordinator'").fetchone()[0]
+        held = db.execute('SELECT count(*) FROM phone_relay WHERE sha256 IS NOT NULL').fetchone()[0]
+    return ready, held
+
+
+def status(setup):
+    """Short facts about each part. Returns 0 only when everything asked for runs."""
+    s, healthy = setup.state, True
+    if not s.get('role') and not s.get('vault_root'):
+        print('Syncslop is not installed for this account.')
+        return 1
+    release = load(Path(s['release']) / 'release.json', {}) if s.get('release') else {}
+    print('Version: ' + str(release.get('version', 'unknown')) + (' (signed)' if s.get('server_signed') else ' (unsigned)'))
+    if s.get('role') == 'server':
+        if s.get('using_legacy'):
+            print('Bridge: the older server is in use')
+        else:
+            states = {unit: setup.unit_state('is-active', unit) for unit in UNITS['server']}
+            healthy = all(value == 'active' for value in states.values())
+            print('Bridge: ' + ('running at ' + s['server'] if healthy else 'needs attention: ' + ', '.join(
+                unit + ' ' + (value or 'unknown') for unit, value in states.items() if value != 'active')))
+            try:
+                ready, held = queue_summary(setup)
+                print('  Waiting for devices: ' + str(ready) + ' transfers. Phone files held for the laptop: ' + str(held))
+                paired = load(Path(s['monitor_state']) / 'credentials.json', {})
+                reports = load(Path(s['monitor_state']) / 'reports.json', {})
+                for device in s['devices']:
+                    seen = reports.get(device, {}).get('received_at')
+                    print('  ' + device.capitalize() + ': ' + ('paired' if device in paired else 'not paired') +
+                          (', last seen ' + time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(seen)) if seen else ''))
+            except (OSError, ValueError, sqlite3.Error) as error:
+                healthy = False
+                print('  Queue status is unavailable: ' + str(error))
+    if s.get('vault_root'):
+        try:
+            value = vault_local(setup, '/api/status')
+            ready = value.get('engine_ready') is True
+            print('Vault: ' + ('running, ' + str(value.get('archive_count', 0)) + ' archived versions' if ready else 'storage needs attention'))
+            if value.get('runtime_error'):
+                print('  ' + value['runtime_error'])
+            for identity, peer in value.get('peers', {}).items():
+                print('  ' + (peer.get('name') or identity[:8]) + ': ' + ('connected before' if peer.get('confirmed') else 'waiting for first connection') +
+                      (', may store backups' if identity in value.get('vault_sources', []) else ''))
+            healthy = healthy and ready
+        except (OSError, ValueError, KeyError, RuntimeError):
+            healthy = False
+            print('Vault: not running')
+    return 0 if healthy else 1
+
+
+def connect(setup, args):
+    """Guide one device at a time and wait until it really connects."""
+    s, target = setup.state, args.target
+    if target not in ('vault', 'laptop', 'phone'):
+        raise SetupError('Choose what to connect: vault, laptop or phone.')
+    if target == 'vault':
+        if not s.get('vault_root'):
+            raise SetupError('This server has no vault. Add one with install --headless --vault.')
+        if args.reply:
+            result = vault_action(setup, 'pairing.confirm', {'code': args.reply.strip()})
+            print('Reply accepted.')
+            wait_vault_peer(setup, lambda value: result['paired'], args.wait)
+            return
+        code = vault_action(setup, 'pairing.create', {'direct': True, 'vault': True})['code']
+        from base64 import urlsafe_b64decode
+        raw = code.split(':', 1)[1]
+        ticket = json.loads(urlsafe_b64decode(raw + '=' * (-len(raw) % 4)))['ticket']
+        print('On the device to back up, open Syncslop → Devices → Join a device and paste this private code:\n\n' + code + '\n')
+        print('It works once and expires in 10 minutes. The device may then store backups here.')
+        print('If the device shows a reply code instead, run: syncslop connect vault --reply CODE', flush=True)
+
+        def joined(value):
+            last = value.get('last_pairing') or {}
+            if last.get('ticket') == ticket and last.get('failed'):
+                raise SetupError('The device answered, but the pairing could not be saved. Create another code.')
+            return last.get('peer_id') if last.get('ticket') == ticket else None
+        wait_vault_peer(setup, joined, args.wait)
+        print('Next, on that device: edit a folder and choose this server as its backup destination.')
+        return
+    if s.get('role') != 'server' or s.get('using_legacy'):
+        raise SetupError('This server has no bridge from this installation.')
+    credentials = Path(s['monitor_state']) / 'credentials.json'
+    before = load(credentials, {}).get(target)
+    if before and not args.replace:
+        raise SetupError('The ' + target + ' is already paired and keeps working. Use --replace only when setting it up again; '
+                         'the current pairing stops when the new code is used.')
+    request = urllib.request.Request(s['server'] + '/api/pairing', json.dumps({'device': target}).encode(),
+                                     {'Content-Type': 'application/json', 'Origin': s['server']}, method='POST')
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=10) as response:
+        code = json.loads(response.read(65537))['code']
+    print('On the ' + target + ', open Syncslop → Devices → Private server and enter:\n\n  Address: ' + s['server'] + '\n  Code:    ' + code + '\n')
+    print('The code works once, only from ' + s['devices'][target] + ', and expires in 10 minutes.', flush=True)
+    deadline = time.monotonic() + args.wait
+    paired = False
+    while time.monotonic() < deadline:
+        if not paired and load(credentials, {}).get(target) != before:
+            paired = True
+            started = time.time()
+            print('The ' + target + ' used the code. Waiting for its first report.', flush=True)
+        if paired and load(Path(s['monitor_state']) / 'reports.json', {}).get(target, {}).get('received_at', 0) >= started - 5:
+            print('Connected. The ' + target + ' is reporting to this server.')
+            return
+        time.sleep(1)
+    raise SetupError('The ' + target + (' is paired but has not reported yet. Open Syncslop there and check its network.' if paired
+                     else ' has not used the code yet. Check that it is on the private network, then run this again.'))
+
+
+def wait_vault_peer(setup, identify, seconds):
+    deadline, accepted = time.monotonic() + seconds, False
+    while time.monotonic() < deadline:
+        try:
+            value = vault_local(setup, '/api/status')
+        except (OSError, ValueError, KeyError):
+            value = {}  # Saving a pairing restarts the listener briefly.
+        peer = identify(value)
+        if peer and value.get('peers', {}).get(peer, {}).get('confirmed'):
+            print('Connected to ' + (value['peers'][peer].get('name') or peer[:8]) + '.')
+            return
+        if peer and not accepted:
+            accepted = True
+            print('The device accepted. Waiting for its first connection.', flush=True)
+        time.sleep(1)
+    raise SetupError('The device accepted but has not connected yet. Keep it awake on the private network and check status.' if accepted
+                     else 'No device used the code. Check that it can reach this server, then run this again.')
+
+
 def configure(installer, args):
     s = installer.state
     if s.get('role'):
@@ -621,7 +1385,7 @@ def configure(installer, args):
             raise SetupError('--system is only for a server installation run as root.')
         if s['role'] == 'server' and os.geteuid() == 0 and installer.home == Path.home().resolve():
             installer.system = True
-            installer.units = Path('/etc/systemd/system')
+            installer.units = SYSTEM['units']
         s['system'] = installer.system
         if s['role'] == 'server' and args.queue_group:
             s['queue_group'] = args.queue_group
@@ -640,7 +1404,7 @@ def configure(installer, args):
         raise SetupError('--system is only for a server installation run as root.')
     if role == 'server' and os.geteuid() == 0 and installer.home == Path.home().resolve():
         installer.system = True
-        installer.units = Path('/etc/systemd/system')
+        installer.units = SYSTEM['units']
     print('Alpha setup uses your existing private network and SFTP queue. Existing Headscale is preserved.')
     if role == 'server':
         s['listen'] = private_ipv4(args.listen or prompt('This server private IPv4 address', '127.0.0.1'))
@@ -718,7 +1482,28 @@ def configure(installer, args):
 
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command', nargs='?', default='setup', choices=('setup', 'doctor', 'repair', 'upgrade', 'rollback', 'uninstall', 'dashboard'))
+    p.add_argument('command', nargs='?', default='setup', choices=(
+        'setup', 'install', 'status', 'doctor', 'update', 'migrate', 'connect', 'repair', 'upgrade', 'rollback', 'uninstall', 'dashboard', 'vault-run'))
+    p.add_argument('target', nargs='?', help='connect only: vault, laptop or phone.')
+    p.add_argument('--headless', action='store_true', help='Server without questions or desktop. Combine with --bridge, --vault or both.')
+    p.add_argument('--bridge', action='store_true', help='Pass changes between a laptop and a phone that use the SFTP queue.')
+    p.add_argument('--vault', action='store_true', help='Keep backup copies for paired Syncslop devices.')
+    p.add_argument('--vault-dir', type=Path, help='New private folder for vault archives.')
+    p.add_argument('--vault-address', help='Private address where devices reach the vault; defaults to --listen.')
+    p.add_argument('--vault-port', type=int, help='Fixed vault port, for example 8471.')
+    p.add_argument('--vault-bundle', type=Path, help='Local signed syncslop-peer.zip.')
+    p.add_argument('--vault-metadata', type=Path, help='Local signed syncslop-peer.json.')
+    p.add_argument('--name', help='Vault name shown on other devices.')
+    p.add_argument('--check', action='store_true', help='migrate only: check everything and change nothing.')
+    p.add_argument('--to-legacy', action='store_true', help='rollback only: return to the services used before migrate.')
+    p.add_argument('--legacy-units', type=Path, default=None, help=argparse.SUPPRESS)
+    p.add_argument('--legacy-name', default='bridge', help='migrate only: name before -queue, -scheduler and -monitor.')
+    p.add_argument('--backup-dir', type=Path, help='migrate only: where the full state backup is kept.')
+    p.add_argument('--no-timer', action='store_true', help='Do not enable automatic signed updates.')
+    p.add_argument('--retry', action='store_true', help='update only: try a release that failed before.')
+    p.add_argument('--reply', help='connect vault only: the reply code from the device.')
+    p.add_argument('--replace', action='store_true', help='connect laptop or phone only: pair again.')
+    p.add_argument('--wait', type=int, default=600, help='connect only: seconds to wait for the device.')
     p.add_argument('--role', choices=tuple(UNITS))
     p.add_argument('--home', type=Path, default=Path.home(), help='Stage a separate installation home; never starts live services.')
     p.add_argument('--source', type=Path, default=Path(__file__).parent)
@@ -743,6 +1528,123 @@ def parser():
     return p
 
 
+def headless_install(installer, args):
+    global HEADLESS
+    HEADLESS = True
+    s = installer.state
+    if not (args.bridge or args.vault):
+        raise SetupError('Choose --bridge, --vault or both.')
+    if s.get('role') not in (None, 'server'):
+        raise SetupError('This home already has the ' + s['role'] + ' role.')
+    if s.get('using_legacy') or s.get('legacy_switch'):
+        raise SetupError('This server is using its older services. Run migrate instead.')
+    real = installer.home == Path.home().resolve()
+    if real and os.geteuid() == 0:
+        installer.system, installer.units = True, SYSTEM['units']
+    if args.bridge and not s.get('role') and any((Path(args.legacy_units or SYSTEM['units']) / (args.legacy_name + '-' + role + '.service')).is_file() for role in LEGACY):
+        raise SetupError('An older bridge server exists here. Run migrate --check first; installing beside it would start from empty state.')
+    if args.vault or s.get('vault_root'):
+        if args.vault_port is not None and not 1024 <= args.vault_port <= 65535:
+            raise SetupError('Use a vault port from 1024 to 65535.')
+    if args.bridge:
+        args.role = 'server'
+        installer.checkpoint('configuration', lambda: configure(installer, args))
+    else:
+        installer.trust(args.public_key)
+    if not s.get('public_key'):
+        raise SetupError('Give the release verification key with --public-key. Signed updates need it.')
+    s['system'] = installer.system
+    if args.vault and not s.get('vault_root'):
+        installer.checkpoint('vault_check', lambda: private_ipv4(args.vault_address or args.listen or ''))
+    if s.get('role') != 'server':
+        s['vault_root_planned'] = True
+    signed = (installer.source / 'server-signature.json').is_file()
+    if not signed:
+        raise SetupError('Install from the signed server release: extract syncslop-server.zip and run its installer.')
+    installer.checkpoint('source_install', installer.release)
+    if s.get('role') == 'server':
+        installer.checkpoint('components', installer.generate)
+    else:
+        from server_update import timer
+        timer(installer)
+    if args.vault:
+        installer.checkpoint('vault', lambda: vault_install(installer, args))
+    s.pop('vault_root_planned', None)
+    issues = installer.checkpoint('verification', installer.doctor)
+    if issues:
+        raise SetupError('; '.join(issues))
+    if not args.no_start:
+        if not real:
+            raise SetupError('A staged --home cannot start services on this machine.')
+        if s.get('role') == 'server':
+            if not installer.system:
+                raise SetupError('The bridge needs root system services. Run the installer as root.')
+            installer.checkpoint('startup', installer.start)
+            from server_update import health
+            health(installer)
+        if s.get('vault_root'):
+            installer.systemctl('daemon-reload')
+            installer.systemctl('enable', VAULT_UNIT)
+            installer.systemctl('restart', VAULT_UNIT)
+            installer.checkpoint('vault_check', lambda: vault_health(installer) and None)
+            if not args.no_timer:
+                installer.systemctl('enable', '--now', 'syncslop-update.timer')
+        if args.no_timer:
+            installer.systemctl('disable', '--now', 'syncslop-update.timer')
+        issues = installer.checkpoint('connection_check', lambda: installer.doctor(True))
+        if issues:
+            raise SetupError('; '.join(issues))
+    s['installed'] = True
+    save_json(installer.record, s)
+    install_command(installer)
+    print('Syncslop server ' + ('prepared' if args.no_start else 'is running') + '.')
+    if s.get('role') == 'server':
+        print('Connect a device to the bridge: syncslop connect laptop, or syncslop connect phone')
+    if s.get('vault_root'):
+        print('Connect a device to the vault: syncslop connect vault')
+
+
+def rollback_server(installer, args):
+    """Return every signed part to its previous release, checking health."""
+    from server_update import health, installed as verified
+    s = installer.state
+    done = []
+    if s.get('role') == 'server' and s.get('previous_release') and not args.vault:
+        previous, current = Path(s['previous_release']), Path(s['release'])
+        verified(previous, Path(s['public_key']))
+        with ExitStack() as locks:
+            idle_locks(installer, locks)
+            installer.systemctl('stop', *UNITS['server'])
+            try:
+                installer.pointer(previous)
+                locks.close()
+                installer.systemctl('start', *UNITS['server'])
+                health(installer)
+            except Exception:
+                installer.pointer(current)
+                installer.systemctl('restart', *UNITS['server'])
+                health(installer)
+                raise
+        # Remembered, or the timer would install the same release again.
+        stamp = hashlib.sha256((current / 'server-signature.json').read_bytes()).hexdigest()
+        version = json.loads((current / 'release.json').read_bytes())['version_code']
+        save_json(installer.state_root / 'server-failed-update.json', {'version': version, 'signature_sha256': stamp})
+        s.update(release=str(previous), previous_release=str(current), highest_server=json.loads((previous / 'release.json').read_bytes())['version_code'])
+        save_json(installer.record, s)
+        done.append('bridge')
+    if s.get('vault_root') and not args.bridge:
+        from peer_installer import InstallError, rollback
+        try:
+            vault_switch(installer, rollback)
+            done.append('vault')
+        except InstallError as error:
+            if not done or args.vault:
+                raise SetupError(str(error)) from error
+    if not done:
+        raise SetupError('No previous installed release is available.')
+    print('Returned to the previous release: ' + ' and '.join(done) + '. Queue, pairing and archives were kept.')
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     if sys.version_info < (3, 11):
@@ -751,7 +1653,20 @@ def main(argv=None):
         raise SystemExit('This alpha installer supports Linux and Termux. Native Windows and Android are planned.')
     if not 1024 <= args.port <= 65535:
         raise SystemExit('Use a dashboard port from 1024 to 65535.')
-    installer = Installer(args.home, args.source, args.system)
+    # These only look, so they leave no trace of their own either.
+    looking = args.command in ('status', 'connect', 'vault-run') or (args.command == 'migrate' and args.check)
+    installer = Installer(args.home, args.source, args.system, create=not looking)
+    server = installer.state.get('role') == 'server' or installer.state.get('vault_root')
+    # Reading, waiting for a device and running the vault never block an update.
+    unlocked = {'status': status, 'connect': lambda setup: connect(setup, args), 'vault-run': vault_run}
+    if looking and args.command == 'migrate':
+        unlocked['migrate'] = lambda setup: migrate(setup, args)
+    if args.command in unlocked:
+        try:
+            return unlocked[args.command](installer) or 0
+        except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
+            print('Syncslop needs attention: ' + str(error), file=sys.stderr)
+            return 1
     lock = open(installer.state_root / 'setup.lock', 'a+')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -764,6 +1679,41 @@ def main(argv=None):
                 print('Needs repair: ' + issue)
             print('Setup health: ' + ('needs repair' if issues else 'prepared files verified'))
             return 1 if issues else 0
+        if args.command == 'migrate':
+            migrate(installer, args)
+            return 0
+        if args.command == 'install' or args.headless:
+            if not args.headless:
+                raise SetupError('Use install --headless with --bridge, --vault or both. For a laptop or phone, use setup.')
+            headless_install(installer, args)
+            return 0
+        if args.command == 'update':
+            if not server:
+                raise SetupError('Update this device from Syncslop itself.')
+            if installer.state.get('using_legacy'):
+                raise SetupError('This server is using its older services. Run migrate instead.')
+            import server_update
+            print('server: ' + server_update.update(installer, retry=args.retry))
+            if installer.state.get('vault_root'):
+                print('vault: ' + vault_update(installer, args, args.retry))
+            return 0
+        if args.command == 'rollback' and args.to_legacy:
+            if not installer.state.get('legacy') or installer.state.get('using_legacy'):
+                raise SetupError('There are no older services to return to.')
+            with ExitStack() as locks:
+                idle_locks(installer, locks)
+                installer.systemctl('stop', *UNITS['server'])
+                locks.close()
+                installer.state['legacy_switch'] = 'returning'
+                save_json(installer.record, installer.state)
+                restore_legacy(installer)
+            print('The older server is running again with the current state.')
+            return 0
+        if args.command == 'rollback' and server and installer.state.get('installed') and installer.state.get('started', bool(installer.state.get('vault_root'))):
+            rollback_server(installer, args)
+            return 0
+        if installer.state.get('using_legacy') and args.command in ('setup', 'repair', 'upgrade'):
+            raise SetupError('This server is using its older services. Run migrate instead.')
         if args.command == 'uninstall':
             installer.uninstall(not args.no_start)
             return 0
@@ -809,8 +1759,8 @@ def main(argv=None):
         if not installer.state.get('public_key'):
             print('Signed automatic updates are unavailable until an external release public key is configured.')
         return 0
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        print('Setup needs attention: ' + str(error), file=sys.stderr)
+    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
+        print('Setup needs attention: ' + str(error) + ((' ' + error.stderr.strip()[-400:]) if isinstance(error, subprocess.CalledProcessError) and isinstance(error.stderr, str) else ''), file=sys.stderr)
         print('Progress is saved in ' + str(installer.record) + '. Reopen the same setup to retry.', file=sys.stderr)
         return 1
     finally:

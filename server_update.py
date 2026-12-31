@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,8 +26,21 @@ TIMER = 'syncslop-update.timer'
 FAILED = 'server-failed-update.json'
 
 
+def names(stamp):
+    """Every signed file. Later releases may add files; they list them here.
+
+    Servers before 0.4.6.20 accept only FILES, so a release that adds files must
+    wait until those servers no longer need a direct update.
+    """
+    added = stamp.get('added', [])
+    if (not isinstance(added, list) or len(added) > 32 or len(set(added)) != len(added) or set(added) & {*FILES, STAMP, 'release_key.json', 'VERSION'}
+            or any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.(py|js|css|html|json|txt)', name) for name in added)):
+        raise ValueError('Unexpected server inventory')
+    return (*FILES, *added)
+
+
 def verify(files, key):
-    if set(files) != set(FILES) | {STAMP}:
+    if STAMP not in files or set(files) != {*names(json.loads(files[STAMP])), STAMP}:
         raise ValueError('Unexpected server inventory')
     version = json.loads(files['release.json'])['version_code']
     if type(version) is not int or version <= 0:
@@ -37,7 +51,7 @@ def verify(files, key):
 
 def description(files):
     return {'package': 'syncslop-server-v1', 'files': {
-        name: hashlib.sha256(files[name]).hexdigest() for name in FILES}}
+        name: hashlib.sha256(files[name]).hexdigest() for name in sorted(files) if name != STAMP}}
 
 
 def package(source, target, private, public):
@@ -54,7 +68,7 @@ def package(source, target, private, public):
 def unpack(data, key):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
-        if (len(entries) != len(FILES) + 1 or sum(e.file_size for e in entries) > LIMIT
+        if (not len(FILES) < len(entries) <= len(FILES) + 33 or len({e.filename for e in entries}) != len(entries) or sum(e.file_size for e in entries) > LIMIT
                 or len(data) > LIMIT):
             raise ValueError('Unexpected server package size')
         files = {e.filename: archive.read(e) for e in entries}
@@ -62,7 +76,8 @@ def unpack(data, key):
 
 
 def installed(folder, key):
-    return verify({name: (folder / name).read_bytes() for name in (*FILES, STAMP)}, key)
+    stamp = (folder / STAMP).read_bytes()
+    return verify({STAMP: stamp, **{name: (folder / name).read_bytes() for name in names(json.loads(stamp))}}, key)
 
 
 def timer(setup):
@@ -77,6 +92,8 @@ def timer(setup):
 
 
 def health(setup):
+    if setup.state.get('role') != 'server':
+        return  # A vault-only server has its own check.
     url = setup.state['server'] + '/api/health'
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(15):
@@ -95,14 +112,15 @@ def health(setup):
 def update(setup, *, retry=False):
     """Install the newest signed release, once unless a person asks to retry it."""
     state = setup.state
-    if state.get('role') != 'server' or not state.get('server_signed') or not state.get('installed'):
+    bridge = state.get('role') == 'server'
+    if not (bridge or state.get('vault_root')) or not state.get('server_signed') or not state.get('installed'):
         raise ValueError('Only signed, completed server installations can auto-update')
     key = Path(state['public_key'])
     if hashlib.sha256(key.read_bytes()).hexdigest() != state['public_key_sha256']:
         raise ValueError('Server trust pin changed')
     previous = Path(state['release'])
     current = setup.app / 'current'
-    units = UNITS['server']
+    units = UNITS['server'] if bridge else ()
     old = installed(previous, key)
     for unit in units:
         path = setup.units / unit
@@ -112,7 +130,8 @@ def update(setup, *, retry=False):
     if journal.exists():
         # The setup record is the commit point, including after power loss.
         setup.pointer(previous)
-        setup.systemctl('restart', *units)
+        if units:
+            setup.systemctl('restart', *units)
         health(setup)
         journal.unlink()
     if current.resolve() != previous:
@@ -137,7 +156,7 @@ def update(setup, *, retry=False):
         raise ValueError('Staged server differs from verified release')
     health(setup)
     with ExitStack() as locks:
-        for folder in sorted((Path(state['work']) / 'collections').glob('*')):
+        for folder in sorted((Path(state['work']) / 'collections').glob('*')) if bridge else ():
             if folder.is_dir() and not folder.is_symlink():
                 lock = locks.enter_context((folder / '.operation.lock').open('a+'))
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -146,16 +165,19 @@ def update(setup, *, retry=False):
         save_json(failure, identity)
         save_json(journal, {'version': version})
         try:
-            setup.systemctl('stop', *units)
+            if units:
+                setup.systemctl('stop', *units)
             setup.pointer(target)
-            setup.systemctl('start', *units)
+            if units:
+                setup.systemctl('start', *units)
             health(setup)
             changed = dict(state, release=str(target), previous_release=str(previous), highest_server=version)
             save_json(setup.record, changed)
             setup.state = changed
         except Exception:
             setup.pointer(previous)
-            setup.systemctl('restart', *units)
+            if units:
+                setup.systemctl('restart', *units)
             health(setup)
             journal.unlink()
             raise
@@ -168,4 +190,8 @@ if __name__ == '__main__':
     root = Path.home().resolve()
     with (root / '.local/state/syncslop-setup/setup.lock').open('a+') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(update(Installer(root), retry=sys.argv[1:] == ['--retry']))
+        setup = Installer(root)
+        print(update(setup, retry=sys.argv[1:] == ['--retry']))
+        if setup.state.get('vault_root'):
+            from installer import vault_update
+            print('vault: ' + vault_update(setup, retry=sys.argv[1:] == ['--retry']))

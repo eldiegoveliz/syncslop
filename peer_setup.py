@@ -112,6 +112,14 @@ class SetupController:
         if existing:
             existing_key = Path(existing['key_file']).read_bytes()
             if not hmac.compare_digest(existing_key, key):
+                # A pairing that never connected may only exist on this side,
+                # for example when its invitation expired. Let it be repeated.
+                if not self.app.engine.confirmed(peer_id):
+                    key_file = self.secure.atomic_write('peer-' + peer_id + '.key', key)
+                    if __import__('os').name != 'nt':
+                        key_file.chmod(0o600)
+                    existing.update({**endpoint, 'name': name, 'key_file': str(key_file)})
+                    return
                 raise ValueError('This device is already paired; remove the old pairing explicitly first')
             existing.update({**endpoint, 'name': name})
         else:
@@ -120,7 +128,11 @@ class SetupController:
                 key_file.chmod(0o600)
             peers.append({'id': peer_id, 'name': name, 'key_file': str(key_file), **endpoint})
 
-    def create_pairing(self):
+    def create_pairing(self, args=None):
+        args = args or {}
+        for option in ('direct', 'vault'):
+            if type(args.get(option, False)) is not bool:
+                raise ValueError('Invalid pairing option')
         ticket = secrets.token_hex(16)
         key = secrets.token_bytes(32)
         value = {'version': 1, 'kind': 'invite', 'ticket': ticket,
@@ -128,6 +140,9 @@ class SetupController:
             'device_name': str(self.app.config.get('device_name') or socket.gethostname())[:64],
             'collections': [v['id'] for v in self.config['collections']],
             **self.advertised(), 'key': key.hex()}
+        # direct: this device accepts the reply over the network, so nobody
+        # carries a second code back. vault: the new device may store backups.
+        value.update({option: True for option in ('direct', 'vault') if args.get(option)})
         self.pending.atomic_write(ticket + '.json', encoded({'invite': value, 'used': False}))
         return {'code': encode_code(value), 'expires': value['expires'], 'next': 'Paste this code on the other device, then paste its reply here'}
 
@@ -140,7 +155,8 @@ class SetupController:
             previous = json.loads(marker.read_text())
             if previous['invite_digest'] != hashlib.sha256(encoded(invite)).hexdigest():
                 raise ValueError('This invitation ticket has conflicting contents')
-            return {'reply': previous['reply'], '_reload': True}
+            return {'reply': previous['reply'], 'peer_id': invite['device_id'],
+                'delivered': self._deliver_reply(invite, previous['reply']), '_reload': True}
         key = bytes.fromhex(invite['key'])
         self._peer(invite, key)
         reply = {'version': 1, 'kind': 'reply', 'ticket': invite['ticket'], 'expires': invite['expires'],
@@ -152,7 +168,37 @@ class SetupController:
         # Config is committed before the reusable reply is acknowledged locally.
         self.save()
         self.pending.atomic_write(marker.name, encoded({'invite_digest': hashlib.sha256(encoded(invite)).hexdigest(), 'reply': code}))
-        return {'reply': code, '_reload': True}
+        # delivered means the other device accepted it. It still has to apply it;
+        # the first authenticated exchange is what confirms the pairing.
+        return {'reply': code, 'peer_id': invite['device_id'],
+            'delivered': self._deliver_reply(invite, code), '_reload': True}
+
+    def _deliver_reply(self, invite, reply):
+        """Return the reply directly when invited to; otherwise a person carries it."""
+        if invite.get('direct') is not True:
+            return False
+        from peer_transport import deliver_pairing
+        endpoint = _endpoint(invite, allow_loopback=self.config.get('allow_loopback_pairing', False))
+        try:
+            return deliver_pairing(endpoint, reply, bytes.fromhex(invite['key']), invite['ticket'])
+        except (OSError, ValueError):
+            return False
+
+    def accept_direct_reply(self, code):
+        """Check a reply received from the network. Returns its ticket and proof."""
+        reply = decode_code(code)
+        if reply.get('kind') != 'reply' or reply.get('invited_by') != self.app.engine.device_id:
+            raise ValueError('Unexpected pairing reply')
+        value = json.loads(self.pending.path(reply['ticket'] + '.json').read_text())
+        if value['invite'].get('direct') is not True:
+            raise ValueError('This invitation needs confirmation on its device')
+        if value.get('used') and value.get('peer_id') != reply['device_id']:
+            raise ValueError('This invitation was already used by another device')
+        key = bytes.fromhex(value['invite']['key'])
+        proof = reply.pop('proof', '')
+        if not hmac.compare_digest(proof, hmac.new(key, encoded(reply), hashlib.sha256).hexdigest()):
+            raise ValueError('Pairing reply did not match this invitation')
+        return reply['ticket'], hmac.new(key, b'accepted:' + reply['ticket'].encode(), hashlib.sha256).hexdigest()
 
     def confirm_pairing(self, code):
         reply = decode_code(code)
@@ -169,6 +215,10 @@ class SetupController:
                 raise ValueError('This invitation was already used by another device')
             return {'paired': reply['device_id']}
         self._peer(reply, key)
+        if value['invite'].get('vault') is True:
+            sources = self.config.setdefault('vault_sources', [])
+            if reply['device_id'] not in sources:
+                sources.append(reply['device_id'])
         self.save()
         value.update({'used': True, 'peer_id': reply['device_id']})
         self.pending.atomic_write(path.name, encoded(value))
@@ -323,7 +373,7 @@ class SetupController:
                 raise ValueError('Choose the computer that will keep the backup.')
             return self.settings({'collections': [*self.config['collections'], folder]})
         if action == 'pairing.create':
-            return self.create_pairing()
+            return self.create_pairing(args)
         if action == 'pairing.import':
             return self.import_pairing(args['code'])
         if action == 'pairing.confirm':

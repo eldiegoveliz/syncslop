@@ -88,6 +88,13 @@ final class NativePeerControls {
                         activity.getString(R.string.paste_invitation_on_pc));
                 break;
             case "join":
+                if (result.optBoolean("delivered")) {
+                    // Accepted there; Overview shows when both really connect.
+                    pairingCode = "";
+                    notice(activity.getString(R.string.pairflow_accepted));
+                    activity.showPeerScreen("folders");
+                    break;
+                }
                 showCode(activity.getString(R.string.reply_code), result.optString("reply"),
                         activity.getString(R.string.pairflow_return_reply));
                 break;

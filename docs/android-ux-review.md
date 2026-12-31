@@ -34,11 +34,10 @@ For a first preview, use a clean installation of the matching bundle. An APK
 installed over an older peer with the same release number can still open that
 peer's existing local page. Its saved folder rules continue to apply.
 
-The current pairing protocol requires sending an invitation and bringing back
-a reply. The screen names both devices' actions and makes the codes easy to
-copy. A future pairing improvement should be evaluated on whether two people
-can finish without sending a code through another app. That would require a
-separate change to the pairing interaction.
+One private invitation is enough when both devices can reach each other. The
+screen says that a device accepted, then waits for a real connection before it
+says **Connected**. The reply code remains for older versions and for devices
+that cannot reach each other while pairing.
 
 ## How status should read
 

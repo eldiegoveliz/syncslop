@@ -1,6 +1,9 @@
 # Set up the Syncslop alpha
 
 This guide sets up a Linux coordinator, one Linux laptop, and one Termux phone.
+For a server without a desktop, for backups, or to move an older server, use the
+[server guide](server.md).
+
 Keep the coordinator reachable while the devices sync. Use matching collection
 names, such as `documents`, on both devices.
 

@@ -490,6 +490,8 @@ class InstallerTest(unittest.TestCase):
             system_home = self.root / 'system-server'
             args = self.setup_args()
             args[args.index('--home') + 1] = str(system_home)
+            # The first server owns that queue, so this one needs its own.
+            args[args.index('--queue') + 1] = str(self.root / 'chroot/system-queue')
             self.run_setup(args + ['--system'])
             monitor_unit = system_home / '.local/share/syncslop/deploy/system/syncslop-monitor.service'
             self.assertTrue(monitor_unit.is_file())

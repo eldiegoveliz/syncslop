@@ -23,6 +23,9 @@ import uuid
 from peer_store import CHUNK_BYTES, MAX_METADATA_BYTES, MAX_VERSIONS, PeerError, PeerRejectedError, PeerCapacityError, PeerSourceUnavailable, SHA, canonical, identifier, digest_file
 
 
+PAIRING_PATH = '/v1/pair'
+
+
 def request_signature(key, method, path, device, timestamp, nonce, body):
     message = canonical([method,path,device,str(timestamp),nonce,hashlib.sha256(body).hexdigest()])
     return hmac.new(key,message,hashlib.sha256).hexdigest()
@@ -554,6 +557,38 @@ def _apply_available(engine):
         engine._filesystem_lock.release()
 
 
+def deliver_pairing(endpoint, code, key, ticket, timeout=10):
+    """Hand a pairing reply to the inviting device; True once it proves receipt."""
+    url = urlsplit(endpoint['url'])
+    pin = endpoint.get('tls_fingerprint')
+    if url.scheme == 'https':
+        if not pin:
+            return False
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=timeout, context=context)
+    else:
+        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=timeout)
+    try:
+        connection.connect()
+        if pin:
+            certificate = connection.sock.getpeercert(binary_form=True)
+            if not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), pin):
+                return False
+        connection.request('POST', PAIRING_PATH, body=canonical({'code': code}), headers={'Content-Type': 'application/json'})
+        response = connection.getresponse()
+        value = response.read(4097)
+        if response.status != 200 or len(value) > 4096:
+            return False
+        expected = hmac.new(key, b'accepted:' + ticket.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(str(_json(value).get('proof', '')), expected)
+    except (http.client.HTTPException, PeerError):
+        return False
+    finally:
+        connection.close()
+
+
 class _HTTPServer(ThreadingHTTPServer):
     # Close joins in-flight requests before the engine closes its one SQLite
     # connection. Each request has a bounded socket deadline.
@@ -681,6 +716,15 @@ class PeerServer:
                     if len(body) != length:
                         raise PeerError('Request body was interrupted')
                     self.server.limit(self.connection,None)
+                    if self.command == 'POST' and self.path == PAIRING_PATH:
+                        # The sender is not paired yet. The reply itself carries
+                        # proof of the one-use invitation key.
+                        receive = getattr(engine,'receive_pairing',None)
+                        code = _json(body).get('code') if len(body) <= 20000 else None
+                        if receive is None or not isinstance(code,str):
+                            raise PeerError('Direct pairing is not available')
+                        self._reply(200,canonical(receive(code)),'application/json',None,'')
+                        return
                     peer = self.headers.get('X-Syncslop-Device','')
                     nonce = self.headers.get('X-Syncslop-Nonce','')
                     timestamp = int(self.headers.get('X-Syncslop-Time','0'))
@@ -692,6 +736,7 @@ class PeerServer:
                         if not hmac.compare_digest(signature,self.headers.get('X-Syncslop-Signature','')):
                             raise PeerError('Authentication failed')
                         engine.store.nonce(peer,nonce,timestamp)
+                    engine.note_contact(peer)
                     payload,content_type = owner.dispatch(peer,self.command,self.path,body)
                     replied = self._reply(200,payload,content_type,key,nonce)
                     if replied and payload_request(self.path):

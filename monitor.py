@@ -613,9 +613,10 @@ button,a{font:inherit;margin:.25rem .5rem .25rem 0}output{display:block;overflow
 </style><main><h1>Syncslop</h1><p>Open Syncslop on your phone or computer to manage files.</p>
 <a href="/download/phone.apk">Android</a>
 <a href="https://github.com/eldiegoveliz/syncslop/releases/latest">Windows and Linux</a>
-<p id="open-status" role="status"></p><details><summary>Pair a new device</summary><p>Choose the device you are setting up. Enter its code in Syncslop within ten minutes.</p>
+<p id="open-status" role="status"></p><details><summary>Pair a new device</summary><p>Choose the device you are setting up. In Syncslop there, open Devices, then Private server, and enter this address and code. Devices that already work need no new code.</p>
 <button data-device="phone">Phone code</button><button data-device="laptop">Computer code</button>
-<output role="status"></output></details></main>
+<dl id="pair-code" hidden><dt>Address</dt><dd><code id="pair-address"></code></dd><dt>Code</dt><dd><code id="pair-value"></code> <button id="pair-copy">Copy code</button></dd></dl>
+<output id="pair-status" role="status"></output></details></main>
 <script>
 async function enterApp(){
   const fragment=new URLSearchParams(location.hash.slice(1));
@@ -631,14 +632,42 @@ async function enterApp(){
   }catch(error){status.textContent=error.message}
 }
 enterApp();
+const pairStatus=document.querySelector('#pair-status'),pairCode=document.querySelector('#pair-code');
+let pairing=0;
+async function pairRequest(path,body){
+  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const result=await response.json();if(!response.ok)throw Error(result.error||'Pairing failed');return result;
+}
+async function followPairing(code,name,run){
+  let accepted=0;
+  while(run===pairing){
+    let progress;
+    try{progress=await pairRequest('/api/pairing-status',{code});}
+    catch(error){pairStatus.textContent='The server is not answering. Checking again...';}
+    if(run!==pairing)return;
+    if(progress?.state==='connected'){pairCode.hidden=true;pairStatus.textContent='Connected. The '+name+' is reporting to this server.';return;}
+    if(progress?.state==='expired'){pairCode.hidden=true;pairStatus.textContent='This code expired or the server restarted. Request another code to try again.';return;}
+    if(progress?.state==='paired'){
+      accepted=accepted||Date.now();pairCode.hidden=true;
+      pairStatus.textContent=Date.now()-accepted>60000?'The '+name+' accepted the code but has not reported yet. Open Syncslop there and check its network. This page keeps checking.':'The '+name+' accepted the code. Waiting for its first report...';
+    }else if(progress)pairStatus.textContent='Waiting for the '+name+'. The code works once, for ten minutes.'+(progress.already_paired?' Using it replaces the current pairing of that device.':'');
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+}
 for(const button of document.querySelectorAll('button[data-device]')) button.onclick=async()=>{
-  const output=document.querySelector('output');
-  button.disabled=true;output.textContent='Requesting code...';
+  const run=++pairing,name=button.dataset.device==='phone'?'phone':'computer';
+  button.disabled=true;pairCode.hidden=true;pairStatus.textContent='Requesting code...';
   try{
-    const response=await fetch('/api/pairing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:button.dataset.device})});
-    const result=await response.json();if(!response.ok)throw Error(result.error||'Pairing failed');
-    output.textContent=result.code;
-  }catch(error){output.textContent=error.message}finally{button.disabled=false}
+    const result=await pairRequest('/api/pairing',{device:button.dataset.device});
+    document.querySelector('#pair-address').textContent=location.origin;
+    document.querySelector('#pair-value').textContent=result.code;
+    pairCode.hidden=false;followPairing(result.code,name,run);
+  }catch(error){pairStatus.textContent=error.message}finally{button.disabled=false}
+};
+document.querySelector('#pair-copy').onclick=async()=>{
+  const code=document.querySelector('#pair-value');
+  try{await navigator.clipboard.writeText(code.textContent);pairStatus.textContent='Code copied.';}
+  catch{getSelection().selectAllChildren(code);pairStatus.textContent='Select and copy the code.';}
 };
 </script></html>"""
 
@@ -757,13 +786,18 @@ def handler_for(monitor, html, host, downloads=None):
                     raise ReportError('Unexpected website origin')
                 path = urlsplit(self.path).path
                 reply_headers = {}
-                if path == '/api/pairing':
+                if path in ('/api/pairing', '/api/pairing-status'):
                     if origin != 'http://' + host or self.client_address[0] not in (
                         *monitor.devices.addresses.values(), monitor.management_address, '127.0.0.1'):
                         raise ReportError('Open setup from your private dashboard')
-                    if set(value) != {'device'}:
-                        raise ReportError('Invalid pairing request')
-                    result = monitor.devices.issue(value['device'])
+                    if path.endswith('-status'):
+                        if set(value) != {'code'} or not isinstance(value['code'], str):
+                            raise ReportError('Invalid pairing request')
+                        result = monitor.devices.progress(value['code'])
+                    else:
+                        if set(value) != {'device'}:
+                            raise ReportError('Invalid pairing request')
+                        result = monitor.devices.issue(value['device'])
                 elif path == '/api/enroll':
                     if set(value) != {'code'} or not isinstance(value['code'], str):
                         raise ReportError('Invalid setup code')

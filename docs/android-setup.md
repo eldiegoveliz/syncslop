@@ -50,9 +50,11 @@ an older sync app already manages your files.
    **Review setup**, then **Apply this setup**.
 2. On your phone, tap **Create invitation**, then **Copy invitation**. Pass the
    code privately to yourself, or use **Share code**. Paste it on the other device under
-   **Connect devices → Join a device**. Tap **Join and create reply**.
-3. Copy the reply back to the phone. Paste it into **Reply from the other device**
-   and tap **Finish pairing**.
+   **Connect devices → Join a device** and tap **Join device**.
+3. Wait until both devices show **Connected**. If they cannot reach each other,
+   check the network and tap **Try again**, or copy the reply code back to the
+   phone under **The other device shows a reply code**. Older versions always
+   use the reply code.
 4. Return to the Android app. In **Overview**, tap **Setup guide**. Choose
    **Full sync** or **Vault backup**, then tap **Continue** to configure a
    folder and check your first transfer.

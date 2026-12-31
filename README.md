@@ -36,6 +36,7 @@ Pair directly on the same Wi-Fi or Ethernet network. Tailscale is optional. See 
 
 - **Two-way sync.** Keep shared folders in sync and resume interrupted transfers.
 - **Vault backup.** Keep earlier file versions on another device. [Set up a vault](docs/vaults.md).
+- **Linux server.** Run a bridge, a backup vault, or both without a desktop. [Set up a server](docs/server.md).
 - **File recovery.** Restore captured files from 30-day trash. Review conflicts and large deletion batches before applying them.
 
 ## Privacy and diagnostics

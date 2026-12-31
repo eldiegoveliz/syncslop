@@ -50,6 +50,9 @@ class InstallConfig:
     open_browser: bool = True
     private_dir: Path | None = None
     hidden_data: bool = False
+    # A server that only receives backups must not start with a synced folder.
+    receive_only: bool = False
+    device_name: str | None = None
 
     @property
     def state_dir(self):
@@ -477,6 +480,11 @@ def _first_config(config, state):
         'collections': [{'id': 'files', 'root': str(data / 'files'), 'excludes': []}],
         'peers': [], 'peer_host': '127.0.0.1', 'peer_port': 0, 'dashboard_port': 0,
         'open_browser': False, 'network': {'choice': 'existing'}, 'installer_state_dir': str(state)}
+    if config.receive_only:
+        value['collections'] = []
+        (data / 'files').rmdir()
+    if config.device_name:
+        value['device_name'] = config.device_name
     path = state / 'device.json'
     _json(path, value)
     return path
@@ -1328,7 +1336,7 @@ def android_overview(value):
         for peer_id, peer in list(peers.items())[:64]:
             name = ''.join(c for c in (peer.get('name') or '')[:80] if c.isprintable()).strip()
             pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
-            state = ('Status unavailable' if unavailable else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
+            state = ('Status unavailable' if unavailable else 'Waiting for first connection' if peer.get('confirmed') is False else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
             device_rows.append({'id': peer_id, 'name': name or 'Paired device', 'state': state,
                                 'applied': peer.get('applied', 0), 'pending': peer.get('pending', 0),
                                 'tone': 'attention' if peer.get('error') else 'active' if pending and not unavailable else ''})
@@ -1424,6 +1432,9 @@ def _android_control(state, manifest, request):
             return {'state': 'failed', 'message': 'Update the sync engine to add folders here.'}
         if operation == 'network':
             args = {'choice': 'existing', 'local_network': True}
+        if operation == 'invite':
+            # The phone need not collect a second code when both can connect.
+            args = {'direct': True}
         _local(state, manifest, '/api/actions', {'id': identifier, 'action': operations[operation], 'args': args})
     deadline = time.monotonic() + 4
     while True:
@@ -1440,7 +1451,7 @@ def _android_control(state, manifest, request):
                     'confirm': 'Check the reply code and try again.',
                     'folder': 'Check that the folder is accessible and separate from your other sync folders.',
                 }.get(operation, 'The operation couldn’t finish. Try again.')}
-            return {'state': status, **{key: result[key] for key in ('code', 'reply', 'expires', 'engine_ready') if key in result}}
+            return {'state': status, **{key: result[key] for key in ('code', 'reply', 'delivered', 'expires', 'engine_ready') if key in result}}
         if time.monotonic() >= deadline:
             return {'state': 'pending'}
         time.sleep(.15)

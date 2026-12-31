@@ -7,6 +7,8 @@ import json
 import os
 import sqlite3
 import time
+import uuid
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from automation import MAX_REVIEW_PATHS, AutomationError, Coordinator, LocalTransport, MAX_BATCH_BYTES, PathsChanged, DirectoryRecovery
@@ -582,6 +584,112 @@ class Scheduler:
         return report
 
 
+class WorkBinding:
+    """Tie one queue to one work directory and hold both for one scheduler.
+
+    Baselines in the work directory prove which deletions were already applied.
+    Coordinating an old queue from an empty directory, or old baselines from an
+    empty queue, would bring back deleted files or lose waiting ones. Each side
+    names the other, so replacing either stops here instead of starting over.
+    """
+
+    def __init__(self, queue, work):
+        self.queue, self.work = Path(queue), Path(work)
+        self.database = self.queue / 'state/bridge.sqlite'
+        self.record = self.work / 'coordinator.json'
+        self.locks = []
+        self.known = None
+
+    def close(self):
+        while self.locks:
+            self.locks.pop().close()
+
+    def lock(self):
+        # The work lock also stops schedulers from before 0.4.6.20. The queue
+        # lock stops a second one that was given another work directory.
+        self.work.mkdir(parents=True, exist_ok=True)
+        for path in (self.work / 'scheduler.lock', self.queue / 'state/coordinator.lock'):
+            if not path.parent.is_dir():
+                raise SchedulerError('the queue is not initialized')
+            stream = open(path, 'a+')
+            self.locks.append(stream)
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                self.close()
+                raise SchedulerError('a scheduler is already running for this queue or work directory') from error
+
+    def baselines(self):
+        return sorted(path.parent.name for path in self.work.glob('collections/*/baseline.meta.json'))
+
+    def connect(self):
+        db = sqlite3.connect(self.database.absolute().as_uri() + '?mode=rw', uri=True, timeout=30)
+        db.execute('CREATE TABLE IF NOT EXISTS coordinator (id TEXT NOT NULL)')
+        return db
+
+    def worked_together(self, db):
+        """Whether a job this work directory issued went through this queue."""
+        jobs = sorted(self.work.glob('collections/*/jobs/*.json'), key=lambda path: path.stat().st_mtime)[-200:]
+        return any(db.execute('SELECT 1 FROM transfers WHERE path=? LIMIT 1', ('jobs/' + job.name,)).fetchone()
+                   for job in jobs)
+
+    def save(self, identity, state):
+        value = {'version': 1, 'id': identity, 'state': state, 'baselines': self.baselines()}
+        temporary = self.record.with_name(self.record.name + '.new')
+        with open(temporary, 'w') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, self.record)
+        self.known = value['baselines']
+
+    def remember(self):
+        """Record baselines made since the start, so losing one is noticed."""
+        if self.known is not None and self.known != self.baselines():
+            self.save(json.loads(self.record.read_bytes())['id'], 'bound')
+
+    def bind(self, *, adopt=False):
+        """Return whether both sides are bound. adopt is a person's or the
+        installer's explicit statement that these two belong together."""
+        mine = json.loads(self.record.read_bytes()) if self.record.exists() else None
+        history = bool((self.work / 'scheduler.sqlite').exists() or self.baselines())
+        if not self.database.is_file():
+            if mine or history:
+                raise SchedulerError('the work directory has history but its queue database is missing. Restore or mount the original queue')
+            raise SchedulerError('the queue is not initialized')
+        with closing(self.connect()) as db:
+            if self.baselines() and not (self.work / 'scheduler.sqlite').exists():
+                raise SchedulerError('the scheduler database is missing. Restore it from a backup')
+            row = db.execute('SELECT id FROM coordinator').fetchone()
+            owner = row[0] if row else None
+            if mine:
+                if owner != mine['id'] and not (owner is None and mine['state'] == 'binding'):
+                    raise SchedulerError('this queue and work directory belong to different installations. Restore the original pair')
+                missing = sorted(set(mine['baselines']) - set(self.baselines()))
+                if missing:
+                    raise SchedulerError('the saved history is missing for: ' + ', '.join(missing) + '. Restore it from a backup')
+                if mine['state'] == 'bound' and not (self.work / 'scheduler.sqlite').exists():
+                    raise SchedulerError('the scheduler database is missing. Restore it from a backup')
+            elif owner is not None:
+                raise SchedulerError('this queue belongs to another work directory. Starting with a new one could bring back deleted files')
+            else:
+                used = db.execute('SELECT 1 FROM transfers LIMIT 1').fetchone() is not None
+                if used and not history:
+                    raise SchedulerError('this queue already has history but the work directory is empty. Use the original work directory')
+                if history and not adopt and not self.worked_together(db):
+                    return False
+            identity = mine['id'] if mine else uuid.uuid4().hex
+            if owner is None:
+                self.save(identity, 'binding')
+                with db:
+                    db.execute('INSERT INTO coordinator VALUES (?)', (identity,))
+            # Created here so its later absence always means loss.
+            (self.work / 'scheduler.sqlite').touch(mode=0o600)
+            self.save(identity, 'bound')
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="automatically run sync cycles from device change notices"
@@ -597,7 +705,10 @@ def main():
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--interval", type=float, default=0.5)
     parser.add_argument("--debounce", type=float, default=0.5)
-    parser.add_argument("command", choices=("once", "run"))
+    parser.add_argument("--adopt", action="store_true",
+                        help="with bind: state that this existing queue and work directory belong together")
+    parser.add_argument("command", choices=("once", "run", "bind"),
+                        help="bind only checks and records which work directory owns the queue")
     args = parser.parse_args()
     if args.collections is None:
         args.collections = ["downloads", "pictures", "documents"]
@@ -608,12 +719,18 @@ def main():
     if args.debounce < 0 or args.debounce > 60:
         parser.error("--debounce must be between 0 and 60 seconds")
 
-    args.work.mkdir(parents=True, exist_ok=True)
-    lock = open(args.work / "scheduler.lock", "a+")
+    binding = WorkBinding(args.queue, args.work)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as error:
-        raise SystemExit("error: scheduler is already running") from error
+        binding.lock()
+        if not binding.bind(adopt=args.adopt):
+            print(json.dumps({"status": "unconfirmed", "error": "This queue and work directory were used before, but "
+                              "nothing proves they belong together. Run the installer's repair to confirm them."}), flush=True)
+    except (SchedulerError, OSError, ValueError, KeyError, sqlite3.Error) as error:
+        binding.close()
+        raise SystemExit(f"error: {error}") from error
+    if args.command == "bind":
+        binding.close()
+        return
 
     scheduler = None
     try:
@@ -690,6 +807,8 @@ def main():
                         "status": "retrying", "collection": collection,
                         "error": str(error), "paths": len(paths),
                     }, sort_keys=True), flush=True)
+            if reports:
+                binding.remember()
             if args.command == "once":
                 print(json.dumps({
                     "events": scheduler.pending(),
@@ -708,7 +827,7 @@ def main():
     finally:
         if scheduler is not None:
             scheduler.close()
-        lock.close()
+        binding.close()
 
 
 if __name__ == "__main__":

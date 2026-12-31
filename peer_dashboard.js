@@ -86,8 +86,8 @@ function renderPeers(status){
   }
   for(const [id,peer]of entries){
     const backups=status.archive_targets_pending?.[id]||0,error=peerError(id,peer,status),unshared=peer.unshared_collections||[];
-    const waiting=peer.waiting||peer.pending||backups||error||unshared.length;
-    const label=error?'Connection needs attention':unshared.length?'Folder setup needed':backups?'Awaiting backup receipt':waiting?'Waiting for device':'Paired';
+    const waiting=peer.confirmed===false||peer.waiting||peer.pending||backups||error||unshared.length;
+    const label=peer.confirmed===false?'Waiting for first connection':error?'Connection needs attention':unshared.length?'Folder setup needed':backups?'Awaiting backup receipt':waiting?'Waiting for device':'Paired';
     const counts=[];
     if(peer.pending)counts.push(peer.pending+' sync changes waiting');
     if(backups)counts.push(backups+' backup item'+(backups===1?'':'s')+' waiting');
@@ -105,7 +105,7 @@ function renderPeers(status){
     const detail=node('details',undefined,'peer-detail'),summary=node('summary',undefined,'folder-preview');
     detail.dataset.peer=id;detail.open=opened.has(id);summary.dataset.peer=id;summary.append(...rowContent());detail.append(summary);
     const body=node('div',undefined,'peer-detail-body');
-    body.append(node('p',status.engine_ready===false?'Storage is unavailable. These are the saved pairing details.':'Paired with this device. Transfers retry automatically when the other device is reachable.','muted'));
+    body.append(node('p',status.engine_ready===false?'Storage is unavailable. These are the saved pairing details.':peer.confirmed===false?'The pairing is saved, but these devices have not connected yet. Keep both awake on the same network. If this does not clear, pair them again with a new invitation.':'Paired with this device. Transfers retry automatically when the other device is reachable.','muted'));
     if(error)body.append(node('p','Last connection failed: '+error+'. Check that the device is running and reachable.','archive-error'));
     if(unshared.length)body.append(node('p','Folders not shared here: '+unshared.join(', ')+'. Add matching folders in two-way sync, or choose vault-only backup on the source.','muted'),button('Review folders',()=>page('folders',true),'text-button'));
     if(backups)body.append(button('Review backup receipts',()=>page('archives',true),'text-button'));
@@ -715,7 +715,7 @@ function render(status){
   const confirmed=['Sync queue clear','Backups confirmed','Archive vault ready'].includes($('#sync-state').textContent);
   $('#state-dot').classList.toggle('ready',confirmed);
   $('#state-dot').replaceChildren(icon(confirmed?'check':$('#state-dot').classList.contains('waiting')?'attention':'folder'));
-  renderPeers(status);renderFolders(status);renderFolderOverview(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);renderServer(status);
+  renderPeers(status);renderPairing(status);renderFolders(status);renderFolderOverview(status);renderAddFolderTargets(status);renderRecovery(status);renderVaultSettings(status);renderArchiveSummary(status);renderIssues(status);renderAvailability(status);updateGuideProgress(status);renderServer(status);
 }
 let statusRequest=0;
 const staleStatusMessage='Syncslop is temporarily unavailable. Reopen it from the phone if this continues.';
@@ -778,7 +778,7 @@ function pairflowCode(text,kind){
   try{const raw=code.slice(10).replace(/-/g,'+').replace(/_/g,'/');value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(raw+'='.repeat((4-raw.length%4)%4)),c=>c.charCodeAt(0))));}catch{throw Error('This code is incomplete. Copy or share the complete code again.');}
   if(!value||value.version!==1||!['invite','reply'].includes(value.kind)||!/^([a-f0-9]{32})$/.test(value.ticket)||typeof value.device_name!=='string'||value.device_name.length>64||/[\u0000-\u001f\u007f]/.test(value.device_name))throw Error('This is not a supported pairing code.');
   if(kind&&value.kind!==kind)throw Error(kind==='invite'?'Paste an invitation here. Put replies under Reply from the other device.':'Paste the reply to your invitation here.');
-  if(!Number.isInteger(value.expires)||value.expires<=Date.now()/1000||value.expires>Date.now()/1000+901)throw Error('This code expired. Create a new invitation and exchange its new reply.');
+  if(!Number.isInteger(value.expires)||value.expires<=Date.now()/1000||value.expires>Date.now()/1000+901)throw Error('This code expired. Create a new invitation.');
   return {...value,code};
 }
 function pairflowPreview(input,target,kind){
@@ -800,9 +800,56 @@ function pairflowShow(id,code){
   $('#'+(id==='invite'?'invitation':'reply')).hidden=false;
   $('#share-'+id).hidden=typeof navigator.share!=='function';
 }
-$('#create-pairing').addEventListener('click',async event=>{try{pairflowShow('invite',(await action('pairing.create',{},event.target)).code);}catch(error){notice(error.message,true);}});
-$('#join-pairing').addEventListener('submit',async event=>{event.preventDefault();try{const {code}=pairflowCode(new FormData(event.target).get('code'),'invite');const result=await action('pairing.import',{code},$('[type=submit]',event.target));pairflowShow('reply',result.reply);event.target.reset();pairflowPreview($('[name=code]',event.target),$('#invite-review'),'invite');notice('Reply ready. Return it to the first device for confirmation.');await refresh();}catch(error){notice(error.message,true);}});
-$('#confirm-pairing').addEventListener('submit',async event=>{event.preventDefault();try{const {code}=pairflowCode(new FormData(event.target).get('code'),'reply');await action('pairing.confirm',{code},$('[type=submit]',event.target));event.target.reset();$('#invite-code').value='';$('#invitation').hidden=true;pairflowPreview($('[name=code]',event.target),$('#reply-review'),'reply');notice('Devices paired. Continue to choose or check your folders.');await refresh();if(guideMode&&guideStep===0)focusGuide();}catch(error){notice(error.message,true);}});
+// An accepted reply is not a working connection yet. These follow each side
+// until the two devices have really exchanged an authenticated request.
+let inviting=null,joining=null;
+function pairflowConnected(id,status){return status.peers?.[id]?.confirmed===true;}
+function renderPairing(status){
+  if(inviting){
+    const last=status.last_pairing?.ticket===inviting.ticket?status.last_pairing:null,progress=$('#invite-progress');
+    progress.hidden=false;
+    if(last?.peer_id&&pairflowConnected(last.peer_id,status)){
+      setText(progress,'Connected to '+peerName(last.peer_id,status)+'. Next, choose or check your folders.');
+      $('#invite-code').value='';$('#invitation').hidden=true;inviting=null;
+    }else if(last?.peer_id){
+      $('#invite-code').value='';$('#invitation').hidden=true;
+      setText(progress,peerName(last.peer_id,status)+' accepted the invitation. Waiting for its first connection. Keep both devices awake.');
+    }else if(last?.failed)setText(progress,'The other device answered, but this device could not save the pairing. Create another invitation.');
+    else if(inviting.expires<=Date.now()/1000){
+      setText(progress,'This invitation expired before a device joined. Create another one.');
+      $('#invite-code').value='';$('#invitation').hidden=true;inviting=null;
+    }else setText(progress,'Waiting for the other device to use this invitation.');
+  }
+  if(joining){
+    const root=$('#join-progress'),text=$('#join-progress-text'),name=joining.name||'the other device',expired=joining.expires<=Date.now()/1000;
+    root.hidden=false;
+    if(pairflowConnected(joining.peer,status)){
+      setText(text,'Connected to '+name+'. Next, choose or check your folders.');
+      $('#retry-join').hidden=$('#use-reply').hidden=$('#reply').hidden=true;$('#reply-code').value='';joining=null;return;
+    }
+    const slow=!joining.accepted||Date.now()-joining.since>30000;
+    setText(text,expired&&!joining.accepted?'The invitation expired before '+name+' confirmed. Create a new invitation there and join again.'
+      :!joining.direct?'Reply ready. Return it to '+name+' to finish pairing.'
+      :!joining.accepted?'This device could not reach '+name+'. Check that both are awake on the same network, then try again. You can also return the reply code.'
+      :slow?name+' accepted, but the first connection has not worked yet. Syncslop keeps trying while both devices are awake.'
+      :name+' accepted. Checking the connection…');
+    $('#retry-join').hidden=expired||!joining.direct||!slow;
+    $('#use-reply').hidden=expired||!slow||!$('#reply').hidden;
+  }
+}
+async function pairflowJoin(code,control){
+  const invite=pairflowCode(code,'invite'),result=await action('pairing.import',{code:invite.code},control);
+  // Older engines return only a reply. Then the manual step is the way.
+  joining={code:invite.code,reply:result.reply,name:invite.device_name,peer:result.peer_id||invite.device_id,
+    direct:invite.direct===true,accepted:result.delivered===true,expires:invite.expires,since:Date.now()};
+  if(joining.accepted)$('#reply').hidden=true;else pairflowShow('reply',result.reply);
+  await refresh();
+}
+$('#create-pairing').addEventListener('click',async event=>{try{const {code}=await action('pairing.create',{direct:true},event.target),invite=pairflowCode(code,'invite');pairflowShow('invite',code);inviting={ticket:invite.ticket,expires:invite.expires};await refresh();}catch(error){notice(error.message,true);}});
+$('#join-pairing').addEventListener('submit',async event=>{event.preventDefault();const form=event.target;try{await pairflowJoin(new FormData(form).get('code'),$('[type=submit]',form));form.reset();pairflowPreview($('[name=code]',form),$('#invite-review'),'invite');}catch(error){notice(error.message,true);}});
+$('#retry-join').addEventListener('click',async event=>{if(joining)try{await pairflowJoin(joining.code,event.target);}catch(error){notice(error.message,true);}});
+$('#use-reply').addEventListener('click',()=>{if(joining)try{pairflowShow('reply',joining.reply);$('#use-reply').hidden=true;$('#reply-code').focus();}catch(error){notice(error.message,true);}});
+$('#confirm-pairing').addEventListener('submit',async event=>{event.preventDefault();try{const {code}=pairflowCode(new FormData(event.target).get('code'),'reply');await action('pairing.confirm',{code},$('[type=submit]',event.target));event.target.reset();$('#invite-code').value='';$('#invitation').hidden=true;pairflowPreview($('[name=code]',event.target),$('#reply-review'),'reply');notice('Pairing saved. Syncslop now checks the connection.');await refresh();if(guideMode&&guideStep===0)focusGuide();}catch(error){notice(error.message,true);}});
 for(const id of ['invite','reply']){
   $('#copy-'+id).addEventListener('click',async()=>{
     try{const {code}=pairflowCode($('#'+id+'-code').value);try{await navigator.clipboard.writeText(code);notice('Pairing code copied.');}catch{$('#'+id+'-code').select();notice('Select and copy this pairing code.');}}
@@ -813,7 +860,7 @@ for(const id of ['invite','reply']){
     catch(error){if(error.name!=='AbortError')notice('Sharing is unavailable. Use Copy '+(id==='invite'?'invitation':'reply')+'.',true);}
   });
 }
-window.addEventListener('pagehide',()=>{for(const selector of ['#invite-code','#reply-code','#join-pairing [name=code]','#confirm-pairing [name=code]'])$(selector).value='';$('#invitation').hidden=true;$('#reply').hidden=true;});
+window.addEventListener('pagehide',()=>{for(const selector of ['#invite-code','#reply-code','#join-pairing [name=code]','#confirm-pairing [name=code]'])$(selector).value='';$('#invitation').hidden=true;$('#reply').hidden=true;inviting=joining=null;});
 function showUpdate(result,args={}){const root=$('#update-status');root.replaceChildren(node('p',result.message||'Selected release verified.'));if(result.available)root.append(button('Install verified update',async b=>{await action('updates.install',args,b);notice('Installing update. Reopen Syncslop after its startup check.');}));}
 $('#check-updates').addEventListener('click',async event=>{try{showUpdate(await action('updates.check',{},event.target));}catch{}});
 $('#update-channel').addEventListener('submit',async event=>{event.preventDefault();try{const args={channel_url:new FormData(event.target).get('url')};showUpdate(await action('updates.check',args,$('button',event.target)),args);}catch{}});
@@ -823,12 +870,12 @@ $('#upload-update').addEventListener('submit',async event=>{event.preventDefault
 let guideMode='', guideStep=0;
 const guideContent={
   sync:[
-    ['Connect the other device','Open Syncslop on both devices. For a first sync at home, connect both to the same Wi-Fi and choose the direct Wi-Fi option on both. Then send an invitation and paste its reply here.'],
+    ['Connect the other device','Open Syncslop on both devices. For a first sync at home, connect both to the same Wi-Fi and choose the direct Wi-Fi option on both. Then create an invitation here and paste it on the other device.'],
     ['Choose a folder to sync','Start with the files folder already listed on both devices. To share another folder, add it on each device with the same folder name and choose Full sync (two-way). Edits and deletions travel in both directions.'],
     ['Check your first sync','Put a small test file in the shared folder on one device. Open that file from the matching folder on the other device. Keep both devices awake and connected until it appears.'],
   ],
   vault:[
-    ['Connect the backup device','Open Syncslop on this phone and the device that will keep copies. For a first backup at home, join the same Wi-Fi on both and choose the direct Wi-Fi option. Then send an invitation and paste its reply here.'],
+    ['Connect the backup device','Open Syncslop on this phone and the device that will keep copies. For a first backup at home, join the same Wi-Fi on both and choose the direct Wi-Fi option. Then create an invitation here and paste it on the other device.'],
     ['Choose what to back up','On the receiving device, open Archives, select this phone under Allow archives on this device, and save. On this phone, add or edit your folder, choose Vault backup only, select the receiving device, and save.'],
     ['Check your first backup','Take a test photo or add a small test file. Find it under Versions sent from this device and check for Received by vault. Then restore and open a test copy on the receiving device. Keep your originals until every selected vault confirms receipt.'],
   ],
@@ -846,7 +893,7 @@ function jumpTo(target){
 }
 function updateGuideProgress(status){
   if(!guideMode)return;
-  const paired=Object.keys(status.peers||{}).length;
+  const peers=Object.values(status.peers||{}),paired=peers.some(peer=>peer.confirmed!==false);
   const folders=status.collections||[];
   const saved=guideMode==='vault'
     ? folders.some(folder=>folder.mode==='vault'&&folder.archive_targets?.length)
@@ -854,7 +901,7 @@ function updateGuideProgress(status){
   const next=$('#guide-next');
   next.disabled=guideStep<2&&(status.engine_ready===false||(guideStep===0?!paired:!saved));
   const text=status.engine_ready===false?'Reconnect device storage to continue.'
-    :guideStep===0?(paired?'A paired device is listed.':'Pair a device to continue.')
+    :guideStep===0?(paired?'A connected device is listed.':peers.length?'Waiting for the first connection to the paired device.':'Pair a device to continue.')
     :guideStep===1?(saved?'Folder settings are saved.':guideMode==='vault'?'Save a folder with a backup destination to continue.':'Save a folder in Full sync to continue.')
     :'';
   setText($('#guide-status'),text);

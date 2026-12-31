@@ -109,6 +109,7 @@ class PeerEngine(VaultEngineMixin):
         self._local_errors = {}
         self._retry = {}
         self._capabilities={}
+        self._contacts=set()
         self._servers = []
         self._closed = False
         self.paused = {}
@@ -232,6 +233,8 @@ class PeerEngine(VaultEngineMixin):
             row=self.store.db.execute('SELECT value FROM metadata WHERE key=?',('capabilities:'+peer,)).fetchone()
             if row:
                 self._capabilities[peer]=json.loads(row[0])
+            if self.store.db.execute('SELECT 1 FROM metadata WHERE key=?',('contact:'+peer,)).fetchone():
+                self._contacts.add(peer)
         with self.store.db:
             for collection in rebinds:
                 # A deliberately configured new location is an initial merge.
@@ -1501,6 +1504,18 @@ class PeerEngine(VaultEngineMixin):
             receipts = self.store.accept(peer,ids)
             return {'received':receipts,'applied':self.store.applied_ids(peer)}
 
+    def confirmed(self, peer):
+        """Whether both sides ever proved they hold the same pairing key."""
+        return peer in self._capabilities or peer in self._contacts
+
+    def note_contact(self, peer):
+        """Remember an authenticated request, for devices only they can reach."""
+        if peer in self._contacts:
+            return
+        with self.lock, self.store.db:
+            self.store.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',('contact:'+peer,str(int(time.time()))))
+            self._contacts.add(peer)
+
     def sync_once(self, peer_id):
         from peer_transport import PeerClient
         if peer_id not in self.store.peers:
@@ -1675,7 +1690,7 @@ class PeerEngine(VaultEngineMixin):
                 received = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=?',(peer,)).fetchone()[0]
                 applied = self.store.db.execute('SELECT count(*) FROM receipts WHERE peer=? AND applied=1',(peer,)).fetchone()[0]
                 peers[peer] = {'pending':waiting,'received':received,'applied':applied,
-                    'waiting':waiting > 0,'error':self._errors.get(peer),
+                    'waiting':waiting > 0,'confirmed':self.confirmed(peer),'error':self._errors.get(peer),
                     'refused':self.store.refused_count(peer,collections=shared),
                     'unshared_collections':sorted(ordinary-set(self._capabilities.get(peer,{}).get('collections',ordinary))),
                     **self._retry.get(peer,{})}

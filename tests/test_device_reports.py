@@ -146,7 +146,17 @@ class ReportsTest(unittest.TestCase):
                 setup = json.load(response)
             with zipfile.ZipFile(io.BytesIO(laptop_package(base, setup))) as bundle:
                 bundle.extractall(self.root / 'download')
+            def progress(code, origin=base):
+                request = urllib.request.Request(base + '/api/pairing-status', json.dumps({'code': code}).encode(),
+                                                 {'Content-Type': 'application/json', 'Origin': origin}, method='POST')
+                with urllib.request.urlopen(request) as response:
+                    return json.load(response)
+            self.assertEqual({'state': 'waiting', 'already_paired': False}, progress(setup['code']))
+            self.assertEqual({'state': 'expired'}, progress('unknown'))
+            with self.assertRaises(urllib.error.HTTPError):
+                progress(setup['code'], 'https://attacker.test')
             credential = post(base, '/api/enroll', {'code': setup['code']})
+            self.assertEqual({'state': 'paired'}, progress(setup['code']))
             config = self.root / 'config.json'
             config.write_text(json.dumps({'server': base, 'diagnostic_server': base, **credential}))
             worker = subprocess.Popen([sys.executable, self.root / 'download/Syncslop/syncslop-reporter.pyz',
@@ -155,6 +165,7 @@ class ReportsTest(unittest.TestCase):
             while not self.devices.read()['laptop']['report'] and time.monotonic() < deadline:
                 time.sleep(.05)
             self.assertIsNotNone(self.devices.read()['laptop']['report'])
+            self.assertEqual({'state': 'connected'}, progress(setup['code']))
             ticket = monitor.sessions.ticket(credential['token'], '127.0.0.1')
             session, _ = monitor.sessions.redeem(ticket['ticket'], '127.0.0.1')
             request = urllib.request.Request(base + '/api/status', headers={'Cookie': 'syncslop_session=' + session})

@@ -1,3 +1,16 @@
+## 0.4.6.20
+
+- Linux servers can run as **Bridge**, **Vault**, or both, with `status`, `doctor`,
+  `update`, and `rollback`. See `docs/server.md`.
+- Older bridge servers can move to the signed release with their queue, waiting
+  phone files, history, and pairing in place. A failed move returns to the older services.
+- Pairing needs one code when both devices can reach each other. Syncslop says
+  **Connected** only after a real connection, and offers a retry or the reply code.
+- An expired, half-finished pairing can be repeated.
+- An idle server no longer reads its whole transfer history twice a second.
+- A server refuses to start with missing history, an unmounted queue, or a second
+  scheduler for the same queue.
+
 Syncslop device releases include a signed Android helper with a matching signed
 Termux engine, a Windows x64 package with its runtime, separate Linux and Termux
 packages, corresponding source, signed metadata, and checksums.
