@@ -462,6 +462,8 @@ class Installer:
         text += 'Environment=PYTHONDONTWRITEBYTECODE=1\n'
         if self.state.get('public_key'):
             text += 'Environment=' + unit_quote('SYNCSLOP_RELEASE_PUBLIC_KEY=' + self.state['public_key']).replace('$$', '$') + '\n'
+        if self.state.get('agent_key'):
+            text += 'Environment=' + unit_quote('SYNCSLOP_AGENT_PUBLIC_KEY=' + self.state['agent_key']).replace('$$', '$') + '\n'
         if self.state['role'] == 'server':
             text += 'Environment=' + unit_quote('SYNCSLOP_QUEUE_GROUP=' + self.state['queue_group']) + '\n'
         text += 'ExecStart=' + ' '.join(unit_quote(item) for item in argv) + '\n'
@@ -1022,6 +1024,13 @@ def migrate(setup, args):
         raise SetupError('The older services are not all running. Fix them first, so a failed move can return to them.')
     setup.trust(args.public_key)
     s.update(state, role='server', system=True, adopted=True, legacy=legacy, backup_root=str(backup_root))
+    agent_key = Path(legacy['code']) / 'release_key.json'
+    if agent_key.is_file():
+        # Laptops keep checking worker updates with the key they already trust,
+        # which can differ from the key that signs this server.
+        kept = setup.app / 'trust/agent_release_key.json'
+        atomic(kept, agent_key.read_bytes(), 0o444)
+        s['agent_key'] = str(kept)
     save_json(setup.record, s)
     setup.release()
     with ExitStack() as locks:

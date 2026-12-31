@@ -17,9 +17,10 @@ address that your devices reach, such as a VPN or LAN address.
 1. Download `syncslop-server.zip` from the
    [latest release](https://github.com/eldiegoveliz/syncslop/releases/latest)
    and extract it into an empty folder.
-2. Get the release verification key, `worker/release_key.json`, from the source
-   you trust. An existing installation keeps its own copy. The key is not in the
-   ZIP, because a package must not vouch for itself.
+2. Get the server verification key, `docs/server-release-key.json`, from the
+   source you trust. It is not `worker/release_key.json`, which only verifies
+   laptop and phone workers. An existing installation keeps its own copy. The key
+   is not in the ZIP, because a package must not vouch for itself.
 
 ## Move an older bridge server
 
@@ -42,7 +43,7 @@ python3 -B installer.py migrate --check \
 Then move, as root:
 
 ```sh
-python3 -B installer.py migrate --system --public-key /path/to/release_key.json \
+python3 -B installer.py migrate --system --public-key /path/to/server-release-key.json \
   --laptop-address LAPTOP_ADDRESS --phone-address PHONE_ADDRESS
 ```
 
@@ -68,12 +69,12 @@ Bridge needs an existing restricted SFTP account; see
 
 ```sh
 # Bridge
-python3 -B installer.py install --headless --bridge --public-key release_key.json \
+python3 -B installer.py install --headless --bridge --public-key server-release-key.json \
   --listen SERVER_ADDRESS --laptop-address LAPTOP_ADDRESS --phone-address PHONE_ADDRESS \
   --queue /srv/syncslop-sftp/queue --sftp-user syncslop-sftp
 
 # Vault
-python3 -B installer.py install --headless --vault --public-key release_key.json \
+python3 -B installer.py install --headless --vault --public-key server-release-key.json \
   --vault-address SERVER_ADDRESS --vault-port 8471
 ```
 

@@ -21,6 +21,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import urllib.request
 import zipfile
 
 import installer
@@ -189,6 +190,9 @@ class HeadlessFixture(unittest.TestCase):
                   'fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)\ntime.sleep(600)\n'
         (self.code / 'scheduler.py').write_text(waiting)
         (self.code / 'monitor.py').write_text('import time\ntime.sleep(600)\n')
+        self.agent_key = {'algorithm': 'rsa-sha256', 'n': 'ab' * 256, 'e': 65537}
+        (self.code / 'release_key.json').write_text(json.dumps(self.agent_key))
+        (self.code / 'downloads/syncslop-install-laptop').write_bytes(b'native launcher')
         blob = b'photo the laptop has never seen'
         self.token = 'c' * 32
         digest = hashlib.sha256(blob).hexdigest()
@@ -278,6 +282,12 @@ class MigrationTests(HeadlessFixture):
         # The device keeps using its existing pairing without any new code.
         server = 'http://127.0.0.1:' + str(self.port)
         http_json(server, '/api/sync-status', {}, TOKENS['laptop'], '127.0.0.2')
+        # Laptop packages keep the worker key, not the key that signs this server.
+        with urllib.request.urlopen(server + '/download/laptop-upgrade.zip', timeout=10) as response:
+            package = zipfile.ZipFile(io.BytesIO(response.read()))
+        program = zipfile.ZipFile(io.BytesIO(package.read('Syncslop/syncslop-reporter.pyz')))
+        self.assertEqual(self.agent_key, json.loads(program.read('release_key.json')))
+        self.assertEqual(b'native launcher', package.read('Syncslop/Install Syncslop'))
         # The new scheduler owns this queue; another work directory is refused.
         other = self.base / 'other-work'
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'scheduler.py'), '--queue', str(self.queue), '--work', str(other), 'bind'],
@@ -294,6 +304,14 @@ class MigrationTests(HeadlessFixture):
         self.assertIn('older services', self.cli('repair', expect=1))
         self.migrate()
         self.assertEqual(saved, self.saved())
+
+    def test_documented_server_key_is_accepted_and_is_not_the_worker_key(self):
+        documented, worker = ROOT / 'docs/server-release-key.json', ROOT / 'worker/release_key.json'
+        setup = self.setup()
+        setup.trust(documented)
+        self.assertNotEqual(json.loads(documented.read_bytes())['n'], json.loads(worker.read_bytes())['n'])
+        with self.assertRaisesRegex(installer.SetupError, 'Invalid RSA'):
+            self.setup().trust(worker)
 
     def test_failed_start_returns_to_the_running_legacy_server(self):
         self.legacy()

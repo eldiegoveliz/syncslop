@@ -567,14 +567,20 @@ class Monitor:
         return value
 
 
-def laptop_package(server, pairing):
+def device_key():
+    """The key laptops check worker updates with. A moved server signs itself with another one."""
+    path = os.environ.get('SYNCSLOP_AGENT_PUBLIC_KEY')
+    return json.loads(Path(path).read_bytes()) if path else public_key()
+
+
+def laptop_package(server, pairing, downloads=None):
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as bundle:
         program = io.BytesIO()
         with zipfile.ZipFile(program, 'w', zipfile.ZIP_DEFLATED) as code:
             for name in ('reporter.py', 'resource_report.py', 'device_manager.py'):
                 code.writestr(name, Path(__file__).with_name(name).read_bytes())
-            code.writestr('release_key.json', json.dumps(public_key()))
+            code.writestr('release_key.json', json.dumps(device_key()))
             for name in ('LICENSE', 'NOTICE'):
                 code.writestr(name, Path(__file__).with_name(name).read_bytes())
             code.writestr('__main__.py', 'from reporter import main\nmain()\n')
@@ -592,7 +598,7 @@ def laptop_package(server, pairing):
                         'path=Path(unquote(urlsplit(source).path) if source.startswith(\'file:\') else source).parent/'
                         '\'syncslop-reporter.pyz\'; sys.argv=[str(path)]; '
                         'runpy.run_path(str(path),run_name=\'__main__\')" %k\nIcon=utilities-system-monitor\n')
-        native = Path(__file__).with_name('downloads') / 'syncslop-install-laptop'
+        native = (downloads or Path(__file__).with_name('downloads')) / 'syncslop-install-laptop'
         if native.exists():
             executable = zipfile.ZipInfo('Syncslop/Install Syncslop')
             executable.external_attr = (0o100755 << 16)
@@ -753,7 +759,7 @@ def handler_for(monitor, html, host, downloads=None):
                 if self.client_address[0] not in (*monitor.devices.addresses.values(), monitor.management_address, '127.0.0.1'):
                     self.reply(403, b'Open the private dashboard from your connected device', 'text/plain')
                 else:
-                    self.reply(200, laptop_package('http://' + host, {'upgrade': True}), 'application/zip')
+                    self.reply(200, laptop_package('http://' + host, {'upgrade': True}, download_root), 'application/zip')
             elif url.path == '/download/laptop.zip':
                 try:
                     code = parse_qs(url.query)['code'][0]
@@ -763,7 +769,7 @@ def handler_for(monitor, html, host, downloads=None):
                             raise ReportError('Download a fresh installer from the dashboard')
                         if self.client_address[0] not in (*monitor.devices.addresses.values(), monitor.management_address, '127.0.0.1'):
                             raise ReportError('Device is not allowed')
-                        self.reply(200, laptop_package('http://' + host, {**pairing, 'code': code}), 'application/zip')
+                        self.reply(200, laptop_package('http://' + host, {**pairing, 'code': code}, download_root), 'application/zip')
                 except (ReportError, KeyError):
                     self.reply(404, b'Setup expired. Download a fresh installer.', 'text/plain')
             else:
