@@ -190,7 +190,10 @@ class NetworkTests(unittest.TestCase):
         result = n.repair_network(cfg, self.runner, self.probe)
         self.assertEqual(result['phase'], 'ready')
         logins = [x for x in self.calls() if x[0] == 'login' and '--help' not in x]
-        self.assertEqual(logins, [['login', '--login-server=https://headscale.example.com', '--timeout=35s', '--auth-key=file:' + str(key)]])
+        self.assertEqual(len(logins), 1)
+        self.assertIn('--login-server=https://headscale.example.com', logins[0])
+        self.assertIn('--auth-key=file:' + str(key), logins[0])
+        self.assertNotIn(key.read_text().strip(), ' '.join(logins[0]))
         again = n.repair_network(cfg, self.runner, self.probe)
         self.assertEqual(again['phase'], 'ready')
         self.assertEqual(len([x for x in self.calls() if x[0] == 'login' and '--help' not in x]), 1)

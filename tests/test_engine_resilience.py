@@ -210,4 +210,6 @@ class ParentInspectionTest(unittest.TestCase):
   with patch.object(self.coordinator,'request_both',wraps=self.coordinator.request_both) as request:
    self.coordinator.scan_both(paths,json.loads(self.coordinator.baseline_path.read_bytes()))
   batches=[c.args[1]['paths'] for c in request.call_args_list]
-  self.assertEqual([len(b) for b in batches],[200,1]);self.assertIn('new',batches[0])
+  # Released workers refuse more than 200 paths in one request.
+  self.assertLessEqual(max(map(len,batches)),200)
+  self.assertCountEqual([path for batch in batches for path in batch],['new',*paths])

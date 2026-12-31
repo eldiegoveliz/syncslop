@@ -145,11 +145,10 @@ class DesktopUpdate(unittest.TestCase):
             broken = base / 'broken'
             shutil.copytree(SOURCE, broken, ignore=shutil.ignore_patterns(
                 '.*', '__pycache__', 'android', 'dist', 'tests', 'worker'))
-            app = broken / 'peer_app.py'
-            source = app.read_text()
-            start = '            candidate = PeerEngine(self.config)\n'
-            self.assertEqual(source.count(start), 1)
-            app.write_text(source.replace(start, "            raise RuntimeError('This release cannot start')\n"))
+            with (broken / 'peer_engine.py').open('a') as engine:
+                # Passes the installer's checks, then ends as the app starts.
+                engine.write("\n\ndef _cannot_start(engine):\n    raise RuntimeError('This release cannot start')\n"
+                             '\n\nPeerEngine.start_watching = _cannot_start\n')
             for version, files in ((11, SOURCE), (12, broken), (13, SOURCE)):
                 (base / str(version)).mkdir()
                 installer.build_bundle(files, base / str(version) / 'syncslop-peer.zip', key, public, version,

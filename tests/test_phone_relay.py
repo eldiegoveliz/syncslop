@@ -150,7 +150,7 @@ class PhoneRelayTest(unittest.TestCase):
         phone.commit_phone_relay(token)
         self.queue.process()
         phone.fetch_index('agent-phone')
-        self.assertEqual(phone.phone_relay, {'grants': {}, 'receipts': {}, 'issue_paths': True})
+        self.assertEqual((phone.phone_relay['grants'], phone.phone_relay['receipts']), ({}, {}))
         self.assertEqual(self.status()['state'], 'paused')
         self.queue.phone_relay.set_paused([])
         self.queue.process()

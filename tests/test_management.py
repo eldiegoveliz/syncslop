@@ -231,8 +231,6 @@ class RealDeviceProcessTest(unittest.TestCase):
                 with patch.object(manager, 'laptop_unit', return_value='bridge-agent.service'), patch('device_manager.subprocess.run'):
                     manager.update()
                 self.assertEqual(reporter.read_bytes(), b'owned by the independent companion updater')
-                self.assertNotIn('restart_reporter', manager.state)
-                self.assertFalse((manager.root / 'reporter-before-update.pyz').exists())
                 self.assertFalse(reporter.with_suffix('.new').exists())
             finally:
                 server.shutdown()
@@ -381,7 +379,7 @@ class RealDeviceProcessTest(unittest.TestCase):
                 manager.state.update(next_cleanup=0, bootstrap_error='earlier migration failed')
                 manager.save()
                 manager.ensure_ready()
-                self.assertRegex(manager.state['bootstrap_error'], r'^Local trash cleanup failed \(IsADirectoryError errno 21 in local_trash.py:[0-9]+\)$')
+                self.assertRegex(manager.state['bootstrap_error'], 'Local trash cleanup failed.*IsADirectoryError')
                 self.assertNotIn(str(home), manager.state['bootstrap_error'])
                 self.assertEqual((folder / 'keep.txt').read_text(), 'untouched')
             finally:

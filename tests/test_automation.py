@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -504,40 +505,39 @@ class LocalTransportTest(unittest.TestCase):
             )
         db.close()
 
-    def traced(self, queue, statements):
-        connect = queue.connect
+    @contextmanager
+    def database_work(self, queue):
+        """Count SQLite's own steps, so any query plan that stays cheap passes."""
+        connect, work = queue.connect, []
 
         def connection():
             db = connect()
-            db.set_trace_callback(statements.append)
+            db.set_progress_handler(lambda: work.append(1), 10)
             return db
 
-        return patch.object(queue, "connect", connection)
+        with patch.object(queue, "connect", connection):
+            yield work
 
-    def test_filtered_polls_never_load_or_scan_the_backlog(self):
+    def assert_filtered_polls_stay_cheap(self, queue, transport, wanted):
+        """A device polls every few seconds; a backlog must not make that slower."""
+        with self.database_work(queue) as whole:
+            backlog = len(transport.manifests("coordinator"))
+        with self.database_work(queue) as filtered:
+            self.assertEqual(transport.manifests("coordinator", prefix="events/"), [])
+            self.assertEqual(transport.manifests("coordinator", path="results/none.json"), [])
+            self.assertEqual(
+                [item["path"] for item in transport.manifests("coordinator", path=wanted)], [wanted])
+        self.assertGreater(len(whole), backlog // 10)
+        self.assertLess(len(filtered), len(whole) // 20)
+        return backlog
+
+    def test_filtered_polls_do_not_walk_the_backlog(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            queue = Queue(root / "queue", shared_gid=os.getgid())
+            queue = Queue(Path(temporary) / "queue", shared_gid=os.getgid())
             transport = LocalTransport(queue)
             self.backlog(queue)
-            self.assertEqual(len(transport.manifests("coordinator")), 3000)
-            statements, built = [], []
-            original = queue.manifest_from_row
-            with (self.traced(queue, statements),
-                  patch.object(queue, "manifest_from_row", lambda row: built.append(1) or original(row))):
-                self.assertEqual(transport.manifests("coordinator", prefix="events/"), [])
-                self.assertEqual(transport.manifests("coordinator", path="results/none.json"), [])
-                self.assertEqual(built, [])
-                wanted = f"results/{7:032x}.json"
-                self.assertEqual(
-                    [item["path"] for item in transport.manifests("coordinator", path=wanted)], [wanted])
-                self.assertEqual(len(built), 1)
-            self.assertEqual(len(statements), 3)
-            db = queue.connect()
-            for statement in statements:
-                plan = " ".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + statement))
-                self.assertIn("SEARCH transfers USING INDEX transfers_ready_by_path (destination=? AND path", plan)
-            db.close()
+            self.assertEqual(self.assert_filtered_polls_stay_cheap(
+                queue, transport, f"results/{7:032x}.json"), 3000)
 
     def test_event_filter_matches_only_the_prefix_in_arrival_order(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -558,21 +558,25 @@ class LocalTransportTest(unittest.TestCase):
             transport.acknowledge(sent["events/z"])
             self.assertEqual(transport.manifests("coordinator", prefix="events/"), [sent["events/a"]])
 
-    def test_existing_queue_gains_the_path_index_without_changing_rows(self):
+    def test_queue_from_an_older_version_polls_cheaply_without_changing_rows(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             old = Queue(root / "queue", shared_gid=os.getgid())
             old.init()
-            self.backlog(old, 20)
-            db = old.connect()
-            db.execute("DROP INDEX transfers_ready_by_path")
-            before = [tuple(row) for row in db.execute("SELECT * FROM transfers ORDER BY id")]
-            db.close()
-            transport = LocalTransport(Queue(root / "queue", shared_gid=os.getgid()))
-            self.assertEqual(transport.manifests("coordinator", prefix="events/"), [])
-            db = old.connect()
-            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM transfers ORDER BY id")], before)
-            db.close()
+            self.backlog(old)
+            with closing(old.connect()) as db:
+                # Older versions had none of the extra indexes.
+                for (name,) in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
+                ).fetchall():
+                    db.execute(f'DROP INDEX "{name}"')
+                before = [tuple(row) for row in db.execute("SELECT * FROM transfers ORDER BY id")]
+            queue = Queue(root / "queue", shared_gid=os.getgid())
+            self.assert_filtered_polls_stay_cheap(
+                queue, LocalTransport(queue), f"results/{7:032x}.json")
+            with closing(old.connect()) as db:
+                self.assertEqual(
+                    [tuple(row) for row in db.execute("SELECT * FROM transfers ORDER BY id")], before)
 
     def test_wait_collects_a_result_that_arrives_late_among_a_backlog(self):
         with tempfile.TemporaryDirectory() as temporary:

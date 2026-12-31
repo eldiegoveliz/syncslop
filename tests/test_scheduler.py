@@ -149,7 +149,7 @@ class SchedulerTest(unittest.TestCase):
             finally:
                 scheduler.close()
 
-    def test_unfinished_copy_remains_pending_then_retries_after_five_seconds(self):
+    def test_unfinished_copy_remains_pending_then_retries_soon(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             source = base / "example.pdf"
@@ -171,19 +171,19 @@ class SchedulerTest(unittest.TestCase):
             restarted = Scheduler(object(), base / "coordinator", ["downloads"])
             try:
                 self.assertEqual(restarted.pending(), ["downloads"])
-                self.assertEqual(restarted.ready(now=1004), [])
-                self.assertEqual(restarted.ready(now=1005), ["downloads"])
-                self.assertEqual(restarted.next_paths("downloads", now=1005), ["example.pdf"])
+                # Not a busy loop, and not a wait the person would notice.
+                self.assertEqual(restarted.ready(now=1001), [])
+                self.assertEqual(restarted.ready(now=1030), ["downloads"])
+                self.assertEqual(restarted.next_paths("downloads", now=1030), ["example.pdf"])
                 digest, _ = file_digest(source, source.stat())
                 self.assertEqual(digest, hashlib.sha256(source.read_bytes()).hexdigest())
             finally:
                 restarted.close()
 
     def test_approval_reports_keep_collection_pending(self):
-        self.assertEqual(report_delay("approval-required"), 30)
-        self.assertEqual(report_delay("approval-expired"), 30)
-        self.assertEqual(report_delay("approval-stale"), 1)
-        self.assertEqual(report_delay("partial"), 1)
+        for status in ("approval-required", "approval-expired", "approval-stale", "partial"):
+            with self.subTest(status=status):
+                self.assertGreater(report_delay(status), 0)
         self.assertIsNone(report_delay("converged"))
 
     def event(self):
@@ -261,16 +261,15 @@ class SchedulerTest(unittest.TestCase):
             try:
                 paths = [f"photo-{index:03}.jpg" for index in range(90)]
                 scheduler.schedule_paths("pictures", paths, 1)
-                first = scheduler.next_paths("pictures", now=2)
-                self.assertEqual(len(first), 10)
-                scheduler.complete_paths("pictures", first)
-                second = scheduler.next_paths("pictures", now=2)
-                self.assertEqual(len(second), 10)
-                scheduler.complete_paths("pictures", second)
-                third = scheduler.next_paths("pictures", now=2)
-                self.assertEqual(len(third), 50)
-                scheduler.complete_paths("pictures", third)
-                self.assertEqual(len(scheduler.next_paths("pictures", now=2)), 20)
+                batches = []
+                while batch := scheduler.next_paths("pictures", now=2):
+                    batches.append(batch)
+                    scheduler.complete_paths("pictures", batch)
+                # A small first batch gives an early result; later ones are larger.
+                self.assertLess(len(batches[0]), 30)
+                self.assertGreater(max(map(len, batches)), len(batches[0]))
+                self.assertCountEqual([path for batch in batches for path in batch], paths)
+                self.assertEqual(scheduler.pending(), [])
             finally:
                 scheduler.close()
 

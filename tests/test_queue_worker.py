@@ -3,6 +3,7 @@ import os
 import grp
 import pwd
 import shlex
+import shutil
 import tempfile
 import threading
 import time
@@ -24,6 +25,38 @@ class QueueWorkerTest(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def connected_client(self):
+        """The device client, with its SFTP commands run against this queue."""
+        key = Path(self.temp.name) / "key"
+        key.write_text("test", encoding="utf-8")
+        client = Client("example", "bridge-sftp", key)
+        connections = []
+
+        def local(path):
+            return self.root / path.removeprefix("/queue/") if path.startswith("/queue/") else Path(path)
+
+        def sftp(commands):
+            connections.append(commands)
+            for command in commands:
+                verb, *names = shlex.split(command)
+                source, target = (local(name) for name in names if name != "-f")
+                if verb in ("get", "put"):
+                    shutil.copyfile(source, target)
+                elif verb == "rename":
+                    os.replace(source, target)
+                else:
+                    raise AssertionError(command)
+
+        client.sftp = sftp
+        return client, connections
+
+    def delivered(self, destination):
+        """What the server hands to a device: path and verified content."""
+        self.assertEqual(self.queue.process(), [])
+        outgoing = self.root / "outgoing" / destination
+        return {item["path"]: (outgoing / f"{item['id']}.blob").read_bytes()
+                for item in json.loads((outgoing / "index.json").read_text())["transfers"]}
 
     def test_explicit_missing_queue_group_is_rejected_before_initialization(self):
         root = self.root / 'not-created'
@@ -276,12 +309,8 @@ class QueueWorkerTest(unittest.TestCase):
         source.mkdir()
         (source / "a.txt").write_bytes(b"a" * 6)
         (source / "b.txt").write_bytes(b"b" * 6)
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
         state = Path(self.temp.name) / "state" / "bridge.sqlite"
-        client = Client("example", "bridge-sftp", key)
-        batches = []
-        client.sftp = lambda commands: batches.append(commands)
+        client, connections = self.connected_client()
         client.fetch_index = lambda destination: []
 
         first = client.send_tree("phone", "laptop", source, state, 10)
@@ -289,35 +318,34 @@ class QueueWorkerTest(unittest.TestCase):
         self.assertEqual(first["sent_bytes"], 6)
         self.assertEqual(first["deferred_files"], 1)
         self.assertTrue((source / "a.txt").exists())
-        self.assertEqual(len(batches[0]), 4)
+        self.assertEqual(self.delivered("laptop"), {"a.txt": b"a" * 6})
 
         second = client.send_tree("phone", "laptop", source, state, 10)
         self.assertEqual(second["sent_files"], 1)
         self.assertEqual(second["unchanged_files"], 1)
+        self.assertEqual(self.delivered("laptop"), {"a.txt": b"a" * 6, "b.txt": b"b" * 6})
+        connections.clear()
 
         third = client.send_tree("phone", "laptop", source, state, 10)
         self.assertEqual(third["sent_files"], 0)
         self.assertEqual(third["unchanged_files"], 2)
+        self.assertEqual(connections, [])
 
-    def test_send_many_uses_one_sftp_batch(self):
+    def test_send_many_delivers_every_file_over_one_connection(self):
         first = Path(self.temp.name) / "first.txt"
         second = Path(self.temp.name) / "second.txt"
         first.write_text("first", encoding="utf-8")
         second.write_text("second", encoding="utf-8")
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
-        client = Client("example", "bridge-sftp", key)
-        batches = []
-        client.sftp = lambda commands: batches.append(commands)
+        client, connections = self.connected_client()
 
         manifests = client.send_many("laptop", "phone", [
             (first, "first.txt", digest(first)),
             (second, "second.txt", digest(second)),
         ])
 
-        self.assertEqual(len(manifests), 2)
-        self.assertEqual(len(batches), 1)
-        self.assertEqual(len(batches[0]), 8)
+        self.assertEqual([item["path"] for item in manifests], ["first.txt", "second.txt"])
+        self.assertEqual(len(connections), 1)
+        self.assertEqual(self.delivered("phone"), {"first.txt": b"first", "second.txt": b"second"})
 
     def test_send_tree_respects_pending_and_oversized_files(self):
         source = Path(self.temp.name) / "documents"
@@ -342,12 +370,8 @@ class QueueWorkerTest(unittest.TestCase):
         source.mkdir()
         for name in ("a", "b", "c"):
             (source / name).write_bytes(name.encode())
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
-        client = Client("example", "bridge-sftp", key)
+        client, connections = self.connected_client()
         client.fetch_index = lambda destination: []
-        batches = []
-        client.sftp = lambda commands: batches.append(commands)
 
         result = client.send_tree(
             "laptop", "phone", source,
@@ -356,7 +380,7 @@ class QueueWorkerTest(unittest.TestCase):
 
         self.assertEqual(result["sent_files"], 2)
         self.assertEqual(result["deferred_files"], 1)
-        self.assertEqual(len(batches[0]), 8)
+        self.assertEqual(self.delivered("phone"), {"a": b"a", "b": b"b"})
 
     def test_publish_inventory_includes_current_and_known_files(self):
         source = Path(self.temp.name) / "Documents"
@@ -366,23 +390,9 @@ class QueueWorkerTest(unittest.TestCase):
         gone = nested / "gone.txt"
         kept.write_bytes(b"kept")
         gone.write_bytes(b"gone")
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
         state = Path(self.temp.name) / "state.sqlite"
-        client = Client("example", "bridge-sftp", key)
+        client, connections = self.connected_client()
         client.fetch_index = lambda destination: []
-        uploaded_inventory = {}
-
-        def fake_sftp(commands):
-            for command in commands:
-                parts = shlex.split(command)
-                if (
-                    parts[0] == "put"
-                    and parts[2] == "/queue/incoming/phone.inventory.json.part"
-                ):
-                    uploaded_inventory.update(json.loads(Path(parts[1]).read_text()))
-
-        client.sftp = fake_sftp
         client.send_tree("phone", "laptop", source, state, 100)
         gone.unlink()
 
@@ -390,15 +400,10 @@ class QueueWorkerTest(unittest.TestCase):
 
         self.assertEqual(result["files"], 1)
         self.assertEqual(result["known_files"], 2)
-        self.assertEqual(uploaded_inventory["device"], "phone")
-        self.assertEqual(
-            [item["path"] for item in uploaded_inventory["files"]],
-            ["folder/kept.txt"],
-        )
-        self.assertEqual(
-            {item["path"] for item in uploaded_inventory["known_files"]},
-            {"folder/gone.txt", "folder/kept.txt"},
-        )
+        # The other device reads back exactly what this one published.
+        published = client.fetch_inventory("phone")
+        self.assertEqual(set(published["files"]), {"folder/kept.txt"})
+        self.assertEqual(set(published["known_files"]), {"folder/gone.txt", "folder/kept.txt"})
 
     def test_send_tree_compares_inventory_and_seeds_ledger(self):
         source = Path(self.temp.name) / "documents"
@@ -411,10 +416,8 @@ class QueueWorkerTest(unittest.TestCase):
         }
         for name, content in values.items():
             (source / name).write_bytes(content)
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
         state = Path(self.temp.name) / "state.sqlite"
-        client = Client("example", "bridge-sftp", key)
+        client, connections = self.connected_client()
         client.fetch_index = lambda destination: []
         client.fetch_inventory = lambda destination: {
             "files": {
@@ -428,8 +431,6 @@ class QueueWorkerTest(unittest.TestCase):
                 "changed.txt": (6, digest(source / "same.txt")),
             },
         }
-        batches = []
-        client.sftp = lambda commands: batches.append(commands)
 
         result = client.send_tree(
             "laptop", "phone", source, state, 100,
@@ -440,7 +441,8 @@ class QueueWorkerTest(unittest.TestCase):
         self.assertEqual(result["destination_matches"], 1)
         self.assertEqual(result["origin_matches"], 1)
         self.assertEqual(result["sent_files"], 2)
-        self.assertEqual(len(batches[0]), 8)
+        self.assertEqual(self.delivered("phone"),
+                         {"changed.txt": b"laptop", "new.txt": b"new"})
 
         again = client.send_tree(
             "laptop", "phone", source, state, 100,
@@ -454,66 +456,40 @@ class QueueWorkerTest(unittest.TestCase):
         destination.mkdir()
         existing = destination / "same.txt"
         existing.write_bytes(b"same")
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
-        client = Client("example", "bridge-sftp", key)
-        manifest = {
-            "version": 1,
-            "id": "a" * 32,
-            "source": "phone",
-            "destination": "laptop",
-            "path": "same.txt",
-            "size": 4,
-            "sha256": digest(existing),
-        }
-        second = dict(manifest, id="b" * 32)
-        client.fetch_index = lambda device: [manifest, second]
-        batches = []
-        client.sftp = lambda commands: batches.append(commands)
+        client, connections = self.connected_client()
+        client.send_many("phone", "laptop", [(existing, "same.txt", None)] * 2)
+        self.assertEqual(self.queue.process(), [])
+        manifests = client.fetch_index("laptop")
+        self.assertEqual(len(manifests), 2)
+        connections.clear()
 
-        result = client.receive("laptop", destination)
+        result = client.receive("laptop", destination, manifests)
         self.assertEqual(result["received_files"], 0)
         self.assertEqual(result["already_present_files"], 2)
         self.assertEqual(result["acknowledged_files"], 2)
-        self.assertEqual(len(batches), 1)
-        self.assertEqual(len(batches[0]), 4)
+        # Nothing to download, and both answers travel together.
+        self.assertEqual(len(connections), 1)
+        self.assertEqual(self.delivered("laptop"), {})
         self.assertEqual(existing.read_bytes(), b"same")
 
-    def test_receive_long_filename_uses_short_temporary_name(self):
+    def test_receive_accepts_the_longest_filename(self):
+        source = Path(self.temp.name) / "source"
+        source.write_bytes(b"long name")
         destination = Path(self.temp.name) / "documents"
         destination.mkdir()
-        key = Path(self.temp.name) / "key"
-        key.write_text("test", encoding="utf-8")
-        client = Client("example", "bridge-sftp", key)
-        content = b"long name"
-        name = "x" * 240 + ".pdf"
-        manifest = {
-            "version": 1,
-            "id": "c" * 32,
-            "source": "phone",
-            "destination": "laptop",
-            "path": name,
-            "size": len(content),
-            "sha256": __import__("hashlib").sha256(content).hexdigest(),
-        }
-        client.fetch_index = lambda device: [manifest]
-        batches = []
+        # No room is left for a temporary name derived from this one.
+        name = "x" * 251 + ".pdf"
+        client, _ = self.connected_client()
+        client.send_many("phone", "laptop", [(source, name, None)])
+        self.assertEqual(self.queue.process(), [])
 
-        def fake_sftp(commands):
-            batches.append(commands)
-            for command in commands:
-                parts = shlex.split(command)
-                if parts[0] == "get":
-                    Path(parts[2]).write_bytes(content)
-
-        client.sftp = fake_sftp
         result = client.receive("laptop", destination)
 
         self.assertEqual(result["received_files"], 1)
         self.assertEqual(result["acknowledged_files"], 1)
-        self.assertEqual((destination / name).read_bytes(), content)
-        self.assertFalse((destination / f".{manifest['id']}.part").exists())
-        self.assertEqual(len(shlex.split(batches[0][0])[2].rsplit("/", 1)[-1]), 38)
+        self.assertEqual({file.name: file.read_bytes() for file in destination.iterdir()},
+                         {name: b"long name"})
+        self.assertEqual(self.delivered("laptop"), {})
 
 
 if __name__ == "__main__":
