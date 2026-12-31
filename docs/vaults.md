@@ -79,6 +79,11 @@ A file created and removed between captures has no archive. Receiving a normal
 synced version does not turn that version into a new archive from the receiving
 device. Use the originating device's receipts to check its history.
 
+Archives include Git's own `.git` data, although ordinary sync ignores it.
+A synced folder with a vault destination sends its `.git` files to the vault
+only. Restore them outside a synced folder that has no vault destination,
+because Syncslop refuses to write `.git` paths there.
+
 When you enable a vault later, Syncslop also queues locally originated history
 whose bytes remain available. Versions already collected from local storage
 cannot be recreated.

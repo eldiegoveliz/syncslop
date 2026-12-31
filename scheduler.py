@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from automation import MAX_REVIEW_PATHS, AutomationError, Coordinator, LocalTransport, MAX_BATCH_BYTES, PathsChanged, DirectoryRecovery
-from cloud import CloudError, valid_name, valid_path
+from cloud import GIT_PATH_SQL, CloudError, is_git_path, valid_name, valid_path
 from queue_worker import Queue, QueueError
 from sync_status import operation_context
 
@@ -139,6 +139,15 @@ class Scheduler:
                        rejected_at INTEGER NOT NULL
                    );"""
             )
+            # Older releases queued, retried and reported Git metadata.
+            for table in ('pending_paths', 'path_failures', 'sync_attempts',
+                          'ignored_large_files', 'kept_directories'):
+                self.db.execute(f'DELETE FROM {table} WHERE {GIT_PATH_SQL}')
+        for name in self.collections:
+            try:
+                Coordinator(self.transport, self.work, name, initialize=False).drop_git_review()
+            except (AutomationError, CloudError, OSError, ValueError, KeyError, TypeError):
+                pass  # The next cycle of this collection reports the damaged state.
 
     def progress(self, collection, state, error=None, success=False):
         now = time.time()
@@ -218,7 +227,8 @@ class Scheduler:
             coordinator = Coordinator(self.transport, self.work, collection, self.timeout)
             coordinator.clear_pending_deletion()
             # Workers omit children excluded from sync and cap the list at 200.
-            children = set(error.children) - self.ignored(collection) - self.kept(collection)
+            # They do list Git metadata, which only the server ignores.
+            children = {path for path in error.children if not is_git_path(path)} - self.ignored(collection) - self.kept(collection)
             if not children and len(error.children) < 200:
                 # Only files that never sync remain, so retrying cannot help.
                 # Keep the folder on this device and stop tracking it.
@@ -329,6 +339,8 @@ class Scheduler:
                     raise SchedulerError("pending path action is invalid")
             else:
                 raise SchedulerError("pending path is invalid")
+            if is_git_path(path):
+                continue
             if (not self.excluded_by_large_file(path, action, ignored)
                     or (action == 'upsert' and path in ignored and self.has_staged(collection, path))):
                 changes[path] = action

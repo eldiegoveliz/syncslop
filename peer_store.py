@@ -74,6 +74,15 @@ def relative_path(value):
     return value
 
 
+# The same test as is_git_path for a table with a path column. LIKE ignores ASCII case.
+GIT_PATH_SQL = "('/'||path||'/') LIKE '%/.git/%'"
+
+
+def is_git_path(path):
+    """Whether any part is .git, including a worktree or submodule pointer file."""
+    return any(part.casefold() == '.git' for part in path.split('/'))
+
+
 def digest_file(path, cancellation=None):
     digest = hashlib.sha256()
     with open(path, 'rb') as source:
@@ -867,7 +876,8 @@ class PeerStore:
             return 0
         query='''SELECT count(*) FROM delivery_refusals JOIN heads ON heads.id=delivery_refusals.id
             WHERE delivery_refusals.peer=? AND NOT EXISTS
-            (SELECT 1 FROM receipts WHERE receipts.peer=delivery_refusals.peer AND receipts.id=delivery_refusals.id)'''
+            (SELECT 1 FROM receipts WHERE receipts.peer=delivery_refusals.peer AND receipts.id=delivery_refusals.id)
+            AND NOT '''+GIT_PATH_SQL
         args=[peer]
         if collections is not None:
             query+=' AND heads.collection IN ('+','.join('?' for collection in collections)+')'
@@ -879,7 +889,7 @@ class PeerStore:
             return []
         query='''SELECT value FROM versions
           WHERE NOT EXISTS(SELECT 1 FROM receipts WHERE receipts.id=versions.id AND peer=?)
-          AND (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''+self._NOT_REFUSED
+          AND (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''+self._NOT_REFUSED+' AND NOT '+GIT_PATH_SQL
         arguments=[peer,peer,peer,time.time()]
         if collections is not None:
             query+=' AND collection IN ('+','.join('?' for collection in collections)+')'
@@ -905,7 +915,7 @@ class PeerStore:
             return 0
         query='''SELECT count(*) FROM versions WHERE NOT EXISTS
             (SELECT 1 FROM receipts WHERE receipts.id=versions.id AND peer=?) AND
-            (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''+self._NOT_REFUSED
+            (seq >= (SELECT joined_seq FROM peer_epochs WHERE peer=?) OR EXISTS(SELECT 1 FROM heads WHERE heads.id=versions.id))'''+self._NOT_REFUSED+' AND NOT '+GIT_PATH_SQL
         args=[peer,peer,peer,time.time()]
         if collections is not None:
             query+=' AND collection IN ('+','.join('?' for collection in collections)+')'
@@ -941,6 +951,8 @@ class PeerStore:
                 if status=='received':
                     safe=False; break
                 version=json.loads(raw)
+                if is_git_path(version['path']):
+                    continue  # Never sent to a peer, so no receipt will come.
                 for peer in self.peers:
                     capability=self.db.execute('SELECT value FROM metadata WHERE key=?',('capabilities:'+peer,)).fetchone()
                     if capability and version['collection'] not in json.loads(capability[0]).get('collections',[]):
@@ -1954,7 +1966,7 @@ class VaultEngineMixin:
         with self._filesystem_lock,self.lock:
             for identity,name,relative,digest,size,raw in list(self.store.db.execute('SELECT * FROM vault_restores')):
                 if (name not in self.collections or not self.collections[name]['root'] or self.paused[name]
-                        or self.collections[name].get('mode','sync')=='vault'):
+                        or self.collections[name].get('mode','sync')=='vault' or is_git_path(relative)):
                     continue
                 intent=json.loads(raw)
                 record,target=intent['record'],Path(intent['target'])

@@ -129,6 +129,33 @@ folder edits. When the deletion guard holds a later batch, review its exact
 paths and destinations before approval. An approval applies to that displayed
 plan and content hash. Either signed-in device can record it even with diagnostic sharing off. At execution, both workers must confirm that local trash is available and the planned files still match.
 
+## Git repositories
+
+Syncslop ignores every path with a `.git` part, in a private server and in
+device-to-device sync. There is nothing to configure. Files such as
+`.gitignore`, `.gitattributes`, `.gitmodules` and `.github` sync as usual, and
+so does a bare repository named `project.git`.
+
+After the update:
+
+- `.git` data already on a device stays there. Nothing is deleted, and a
+  `.git` folder that only one device has is not treated as a deletion.
+- Git conflicts, retries and queued changes from older releases disappear.
+  Other conflicts stay open for review.
+- If a waiting deletion review included Git data, or the folder's saved state
+  still did, Syncslop asks you to review the remaining deletions again.
+- When you delete a repository on one device, the other device removes the
+  synced files and keeps the folder with its `.git`. Remove it by hand if you
+  no longer need that history.
+- On a private server only the server needs the update. Device workers keep
+  reporting `.git` paths and the server discards them. A phone may still
+  upload small Git files, which the server checks and then drops.
+- For device-to-device sync, update every device. An updated device refuses Git
+  changes from an older one, which may count them as declined files.
+
+Copies of a repository on two devices no longer share commits through Syncslop.
+Use a Git remote for that. A [vault](vaults.md) still backs up `.git`.
+
 ## Repair, update, and remove startup files
 
 Use the same entry for maintenance:

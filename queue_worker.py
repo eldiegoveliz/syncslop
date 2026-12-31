@@ -86,6 +86,16 @@ class RelayStore:
         return self.root / (token + '.blob')
 
     def sweep(self, db, now):
+        # Phone workers still offer Git metadata, and hold back their other
+        # changes while an offer waits. No plan will ever use these files, so
+        # confirm the verified upload and drop this copy. The phone keeps its own.
+        from cloud import GIT_PATH_SQL
+        for row in db.execute('SELECT id,sha256 FROM phone_relay WHERE sha256 IS NOT NULL AND '
+                              + GIT_PATH_SQL).fetchall():
+            self.blob(row['id']).unlink(missing_ok=True)
+            db.execute('INSERT OR REPLACE INTO phone_relay_delivered VALUES (?,?,?)',
+                       (row['id'], row['sha256'], now))
+            db.execute('DELETE FROM phone_relay WHERE id=?', (row['id'],))
         for row in db.execute('SELECT id FROM phone_relay WHERE sha256 IS NULL AND expires<=?', (now,)):
             token = row['id']
             for suffix in ('.relay.part', '.relay.blob'):

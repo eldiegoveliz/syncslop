@@ -7,6 +7,8 @@ import time
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from cloud import is_git_path
+
 CONNECTION_TEXT = {
     'connection': 'Waiting for a device file transfer. Sync will retry automatically.',
     'connection-laptop': 'Waiting for the laptop to complete a file transfer. Sync will retry automatically.',
@@ -309,6 +311,8 @@ def read_issues(work, relay_root, *, paused=()):
     try:
         candidates = json.loads((Path(relay_root) / 'offer.json').read_bytes()).get('oversized_files', [])
         for collection, path, size in candidates:
+            if is_git_path(path):
+                continue
             issued.setdefault((collection, path), {'kind': 'relay_oversized', 'action': 'put',
                                                    'source': 'phone', 'destination': 'laptop', 'bytes': size})
     except (OSError, ValueError, TypeError):

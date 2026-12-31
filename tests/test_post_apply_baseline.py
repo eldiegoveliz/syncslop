@@ -24,11 +24,11 @@ class PostApplyChangeTest(unittest.TestCase):
         self.agents = []
         for device, peer in (('laptop', 'phone'), ('phone', 'laptop')):
             root = self.root(device)
-            (root / 'project/.git/refs/heads').mkdir(parents=True)
+            (root / 'project/refs/heads').mkdir(parents=True)
             (root / 'report.ods').write_text('v0')
             (root / 'notes.txt').write_text('n0')
             (root / 'old.txt').write_text('o0')
-            (root / 'project/.git/refs/heads/main').write_text('ref0')
+            (root / 'project/refs/heads/main').write_text('ref0')
             self.agents.append(Agent(device=device, peer=peer, collection=COLLECTION, root=root,
                                      work=self.base / device / 'agent', quarantine=None,
                                      client=MemoryClient(self.network), allow_apply=True, mode='direct'))
@@ -115,17 +115,17 @@ class PostApplyChangeTest(unittest.TestCase):
         self.assertIsNone(self.read('phone', 'old.txt'))
         self.check_settles(None, {'old.txt': 'recreated'})
 
-    def test_git_ref_packed_then_recreated(self):
-        # Like git pack-refs followed by a new commit: the loose ref goes, then returns with new content.
-        (self.root('laptop') / 'project/.git/refs/heads/main').unlink()
-        self.write('laptop', 'project/.git/packed-refs', 'packed ref0')
+    def test_reference_packed_then_recreated(self):
+        # Like git pack-refs followed by a new commit: a file goes, then returns with new content.
+        (self.root('laptop') / 'project/refs/heads/main').unlink()
+        self.write('laptop', 'project/packed-refs', 'packed ref0')
 
         def recreate():
-            self.write('laptop', 'project/.git/refs/heads/main', 'ref1')
+            self.write('laptop', 'project/refs/heads/main', 'ref1')
         with self.after_apply('phone', recreate):
             with self.assertRaises(AutomationError):
                 self.cycle()
-        self.check_settles(None, {'project/.git/refs/heads/main': 'ref1', 'project/.git/packed-refs': 'packed ref0'})
+        self.check_settles(None, {'project/refs/heads/main': 'ref1', 'project/packed-refs': 'packed ref0'})
 
     def test_destination_edit_after_delivery_stays_a_conflict(self):
         self.write('laptop', 'report.ods', 'v1')

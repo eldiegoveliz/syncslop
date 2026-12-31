@@ -18,9 +18,9 @@ import time
 import uuid
 from collections import deque
 
-from peer_store import (CHUNK_BYTES, CaseCollision, MAX_VERSIONS, PeerCapacityError, PeerError, PeerStore, VaultEngineMixin, canonical,
+from peer_store import (CHUNK_BYTES, GIT_PATH_SQL, CaseCollision, MAX_VERSIONS, PeerCapacityError, PeerError, PeerStore, VaultEngineMixin, canonical,
                         digest_file, ensure_directory, identifier,
-                        relative_path, stat_key)
+                        is_git_path, relative_path, stat_key)
 
 
 def _platform_default():
@@ -169,6 +169,12 @@ class PeerEngine(VaultEngineMixin):
                     for identity in deletion['ids']:
                         self.store.db.execute('INSERT OR IGNORE INTO held_versions VALUES(?,?,?,?)',
                             (identity,batch,deletion['collection'],deletion['path']))
+            # A review from an older release may include Git metadata, which can
+            # no longer be checked or deleted. The other deletions keep their
+            # review requirement and form a new batch.
+            for batch, in self.store.db.execute("SELECT DISTINCT batch FROM held_versions WHERE "+GIT_PATH_SQL).fetchall():
+                self.store.db.execute("UPDATE held_deletions SET status='obsolete' WHERE id=?",(batch,))
+                self.store.db.execute('DELETE FROM held_versions WHERE batch=?',(batch,))
         bindings,rebinds=[],[]
         if len(config.get('collections',[]))>64:
             raise PeerError('A device supports at most 64 collections')
@@ -296,6 +302,10 @@ class PeerEngine(VaultEngineMixin):
 
     def _excluded(self, collection, relative):
         value = self._collection(collection)
+        # A folder with an archive destination still captures Git's own files
+        # for that backup. _unshared keeps them away from every other device.
+        if is_git_path(relative) and value['mode']=='sync' and not self.store.vault.targets.get(collection):
+            return True
         internal = value['internal']
         if internal and (relative == internal or relative.startswith(internal+'/')):
             return True
@@ -305,6 +315,26 @@ class PeerEngine(VaultEngineMixin):
             return True
         return any(fnmatch.fnmatchcase(relative,pattern) if '*' in pattern or '?' in pattern
                    else relative == pattern or relative.startswith(pattern+'/') for pattern in value['excludes'])
+
+    def _unshared(self, collection, relative):
+        """Whether sync peers may neither send nor change this path."""
+        return is_git_path(relative) or self._excluded(collection,relative)
+
+    def _only_git_left(self, collection, relative):
+        """Whether a folder holds nothing but ignored Git metadata, at any depth."""
+        found=False
+        try:
+            with os.scandir(self._path(collection,relative)) as entries:
+                for entry in entries:
+                    child=relative+'/'+entry.name
+                    if not is_git_path(child) and (_entry_linked(entry)
+                            or not entry.is_dir(follow_symlinks=False)
+                            or not self._only_git_left(collection,child)):
+                        return False
+                    found=True
+        except (OSError,PeerError,ValueError):
+            return False
+        return found
 
     def _path(self, collection, relative, *, create_parents=False):
         relative_path(relative)
@@ -544,6 +574,9 @@ class PeerEngine(VaultEngineMixin):
                 self.store.local_version(collection,relative,'deleted')
                 return True
             return False
+        if (baseline and baseline['kind']=='deleted' and current['kind']=='directory'
+                and self._only_git_left(collection,relative)):
+            return False  # Kept for its Git metadata; do not bring it back elsewhere.
         self._register_path(collection,relative)
         if baseline and baseline['kind'] == current['kind'] and baseline.get('stat') == current['stat']:
             return False
@@ -1212,6 +1245,11 @@ class PeerEngine(VaultEngineMixin):
             return True
         if baseline and not self._same_value(current,baseline):
             return False
+        if version['kind']=='deleted' and current['kind']=='directory' and self._only_git_left(collection,path):
+            # The folder stays for metadata that never syncs, so retrying its
+            # removal cannot help. Every synced file in it is already gone.
+            self._finish_apply(version,clock,{'stat':None})
+            return True
         if version['kind']!='deleted':
             # Wait for the old spelling to go first, or a filesystem that ignores
             # case would lose the new file to the old one's deletion.
@@ -1316,6 +1354,7 @@ class PeerEngine(VaultEngineMixin):
             waiting=len(paths)
             paths=[item for item in paths if item[0] not in unavailable]
             waiting-=len(paths)
+            paths=[item for item in paths if not self._unshared(*item)]
             held = self._guard_deletions(paths)
             # Blocked paths must not consume every pass of the local worker.
             # Keep parent/child ordering within each pass and rotate the start.
@@ -1411,7 +1450,7 @@ class PeerEngine(VaultEngineMixin):
             if not candidates:
                 continue
             total=self.store.db.execute('''SELECT count(*) FROM installed WHERE collection=?
-                AND instr(value,'"kind":"deleted"')=0''',(collection,)).fetchone()[0]
+                AND instr(value,'"kind":"deleted"')=0 AND NOT '''+GIT_PATH_SQL,(collection,)).fetchone()[0]
             requires_review = any(self.store.db.execute(
                 'SELECT 1 FROM review_required WHERE id=?',(identity,)).fetchone()
                 for item in candidates for identity in item['ids'])
@@ -1458,7 +1497,7 @@ class PeerEngine(VaultEngineMixin):
         with self.lock:
             for version in versions:
                 self.store.validate_version(version)
-                if version['collection'] not in self.sync_collections() or self._excluded(version['collection'],version['path']):
+                if version['collection'] not in self.sync_collections() or self._unshared(version['collection'],version['path']):
                     raise PeerError('Unpaired or excluded collection path')
             return self.store.offer(peer,versions,self.sync_collections())
 
@@ -1478,7 +1517,7 @@ class PeerEngine(VaultEngineMixin):
                 try:
                     if version['collection'] not in self.sync_collections():
                         reason='unavailable'
-                    elif self._excluded(version['collection'],version['path']):
+                    elif self._unshared(version['collection'],version['path']):
                         reason='excluded'
                 except (OSError,PeerError):
                     reason='unavailable'
@@ -1644,7 +1683,7 @@ class PeerEngine(VaultEngineMixin):
             active=self.sync_collections()
             return [{'collection':collection,'path':path,'versions':self._conflict_versions(collection,path)}
                     for collection,path in self.store.db.execute('''SELECT collection,path FROM path_status
-                    WHERE conflict=1 AND collection IN ('''+(','.join('?' for _ in active) or 'NULL')+
+                    WHERE conflict=1 AND NOT '''+GIT_PATH_SQL+''' AND collection IN ('''+(','.join('?' for _ in active) or 'NULL')+
                     ') ORDER BY collection,path LIMIT ? OFFSET ?',(*active,limit,offset))]
 
     def _conflict_versions(self, collection, path):
@@ -1686,7 +1725,7 @@ class PeerEngine(VaultEngineMixin):
             ordinary=self.sync_collections()
             selected=','.join('?' for _ in ordinary) or 'NULL'
             conflict_count,pending_apply=self.store.db.execute('''SELECT coalesce(sum(conflict),0),coalesce(sum(pending),0)
-                FROM path_status WHERE collection IN ('''+selected+')',tuple(ordinary)).fetchone()
+                FROM path_status WHERE NOT '''+GIT_PATH_SQL+' AND collection IN ('+selected+')',tuple(ordinary)).fetchone()
             trash_count=self.store.db.execute("SELECT count(*) FROM trash WHERE state='retained'").fetchone()[0]
             held_filter="status='held' AND EXISTS (SELECT 1 FROM held_versions WHERE batch=held_deletions.id AND collection IN ("+selected+'))'
             held_count=self.store.db.execute('SELECT count(*) FROM held_deletions WHERE '+held_filter,tuple(ordinary)).fetchone()[0]

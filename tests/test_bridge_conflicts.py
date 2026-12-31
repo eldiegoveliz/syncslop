@@ -3,7 +3,8 @@
 The main fixture reproduces a reported case with neutral names: one folder blocked
 on seven paths. One document edited on both devices, its editor lock file deleted
 on one device and edited on the other, and five Git internals: one edited on one
-device and deleted on the other, one created on both, three edited on both.
+device and deleted on the other, one created on both, three edited on both. The
+bridge ignores Git's own files, so only the document and its lock are conflicts.
 """
 import hashlib
 import json
@@ -36,8 +37,8 @@ REPORTED = {
     'project/.git/checkpoints/0000aaaa-1111bbbb/meta.json': (AGREED, 'laptop edit', 'phone edit'),
 }
 ORDINARY = ['reports/Example Co/model.ods']
-GIT = [path for path in REPORTED if '/.git/' in path]
-PATHS = list(REPORTED)
+GIT = [path for path in REPORTED if is_git_path(path)]
+PATHS = [path for path in REPORTED if path not in GIT]
 
 
 def sha(text):
@@ -76,7 +77,7 @@ class ConflictFixture(unittest.TestCase):
                     self.write(device, path, f'{value} {path}')
         report = self.coordinator.cycle(execute=True, confirm=COLLECTION, paths=list(self.scenario))
         self.assertEqual(report['status'], 'conflict')
-        self.assertEqual(report['summary']['conflict'], len(self.scenario))
+        self.assertEqual(report['summary']['conflict'], sum(not is_git_path(path) for path in self.scenario))
         self.block(list(self.scenario))
 
     def tearDown(self):
@@ -117,9 +118,9 @@ class ConflictFixture(unittest.TestCase):
 
 
 class BridgeConflictTest(ConflictFixture):
-    def test_lists_all_seven_with_opaque_ids_and_git_marked_unresolvable(self):
+    def test_lists_conflicts_with_opaque_ids_and_never_git(self):
         listed = bridge_conflicts.list_conflicts(self.work, COLLECTION)
-        self.assertEqual(listed['total'], 7)
+        self.assertEqual(listed['total'], 2)
         self.assertFalse(listed['more'])
         by_path = {item['path']: item for item in listed['items']}
         self.assertEqual(sorted(by_path), sorted(PATHS))
@@ -129,18 +130,12 @@ class BridgeConflictTest(ConflictFixture):
             self.assertEqual(by_path[path]['laptop']['sha256'], sha(f'laptop edit {path}'))
             self.assertEqual(by_path[path]['phone']['sha256'], sha(f'phone edit {path}'))
         self.assertEqual(by_path[ORDINARY[0]]['action'], 'both')
-        for path in GIT:
-            self.assertFalse(by_path[path]['resolvable'])
-            self.assertIsNone(by_path[path]['action'])
-            self.assertEqual(by_path[path]['reason'], 'git')
-            self.assertEqual(by_path[path]['git_repository'], 'project')
         lock = by_path['reports/Example Co/.~lock.model.ods#']
         self.assertEqual((lock['reason'], lock['action'], lock['lock_for']), ('lock_file', 'remove_lock', 'model.ods'))
         self.assertIsNone(lock['laptop']['kind'])
         self.assertEqual(lock['phone']['kind'], 'file')
-        self.assertIsNone(by_path['project/.git/refs/remotes/origin/main']['phone']['sha256'])
         ids = [item['id'] for item in listed['items']]
-        self.assertEqual(len(set(ids)), 7)
+        self.assertEqual(len(set(ids)), 2)
         for item in listed['items']:
             self.assertRegex(item['id'], '^[0-9a-f]{32}$')
             self.assertNotIn(item['path'], item['id'])
@@ -266,21 +261,9 @@ class BridgeConflictTest(ConflictFixture):
             bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'phone',
                                        {'laptop': sha('old'), 'phone': item['phone']['sha256']})
 
-    def test_git_internals_and_lock_files_are_never_resolved_or_copied(self):
+    def test_open_lock_file_is_never_restored_or_copied(self):
         before = self.files()
-        for path in GIT:
-            item = self.item(path)
-            for call in (lambda: bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'],
-                                                            'laptop', self.expected(item)),
-                         lambda: bridge_conflicts.restore(self.coordinator, self.work, COLLECTION, item['id'],
-                                                          self.expected(item))):
-                with self.assertRaisesRegex(ConflictError, 'Git repository data'):
-                    call()
         lock = self.item('reports/Example Co/.~lock.model.ods#')
-        for path in GIT:
-            item = self.item(path)
-            with self.assertRaisesRegex(ConflictError, 'lock file left on one device'):
-                bridge_conflicts.remove_lock(self.coordinator, self.work, COLLECTION, item['id'], self.expected(item))
         with self.assertRaisesRegex(ConflictError, 'Only a file deleted'):
             bridge_conflicts.restore(self.coordinator, self.work, COLLECTION, lock['id'], self.expected(lock))
         with self.assertRaisesRegex(ConflictError, 'side by side'):
@@ -363,7 +346,7 @@ class BridgeConflictTest(ConflictFixture):
         item = self.item(ORDINARY[0])
         bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'phone', self.expected(item))
         listed = bridge_conflicts.list_conflicts(self.work, COLLECTION)
-        self.assertEqual(listed['total'], 6)
+        self.assertEqual(listed['total'], 1)
         with self.assertRaisesRegex(ConflictError, 'no longer open'):
             bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'phone',
                                        self.expected(item))
@@ -459,9 +442,8 @@ class OtherConflictTypesTest(ConflictFixture):
             'notes/plan.txt': ('deleted_on_laptop', 'restore'),
             'notes/draft.txt': ('deleted_on_phone', 'restore'),
             'notes/new.txt': ('created_on_both', 'both'),
-            'worktree/.git': ('git', None),
         })
-        self.assertEqual(items['worktree/.git']['git_repository'], 'worktree')
+        self.assertEqual(self.read('laptop', 'worktree/.git'), 'laptop edit worktree/.git')
 
     def test_restore_copies_the_edited_file_back_and_deletes_nothing(self):
         for path, holder in (('notes/plan.txt', 'phone'), ('notes/draft.txt', 'laptop')):

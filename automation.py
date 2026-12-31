@@ -19,6 +19,7 @@ from cloud import (
     State,
     build_plan,
     is_excluded_path,
+    is_git_path,
     validate_plan,
     validate_snapshot,
     valid_name,
@@ -433,6 +434,25 @@ def migrate_baseline_policy(baseline, old_policy, new_policy):
     return migrated, len(baseline["entries"]) - len(kept)
 
 
+def without_git(snapshot):
+    """The snapshot without Git metadata; the same object when it has none.
+
+    Always applied to the baseline and to both devices alike, so an ignored
+    path is unknown everywhere and can never look deleted on one side.
+    """
+    kept = [item for item in snapshot["entries"] if not is_git_path(item["path"])]
+    if len(kept) == len(snapshot["entries"]):
+        return snapshot
+    value = {**snapshot, "entries": kept, "summary": {
+        **snapshot["summary"],
+        "files": sum(item["kind"] == "file" for item in kept),
+        "directories": sum(item["kind"] == "directory" for item in kept),
+        "bytes": sum(item["size"] for item in kept if item["kind"] == "file"),
+    }}
+    validate_snapshot(value)
+    return value
+
+
 class LocalTransport:
     """Use the existing queue directly from the VPS, without another SSH key."""
 
@@ -656,6 +676,26 @@ class Coordinator:
             raise AutomationError("pending deletion state is invalid")
         return {"plan": plan, "context": context}
 
+    @staticmethod
+    def names_git(pending):
+        """Whether a held plan from an older release covers Git metadata."""
+        paths = [item["path"] for item in pending["plan"]["operations"]]
+        return any(map(is_git_path, paths + (pending["context"].get("requested_paths") or [])))
+
+    def drop_git_review(self):
+        """Discard a held plan from a release that still tracked Git metadata.
+
+        The plan is bound to a baseline that listed those paths. Its paths stay
+        queued, so the remaining deletions come back as a fresh review.
+        """
+        if not self.pending_delete.exists():
+            return
+        with self.guard(blocking=True):
+            pending = self.load_pending_deletion()
+            baseline = json.loads(self.baseline_path.read_bytes())
+            if pending is not None and (self.names_git(pending) or without_git(baseline) is not baseline):
+                self.clear_pending_deletion()
+
     def approval_state(self, pending, now=None):
         now = int(time.time()) if now is None else now
         if not self.approval_path.exists():
@@ -864,7 +904,7 @@ class Coordinator:
         if paths is not None:
             if baseline is None:
                 raise AutomationError("path inspection requires a baseline")
-            requested = sorted({valid_path(path) for path in paths})
+            requested = sorted({valid_path(path) for path in paths if not is_git_path(path)})
             if not requested or len(requested) > MAX_REVIEW_PATHS:
                 raise AutomationError(f"incremental cycle requires 1 to {MAX_REVIEW_PATHS} paths")
             known = {item['path'] for item in baseline['entries']}
@@ -935,6 +975,8 @@ class Coordinator:
             _, snapshot_device, collection = validate_snapshot(snapshot)
             if snapshot_device != device or collection != self.collection:
                 raise AutomationError("agent snapshot identity is invalid")
+        # Workers still report Git metadata; see is_git_path.
+        snapshots = {device: without_git(snapshot) for device, snapshot in snapshots.items()}
         return snapshots, policies["laptop"]
 
     @property
@@ -1155,6 +1197,9 @@ class Coordinator:
         if execute and confirm != self.collection:
             raise AutomationError("--confirm must exactly match the collection name")
         pending = self.load_pending_deletion()
+        if pending is not None and self.names_git(pending):
+            self.clear_pending_deletion()
+            pending = None
         if pending is not None:
             self.diagnostic_plan = pending['plan']
             approval_state, approval = self.approval_state(pending)
@@ -1181,6 +1226,7 @@ class Coordinator:
         except (OSError, json.JSONDecodeError) as error:
             raise AutomationError(f"cannot read baseline: {error}") from error
         validate_snapshot(baseline)
+        baseline = without_git(baseline)
         try:
             baseline_meta = json.loads(self.baseline_meta_path.read_bytes())
         except (OSError, json.JSONDecodeError) as error:
@@ -1188,7 +1234,7 @@ class Coordinator:
 
         requested_paths = None
         if paths is not None:
-            requested_paths = sorted({valid_path(path) for path in paths})
+            requested_paths = sorted({valid_path(path) for path in paths if not is_git_path(path)})
         if pending and "requested_paths" in pending["context"]:
             reviewed = pending["context"]["requested_paths"]
             if reviewed is not None and requested_paths is not None and reviewed != requested_paths:

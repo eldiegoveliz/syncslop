@@ -68,6 +68,20 @@ def valid_path(value):
     return value
 
 
+# The same test as is_git_path for a table with a path column. LIKE ignores ASCII case.
+GIT_PATH_SQL = "('/'||path||'/') LIKE '%/.git/%'"
+
+
+def is_git_path(path):
+    """True for any path with a .git part, including a worktree's .git pointer file.
+
+    The bridge never syncs these. Only the server applies this rule: a worker
+    that hid tracked paths by itself would look, to an older server, like a
+    device that deleted them.
+    """
+    return any(part.casefold() == ".git" for part in PurePosixPath(path).parts)
+
+
 def is_excluded_path(relative, excludes):
     for pattern in excludes:
         if "*" in pattern or "?" in pattern:

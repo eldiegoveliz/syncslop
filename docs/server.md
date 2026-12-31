@@ -101,6 +101,11 @@ The command shows one private code and waits until the device really connects.
 A device that already works stays paired. `--replace` creates a new code for a
 laptop or phone that you are setting up again.
 
+## Git repositories
+
+The server ignores `.git` paths that devices report, so older workers need no
+update for this. See [Git repositories](setup.md#git-repositories).
+
 ## Look after the server
 
 | Command | Result |

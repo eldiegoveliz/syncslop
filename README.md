@@ -39,6 +39,10 @@ Pair directly on the same Wi-Fi or Ethernet network. Tailscale is optional. See 
 - **Linux server.** Run a bridge, a backup vault, or both without a desktop. [Set up a server](docs/server.md).
 - **File recovery.** Restore captured files from 30-day trash. Review conflicts and large deletion batches before applying them.
 
+## Git repositories
+
+Syncslop syncs the files in a repository but not Git's own data: any `.git` folder, or the `.git` file of a worktree or submodule, at any depth. Two devices changing those files at once can damage a repository, so use `git push` and `git pull` for history. `.gitignore`, `.gitattributes`, `.gitmodules`, `.github` and bare repositories such as `project.git` sync as usual. [What this means for existing folders](docs/setup.md#git-repositories).
+
 ## Privacy and diagnostics
 
 Standalone sync shows scan progress and file problems locally. You can troubleshoot a vault with telemetry off. If you use the optional private dashboard, device reports are off by default, including after an upgrade. On Android, open **Settings → Connectivity → Private server** to opt in. Reports go to the dashboard you paired and can include resource usage, process names, folder paths, free space and sync status. Termux access lets the private dashboard report on and manage the existing worker.

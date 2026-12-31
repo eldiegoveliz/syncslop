@@ -9,8 +9,9 @@ version as agreed, so the next cycle replaces it at the original name with the
 other device's version and copies the preserved file to the other device.
 Nothing is deleted, and every step re-checks both versions.
 
-Git repository data is never resolved this way: picking one device's copy of a
-repository's internal files can corrupt it, and no copy is written inside .git.
+Git metadata never appears here. The bridge ignores every .git path, including
+conflicts that older releases recorded, because picking one device's copy of a
+repository's internal files can corrupt it. The checks below stay as a guard.
 """
 import datetime
 import hashlib
@@ -21,7 +22,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 from automation import AutomationError, advance_baseline, atomic_json
-from cloud import CloudError, is_excluded_path, validate_snapshot, valid_name, valid_path
+from cloud import CloudError, is_excluded_path, is_git_path, validate_snapshot, valid_name, valid_path
 
 DEVICES = ('laptop', 'phone')
 LIST_LIMIT = 200
@@ -37,11 +38,6 @@ class ConflictError(AutomationError):
 
 class ConflictUnsupported(ConflictError):
     """A device agent is too old for this operation."""
-
-
-def is_git_path(path):
-    """True for any path with a .git segment, including a worktree's .git pointer file."""
-    return any(part.casefold() == '.git' for part in PurePosixPath(path).parts)
 
 
 def git_repository(path):
@@ -161,11 +157,12 @@ def _legacy_conflicts(work, collection):
 def _open_index(work, collection):
     path = Path(work) / 'collections' / collection / 'open-conflicts.json'
     try:
-        return json.loads(path.read_bytes())
+        index = json.loads(path.read_bytes())
     except FileNotFoundError:
         # Preserve ids issued by the previous server until these conflicts end.
-        return {name: [op, detected, plan, None]
-                for name, (op, detected, plan) in _legacy_conflicts(work, collection).items()}
+        index = {name: [op, detected, plan, None]
+                 for name, (op, detected, plan) in _legacy_conflicts(work, collection).items()}
+    return {name: row for name, row in index.items() if not is_git_path(name)}
 
 
 def track_conflicts(coordinator, plan, requested):

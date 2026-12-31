@@ -76,9 +76,10 @@
         "Simplify the README and place the Android screenshots side by side",
         "Use the Syncslop logo in the README header",
         "Style the README header and add release and Obtainium links",
-        "Link to the Windows x64 installer in the latest release"
+        "Link to the Windows x64 installer in the latest release",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "64e4947cf72ab7ec314e459f1cbd6de0ed04f31717f430f8f37db814c13521ba",
+      "export_sha256": "ef8e0b16a5608a9726a4f0141ea12295de9046c72809e3cc3d69fb3ac17bf8bc",
       "origin": "reviewed-new-source",
       "path": "README.md",
       "source_sha256": "3001d4a4b49511734d1a7d732cde2d23c8397000f9191e8081e616b40d4e694f"
@@ -605,9 +606,10 @@
       "changes": [
         "reviewed-public-alpha-adaptation",
         "reviewed-public-alpha-adaptation",
-        "crash-safe-event-delivery"
+        "crash-safe-event-delivery",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "caaff647256babe0cd0a6b1c8c69864cb3aaa8a55dfbd4dc4c81b118b312b04d",
+      "export_sha256": "cef827cb45a3a40e17ce7ea19b6badb94043c76de488dba5bc013e365f234b56",
       "origin": "reviewed-source",
       "path": "automation.py",
       "source_sha256": "77458c6c92427c5534bcff9fcf0439bffbac6651a60cbea193d562367d68718b"
@@ -624,8 +626,19 @@
       "source_sha256": "b08cbd52c607a2d4a6b1ed7d1d278b783639b225cf18cdb70716c018621f856c"
     },
     {
-      "changes": [],
-      "export_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c",
+      "changes": [
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "0c50b08c1700c5e021fbdaa9500f63add0d4cb8914ee3b18347bd3e25a2ccd9a",
+      "origin": "reviewed-new-source",
+      "path": "bridge_conflicts.py",
+      "source_sha256": "0c50b08c1700c5e021fbdaa9500f63add0d4cb8914ee3b18347bd3e25a2ccd9a"
+    },
+    {
+      "changes": [
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "417c87702626a93bb39c9370836a4f3382d14a843db24522f20cd7a6065fef32",
       "origin": "reviewed-source",
       "path": "cloud.py",
       "source_sha256": "378396caf767bfb9047c47c5fd5b3c66a07ff6d10cbbacd84fb70d9296a7fc7c"
@@ -872,9 +885,19 @@
     },
     {
       "changes": [
-        "device-peer-runtime-and-native-platform-proof"
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "5dd8d27824b975a933d7f7c010167cc07bd6f3c7db3cb0bf8334db41a122e6a1",
+      "export_sha256": "c30b7c70864e1ad9e70a63e10bfe6af2e4f6cf27b565df70d8b2b18714037773",
+      "origin": "reviewed-new-source",
+      "path": "docs/server.md",
+      "source_sha256": "c30b7c70864e1ad9e70a63e10bfe6af2e4f6cf27b565df70d8b2b18714037773"
+    },
+    {
+      "changes": [
+        "device-peer-runtime-and-native-platform-proof",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "c5f42bf021c0d1ad29cc70dc341c5119cffd34c030eba3b126681e10880cfdff",
       "origin": "reviewed-new-source",
       "path": "docs/setup.md",
       "source_sha256": "5dd8d27824b975a933d7f7c010167cc07bd6f3c7db3cb0bf8334db41a122e6a1"
@@ -906,9 +929,10 @@
     {
       "changes": [
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Review the source and screenshots for public distribution"
+        "Review the source and screenshots for public distribution",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "32520a51b61c7bd00deb1d4a23583276b7129ce7f96ae3ac13cd7a7698687481",
+      "export_sha256": "ef78948409c0be8194aa76355fe7cdbd6dfb4fdd4b77ca9acb9ed760e7c4bac8",
       "origin": "reviewed-new-source",
       "path": "docs/vaults.md",
       "source_sha256": "65dc2567a3bfce8227faa6d91106b86c37e104a93654927039ab7275658ec237"
@@ -1120,9 +1144,10 @@
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Review the source and screenshots for public distribution"
+        "Review the source and screenshots for public distribution",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "e49c2d1d68cb85a23f8eccf9c90abe13b0615995a7514002742406a8c4569eb5",
+      "export_sha256": "80c7c8a9ac4bd90885ee53f6bd0730cd839e5d1cdbf64e4d2626ec671c7dfda1",
       "origin": "reviewed-new-source",
       "path": "peer_engine.py",
       "source_sha256": "637a3bdbcedcded87bc4609e4a4c74795e4a4aff200bd400939a7f608b75e645"
@@ -1188,9 +1213,10 @@
         "device-peer-runtime-and-native-platform-proof",
         "Integrate standalone Android setup, consent-based network enrollment, native Windows metadata, and crash-safe dashboard updates",
         "GPL-3.0-only licensing, versioned signed device releases, explicit APK updater ownership, and consented resumable bundled Termux engine updates",
-        "Review the source and screenshots for public distribution"
+        "Review the source and screenshots for public distribution",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "1e5a580b45fc8529db23002f517b262afd3d6d95f9b24369b5c0e05115df8ae2",
+      "export_sha256": "d5fdbb1ce81b9f963f8fde0f30ee18ecc7b963a768111b8dae67e8edbe99d265",
       "origin": "reviewed-new-source",
       "path": "peer_store.py",
       "source_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89"
@@ -1227,9 +1253,10 @@
     },
     {
       "changes": [
-        "reviewed-public-alpha-adaptation"
+        "reviewed-public-alpha-adaptation",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "754c6a2df8b50c9c15fe675d25285e62531d0bf3abbdc77d3a4c05e3f8e5f4a5",
+      "export_sha256": "533c87bf560a91cc1fb88f78e1572de0fdc87da5253cc69cf966805bf02805b9",
       "origin": "reviewed-source",
       "path": "queue_worker.py",
       "source_sha256": "ae8a6314f1c7b10c9a6013019b5d0db12687b645f8fcedb6a954d5c4464ad2a5"
@@ -1266,9 +1293,10 @@
     {
       "changes": [
         "transient-copy-retry-five-seconds",
-        "crash-safe-event-delivery"
+        "crash-safe-event-delivery",
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "16ced4aac3bb89c45083f042ac55f02723f692cbec84d1607e571ae9ff5d8ac4",
+      "export_sha256": "7f4cad2cdbc8066d95d314f1fb045158202c3ffa1a42f712336418b999e352bc",
       "origin": "reviewed-source",
       "path": "scheduler.py",
       "source_sha256": "6a6572849dec1d15d7c51884a44e56364efde28666019bcd7f00b05894e49f2c"
@@ -1284,6 +1312,15 @@
       "origin": "reviewed-source",
       "path": "settings_changes.py",
       "source_sha256": "7e8be12774b3ad1e4a6b84e475e75272372ea7371ccd3baad986c3e7a621600b"
+    },
+    {
+      "changes": [
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "1bd770e74e3a62aa9486b8cd8a71e93e6fbf59356c99807a172872a1bf141a0d",
+      "origin": "reviewed-new-source",
+      "path": "sync_status.py",
+      "source_sha256": "1bd770e74e3a62aa9486b8cd8a71e93e6fbf59356c99807a172872a1bf141a0d"
     },
     {
       "changes": [
@@ -1353,6 +1390,15 @@
     },
     {
       "changes": [
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "d851d52d11a9b709feb01f77915df8a9eb1b46945427cf4d94003ea9e7babdc5",
+      "origin": "reviewed-new-source",
+      "path": "tests/test_bridge_conflicts.py",
+      "source_sha256": "d851d52d11a9b709feb01f77915df8a9eb1b46945427cf4d94003ea9e7babdc5"
+    },
+    {
+      "changes": [
         "Group test and desktop source files by purpose"
       ],
       "export_sha256": "9d20074329565bd35e9ea0754e4ddf19b13d8b1411e48d9bae3fa97ffed34858",
@@ -1381,6 +1427,15 @@
       "origin": "reviewed-source",
       "path": "tests/test_device_reports.py",
       "source_sha256": "76449cc417d6f4d28aea6d8ffcc37a1567f7e5dee0e76e9006e8f9e1ebf5d3a7"
+    },
+    {
+      "changes": [
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "383a233eb81ced42097edb9f57b9feeaefd958c333c1ed57d483ca3923394c9c",
+      "origin": "reviewed-new-source",
+      "path": "tests/test_git_metadata.py",
+      "source_sha256": "383a233eb81ced42097edb9f57b9feeaefd958c333c1ed57d483ca3923394c9c"
     },
     {
       "changes": [
@@ -1690,6 +1745,15 @@
       "origin": "reviewed-new-source",
       "path": "tests/test_peer_watch.py",
       "source_sha256": "b408c10e981db0df5912eb5ec0c6ac78bf55544c2616af6f31033e3972e68c1d"
+    },
+    {
+      "changes": [
+        "Ignore Git metadata in sync without deleting it or losing vault backups"
+      ],
+      "export_sha256": "5dd2df816730ccbeb3496755f4386322d4d4a6fc0ce6372be61d69b1c8048055",
+      "origin": "reviewed-new-source",
+      "path": "tests/test_post_apply_baseline.py",
+      "source_sha256": "5dd2df816730ccbeb3496755f4386322d4d4a6fc0ce6372be61d69b1c8048055"
     },
     {
       "changes": [
