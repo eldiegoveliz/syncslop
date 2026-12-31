@@ -122,6 +122,12 @@ public class ConflictScreensTest {
         return false;
     }
 
+    static android.content.Context english(android.content.Context context) {
+        android.content.res.Configuration config = new android.content.res.Configuration(context.getResources().getConfiguration());
+        config.setLocale(java.util.Locale.ENGLISH);
+        return context.createConfigurationContext(config);
+    }
+
     private MainActivity documents() throws Exception {
         MainActivity activity = privateServer();
         activity.openDetail(true, "documents", "Documents", true);
@@ -187,13 +193,15 @@ public class ConflictScreensTest {
     public void spanishDocumentsScreen() throws Exception {
         MainActivity activity = documents();
         List<String> text = texts(activity.findViewById(android.R.id.content));
-        assertTrue(text.contains("7 archivos tienen versiones distintas en tus dispositivos. La sincronización se detuvo en ellos para no perder ninguna copia."));
-        assertTrue(text.contains("SIN SINCRONIZAR"));
-        assertTrue(text.contains("Comparar y resolver"));
-        assertTrue(text.contains("Archivo de bloqueo de model.ods"));
-        assertTrue(text.contains("Versiones distintas · Datos de Git en project"));
-        for (String english : new String[]{"Needs you", "Not synced", "Versions differ", "Compare and resolve"})
+        assertTrue(text.contains(activity.getResources().getQuantityString(R.plurals.conflict_summary, 7, 7)));
+        assertTrue(text.contains(activity.getString(R.string.conflict_reason_lock, "model.ods")));
+        assertTrue(text.contains(activity.getString(R.string.issue_short_conflict) + " · " + activity.getString(R.string.issue_git, "project")));
+        assertTrue(text.contains(activity.getString(R.string.compare_and_resolve)));
+        for (int label : new int[]{R.string.needs_you, R.string.not_synced, R.string.issue_short_conflict, R.string.compare_and_resolve}) {
+            String english = english(activity).getString(label);
+            assertNotEquals("translated", english, activity.getString(label));
             assertFalse(english, anyContains(text, english));
+        }
         DockRenderTest.render(activity, "conflicts-documents-es");
     }
 

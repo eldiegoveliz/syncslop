@@ -60,6 +60,11 @@ public class DockRenderTest {
         try (FileOutputStream out = new FileOutputStream(new File(OUT, name + ".png"))) {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
         }
+        // Appearance is reviewed by eye; a blank or flat page fails by itself.
+        java.util.Set<Integer> colors = new java.util.HashSet<>();
+        for (int y = 0; y < bitmap.getHeight(); y += 5)
+            for (int x = 0; x < bitmap.getWidth(); x += 5) colors.add(bitmap.getPixel(x, y));
+        org.junit.Assert.assertTrue(name + " shows only " + colors.size() + " colors", colors.size() > 8);
         return bitmap;
     }
 

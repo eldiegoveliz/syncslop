@@ -287,7 +287,9 @@ public class ServerReachTest {
         MainActivity activity = paired(OVERLAY);
         result(OVERLAY, SyncStatus.disconnected());
         after(3);
-        assertTrue(text(activity).toString(), text(activity).contains("Conecta Tailscale para comprobar la sincronización"));
+        assertTrue(text(activity).toString(), text(activity).contains(activity.getString(R.string.reach_tailscale_title)));
+        assertNotEquals("translated", ConflictScreensTest.english(activity).getString(R.string.reach_tailscale_title),
+                activity.getString(R.string.reach_tailscale_title));
         assertNotNull(action(activity, R.string.open_tailscale));
         for (TextView view : views(activity)) {
             Layout layout = view.getLayout();

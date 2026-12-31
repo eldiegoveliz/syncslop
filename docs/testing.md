@@ -1,8 +1,10 @@
 # Test synchronization, trash, and vault history
 
 The automated suite lives in `tests/`. Run it from the checkout root with
-`python3 -m unittest discover -v`. The Java policy tests live in
-`tests/android/`, and the browser fixture lives in `tests/browser/`.
+`python3 -m unittest discover -v`. The browser fixture lives in
+`tests/browser/`. Android tests live in `android/uitest/` and run with
+`tools/android_ui_tests.sh`; the update policy checks in `tests/android/` run
+with `tools/check_android_policy.py`.
 
 ## Verify standalone peers
 
