@@ -456,6 +456,25 @@ class StandaloneTests(unittest.TestCase):
                 restored.add(target.read_bytes())
             self.assertEqual(restored, {b'first', b'second'})
 
+    def test_interrupted_git_restore_finishes_in_a_folder_with_a_vault(self):
+        for boundary in ('archive_restore_intent_committed', 'archive_restore_published'):
+            with self.subTest(boundary=boundary), vault_laboratory() as lab:
+                lab.write('source', 'repo/.git/HEAD', b'history'); lab.scan('source')
+                lab.start('vault-one'); lab.sync('source', 'vault-one')
+                record, = archive_rows(lab.engines['vault-one'])
+                source, target = lab.engines['source'], lab.file('source', 'restored/.git/HEAD')
+
+                def interrupt(actual):
+                    if actual == boundary:
+                        raise OSError('generated crash')
+                source.store.fault_hook = interrupt
+                with self.assertRaises(Exception):
+                    source.restore_remote_archive('vault-one', record['id'], str(target))
+                source = lab.restart('source')
+                self.assertEqual(target.read_bytes(), b'history')
+                self.assertEqual(source.store.db.execute('SELECT count(*) FROM vault_restores').fetchone()[0], 0)
+                self.assertEqual([item['path'] for item in source.store.pending('mirror')], ['repo'])
+
     def test_vault_folder_still_backs_up_git(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)

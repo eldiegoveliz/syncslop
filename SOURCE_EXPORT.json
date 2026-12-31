@@ -1216,7 +1216,7 @@
         "Review the source and screenshots for public distribution",
         "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "d5fdbb1ce81b9f963f8fde0f30ee18ecc7b963a768111b8dae67e8edbe99d265",
+      "export_sha256": "4227ce9d0ba8facbd3200efa2a58e1b9e2c913b0001b73b40d3ba71b8a9f37e0",
       "origin": "reviewed-new-source",
       "path": "peer_store.py",
       "source_sha256": "5020c11c5bfdd7b4bd253be8297368a5262844bfe081f2cea2575734817d3b89"
@@ -1432,7 +1432,7 @@
       "changes": [
         "Ignore Git metadata in sync without deleting it or losing vault backups"
       ],
-      "export_sha256": "383a233eb81ced42097edb9f57b9feeaefd958c333c1ed57d483ca3923394c9c",
+      "export_sha256": "2f29c7c8e0e85143bad6fd131d22d561a91b64f505d95eef7618ef85eaaf2df0",
       "origin": "reviewed-new-source",
       "path": "tests/test_git_metadata.py",
       "source_sha256": "383a233eb81ced42097edb9f57b9feeaefd958c333c1ed57d483ca3923394c9c"

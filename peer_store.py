@@ -1966,7 +1966,8 @@ class VaultEngineMixin:
         with self._filesystem_lock,self.lock:
             for identity,name,relative,digest,size,raw in list(self.store.db.execute('SELECT * FROM vault_restores')):
                 if (name not in self.collections or not self.collections[name]['root'] or self.paused[name]
-                        or self.collections[name].get('mode','sync')=='vault' or is_git_path(relative)):
+                        or self.collections[name].get('mode','sync')=='vault'
+                        or is_git_path(relative) and self._excluded(name,relative)):
                     continue
                 intent=json.loads(raw)
                 record,target=intent['record'],Path(intent['target'])

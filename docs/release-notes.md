@@ -1,3 +1,15 @@
+## 0.4.6.23
+
+- Syncslop no longer syncs Git's own data: any `.git` folder, or the `.git` file of a
+  worktree or submodule. There is nothing to configure. `.gitignore`, `.gitattributes`,
+  `.gitmodules`, `.github` and bare repositories still sync.
+- Nothing is deleted. The `.git` data on each device stays there, and old Git conflicts and
+  retries disappear by themselves. Other conflicts stay open for you to choose.
+- With a private server, only the server needs the update. Between devices, update each one.
+- Vault backups still include `.git`.
+- Use `git push` and `git pull` to share commits between devices.
+  [What this means for existing folders](https://github.com/eldiegoveliz/syncslop/blob/main/docs/setup.md#git-repositories).
+
 ## 0.4.6.22
 
 - When a file is different on the phone and the laptop, choose which **content** to use:
