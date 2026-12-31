@@ -1,6 +1,7 @@
 package dev.syncslop.reporter;
 import android.app.*;
 import android.content.*;
+import android.net.*;
 import android.os.*;
 import android.content.pm.ServiceInfo;
 import org.json.*;
@@ -21,23 +22,33 @@ public class ReportService extends Service {
   SharedPreferences settings=prefs(context);
   String token=settings.getString("token",null);
   if(token==null||token.isEmpty())return SyncStatus.local("unknown","Connect to see sync status","Connect existing dashboard reporting to see sync progress. Standalone sync uses its local page.");
-  if(!settings.getBoolean("enabled",false))return SyncStatus.local("unknown","Sync status monitoring paused","Start reporting to resume status updates. Your sync worker may still be running.");
+  if(!settings.getBoolean("enabled",false))return SyncStatus.paused();
   return syncFeed.current(settings.getString("server",""),token,System.currentTimeMillis(),SystemClock.elapsedRealtime());
  }
+ /** When the last check finished, on the elapsed clock; 0 before the first one. */
+ static long lastAttempt(){return syncFeed.attemptedAt();}
  private Notification syncNotification(SyncStatus status,Context text){
   PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent sendClipboard=PendingIntent.getActivity(this,2,new Intent(this,ClipboardSendActivity.class),PendingIntent.FLAG_IMMUTABLE);
   return new Notification.Builder(this,"reporting").setSmallIcon(android.R.drawable.stat_notify_sync)
-   .setContentTitle(status.notificationTitle(text)).setContentText(status.notificationText(text))
-   .setStyle(new Notification.BigTextStyle().bigText(status.notificationText(text)))
+   .setContentTitle(title(status,text)).setContentText(detail(status,text))
+   .setStyle(new Notification.BigTextStyle().bigText(detail(status,text)))
    .setOnlyAlertOnce(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
    .setProgress(0,0,"syncing".equals(status.state))
    .setContentIntent(open).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_send,text.getString(R.string.send_clipboard),sendClipboard).build()).setOngoing(true).build();
  }
+ private ServerReach reach(SyncStatus status,Context text){
+  switch(status.problem){
+   case UNREACHABLE:case REFUSED:case UNEXPECTED:return ServerReach.explain(text,status.problem,prefs(this).getString("server",""),status.link);
+   default:return null;
+  }
+ }
+ private String title(SyncStatus status,Context text){ServerReach reach=reach(status,text);return reach==null?status.notificationTitle(text):reach.title;}
+ private String detail(SyncStatus status,Context text){ServerReach reach=reach(status,text);return reach==null?status.notificationText(text):reach.detail;}
  private void showSyncNotification(){
   SyncStatus status=currentSyncStatus(this);
   Context text=AppLanguage.localized(this);
-  String key=text.getString(R.string.send_clipboard)+"\n"+status.state+"\n"+status.notificationTitle(text)+"\n"+status.notificationText(text);
+  String key=text.getString(R.string.send_clipboard)+"\n"+status.state+"\n"+title(status,text)+"\n"+detail(status,text);
   if(key.equals(notificationKey))return;
   try{((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(1,syncNotification(status,text));notificationKey=key;}
   catch(SecurityException ignored){} // Notification permission can be revoked while running.
@@ -49,8 +60,29 @@ public class ReportService extends Service {
   String server=settings.getString("server",""),token=settings.getString("token",null);
   if(token==null||token.isEmpty())return;
   SyncStatus status=SyncStatus.fetch(server,token);
+  status.link=ServerReach.link(this);
   synchronized(syncFeed){if(!stopping)syncFeed.accept(server,token,status,SystemClock.elapsedRealtime());}
   syncHandler.post(()->{if(!stopping)showSyncNotification();});
+ }
+ private ServerReach.Link lastLink;
+ private Network lastNetwork;
+ private ScheduledFuture<?> networkCheck;
+ /** Check soon after this app's network or VPN changes, so a restored connection shows without a tap. */
+ private final ConnectivityManager.NetworkCallback networkChanges=new ConnectivityManager.NetworkCallback(){
+  @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities capabilities){
+   connectionChanged(network,capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)?ServerReach.Link.VPN:ServerReach.Link.DIRECT);
+  }
+  @Override public void onLost(Network network){connectionChanged(null,ServerReach.Link.OFFLINE);}
+ };
+ synchronized void connectionChanged(Network network,ServerReach.Link link){
+  if(stopping||link==lastLink&&java.util.Objects.equals(network,lastNetwork))return;
+  lastLink=link;lastNetwork=network;
+  if(networkCheck!=null)networkCheck.cancel(false);
+  // A VPN can need a few seconds after Android reports it, so one failed check is repeated once.
+  try{networkCheck=syncExecutor.schedule(()->{
+   pollSyncStatus();
+   if(!stopping&&currentSyncStatus(this).problem==ServerReach.Problem.UNREACHABLE)syncExecutor.schedule(this::pollSyncStatus,5,TimeUnit.SECONDS);
+  },1,TimeUnit.SECONDS);}catch(RejectedExecutionException ignored){} // Stopping.
  }
  private ScheduledFuture<?> clipboardTask;
  private long previousCpu=-1, previousTime=-1;
@@ -71,7 +103,15 @@ public class ReportService extends Service {
   syncExecutor=Executors.newSingleThreadScheduledExecutor();
   syncExecutor.scheduleWithFixedDelay(this::pollSyncStatus,0,30,TimeUnit.SECONDS);
   syncHandler.post(refreshNotification);
+  lastLink=ServerReach.link(this);
+  try{
+   ConnectivityManager network=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+   lastNetwork=network.getActiveNetwork();
+   network.registerDefaultNetworkCallback(networkChanges);watchingNetwork=true;
+  }
+  catch(RuntimeException ignored){} // The 30-second check still runs.
  }
+ private boolean watchingNetwork;
  private void sendReport(){
   SharedPreferences settings=prefs(this);
   if(!settings.getBoolean("enabled",false))return;
@@ -146,6 +186,7 @@ public class ReportService extends Service {
  @Override public IBinder onBind(Intent i){return null;}
  @Override public void onDestroy(){
   synchronized(syncFeed){stopping=true;syncFeed.reset();}
+  if(watchingNetwork)try{((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(networkChanges);}catch(RuntimeException ignored){}
   syncHandler.removeCallbacksAndMessages(null);
   if(syncExecutor!=null)syncExecutor.shutdownNow();
   if(clipboardTask!=null)clipboardTask.cancel(false);

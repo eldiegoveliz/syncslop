@@ -749,4 +749,21 @@
     <string name="worker_reason_stopped">El proceso no arrancó. Toca para reintentar.</string>
     <string name="worker_check_failed">No se pudo comprobar</string>
     <string name="worker_reason_check">Termux no respondió. Toca para reintentar.</string>
+    <string name="not_confirmed">Sin confirmar</string>
+    <string name="try_again">Reintentar</string>
+    <string name="open_tailscale">Abrir Tailscale</string>
+    <string name="reach_server_title">No se puede acceder a tu servidor</string>
+    <string name="reach_server">Puede estar apagado o no ser accesible desde esta red. Revisa tu conexión. Si usas una VPN para este servidor, actívala. Syncslop sigue comprobando.</string>
+    <string name="reach_vpn_off">Normalmente se accede a su dirección con una VPN como Tailscale, y no hay ninguna VPN activa para Syncslop. Activa la VPN que usas. No necesitas volver a vincular el teléfono.</string>
+    <string name="reach_vpn_on">Hay una VPN activa, pero el servidor no respondió. Puede estar apagado, o la VPN puede estar conectándose o usar otra red. Syncslop sigue comprobando.</string>
+    <string name="reach_tailscale_title">Conecta Tailscale para comprobar la sincronización</string>
+    <string name="reach_tailscale">Syncslop no puede acceder a tu servidor y no hay ninguna VPN activa para esta app. Abre Tailscale, actívalo y vuelve. No necesitas volver a vincular el teléfono.</string>
+    <string name="reach_offline_title">Este teléfono no tiene conexión</string>
+    <string name="reach_offline">Conéctate a una red Wi-Fi o a los datos móviles. Syncslop vuelve a comprobar cuando regrese la conexión.</string>
+    <string name="reach_refused_title">Tu servidor no aceptó este teléfono</string>
+    <string name="reach_refused">El servidor respondió, así que la conexión funciona. Si esto continúa, revisa Configuración → Servidor privado.</string>
+    <string name="reach_unexpected_title">Tu servidor no envió el estado</string>
+    <string name="reach_unexpected">Hubo una respuesta, pero no era un estado de sincronización. Si esta red Wi-Fi pide iniciar sesión, hazlo primero. Syncslop sigue comprobando.</string>
+    <string name="reach_paused_title">El estado está en pausa</string>
+    <string name="reach_paused">Inicia el monitoreo de estado para ver la sincronización aquí. Tus archivos pueden seguir sincronizándose.</string>
 </resources>

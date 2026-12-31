@@ -1,3 +1,14 @@
+## 0.4.6.21
+
+- Android no longer stays on **Checking your sync…** when the private server cannot be
+  reached. It says what it knows: no connection, no active VPN, a silent server, or a
+  server that refused the phone.
+- When the server uses a Tailscale-style address and no VPN is active, the app offers
+  **Open Tailscale**. Other servers never ask for Tailscale.
+- **Try again** checks at once. The app also checks by itself when the network or VPN
+  changes and when you return to it. Pairing is kept.
+- The laptop shows **Not confirmed** until the server answers, instead of looking offline.
+
 ## 0.4.6.20
 
 - Linux servers can run as **Bridge**, **Vault**, or both, with `status`, `doctor`,

@@ -415,7 +415,8 @@ public class MainActivity extends Activity {
  void showUpdates(){showPeerScreen("settings.updates");}
  void refreshExistingStatus(){
   if(preferences.getBoolean("enabled",false)){
-   startService(new Intent(this,ReportService.class).setAction("dev.syncslop.reporter.REFRESH_STATUS"));
+   try{startService(new Intent(this,ReportService.class).setAction("dev.syncslop.reporter.REFRESH_STATUS"));}
+   catch(IllegalStateException ignored){} // Android can refuse while the app is leaving the screen.
   }
  }
  void refreshStatusPage(){
@@ -426,7 +427,18 @@ public class MainActivity extends Activity {
   if(existingSync()!=null)refreshExistingStatus();
   if(preferences.getBoolean("peer_enabled",false))checkPeerStatus(false);
  }
- boolean manuallyRefreshing(){return lastManualRefresh>0&&SystemClock.elapsedRealtime()-lastManualRefresh<2000;}
+ /** A failed check can take seconds to answer, so the retry stays visible until it does, within the check limit. */
+ boolean manuallyRefreshing(){
+  if(lastManualRefresh==0)return false;
+  long age=SystemClock.elapsedRealtime()-lastManualRefresh;
+  return age<2000||age<SyncStatus.CHECK_LIMIT_MS&&preferences.getBoolean("enabled",false)&&!preferences.getString("token","").isEmpty()
+    &&ReportService.lastAttempt()<lastManualRefresh;
+ }
+ void openTailscale(){
+  Intent open=ServerReach.tailscale(this);
+  if(open==null){message(getString(R.string.reach_vpn_off));return;}
+  try{startActivity(open);}catch(ActivityNotFoundException error){message(getString(R.string.reach_vpn_off));}
+ }
 
  void showSettings(){
   showPeerScreen("settings");
@@ -628,7 +640,7 @@ public class MainActivity extends Activity {
    runOnUiThread(()->{code.setText("");sendDiagnostics.setChecked(false);startReporting();});
   }catch(Exception e){runOnUiThread(()->message(AppText.status(this,e.getMessage())));}}).start();
  }
- private void startReporting(){
+ void startReporting(){
   if(!ReportService.prefs(this).contains("token")){message(getString(R.string.connect_phone_first));return;}
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);return;}
   ReportService.prefs(this).edit().putBoolean("enabled",true).apply();
@@ -757,6 +769,8 @@ public class MainActivity extends Activity {
   preferences.registerOnSharedPreferenceChangeListener(peerChanges);
   nativeControls.received();
   handler.post(update);
+  // Also starts the status service again if Android ended it, and checks at once after leaving a VPN app.
+  if(existingSync()!=null)refreshExistingStatus();
   // The signed worker in this APK installs itself without the server, and starts again if it stopped.
   WorkerTermuxInstall.opened(this);
   if(preferences.getBoolean("peer_enabled",false)){

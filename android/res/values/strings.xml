@@ -740,4 +740,21 @@
     <string name="worker_reason_stopped">The worker did not start. Tap to try again.</string>
     <string name="worker_check_failed">Check failed</string>
     <string name="worker_reason_check">Termux did not answer. Tap to try again.</string>
+    <string name="not_confirmed">Not confirmed</string>
+    <string name="try_again">Try again</string>
+    <string name="open_tailscale">Open Tailscale</string>
+    <string name="reach_server_title">Can’t reach your server</string>
+    <string name="reach_server">It may be off, or this network can’t reach it. Check your connection. If you use a VPN for this server, turn it on. Syncslop keeps checking.</string>
+    <string name="reach_vpn_off">Its address is usually reached through a VPN such as Tailscale, and no VPN is active for Syncslop. Turn on the VPN you use for it. You don’t need to pair again.</string>
+    <string name="reach_vpn_on">A VPN is on, but the server did not answer. The server may be off, or the VPN may still be connecting or use another network. Syncslop keeps checking.</string>
+    <string name="reach_tailscale_title">Connect Tailscale to check your sync</string>
+    <string name="reach_tailscale">Syncslop can’t reach your server, and no VPN is active for this app. Open Tailscale, turn it on, and come back. You don’t need to pair again.</string>
+    <string name="reach_offline_title">This phone has no connection</string>
+    <string name="reach_offline">Connect to Wi-Fi or mobile data. Syncslop checks again when the connection returns.</string>
+    <string name="reach_refused_title">Your server did not accept this phone</string>
+    <string name="reach_refused">The server answered, so the connection works. If this continues, check Settings → Private server.</string>
+    <string name="reach_unexpected_title">Your server did not send a sync status</string>
+    <string name="reach_unexpected">Something answered, but not with a sync status. If this Wi-Fi asks you to sign in, do that first. Syncslop keeps checking.</string>
+    <string name="reach_paused_title">Sync status is paused</string>
+    <string name="reach_paused">Start status monitoring to see your sync here. Your files may still be syncing.</string>
 </resources>

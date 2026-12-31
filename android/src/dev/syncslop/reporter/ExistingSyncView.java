@@ -1,6 +1,7 @@
 package dev.syncslop.reporter;
 
 import android.content.Context;
+import android.os.SystemClock;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -12,6 +13,7 @@ final class ExistingSyncView {
     private final Context context;
     private String server = "", token = "";
     private JSONArray previousFolders;
+    private long linkChangedAt;
 
     ExistingSyncView(Context context) { this.context = context; }
 
@@ -20,6 +22,7 @@ final class ExistingSyncView {
             this.server = server;
             this.token = token;
             previousFolders = null;
+            linkChangedAt = 0;
         }
         if (token.isEmpty()) return null;
         boolean ready = status.hasSample && !"unknown".equals(status.state);
@@ -49,22 +52,46 @@ final class ExistingSyncView {
             }
             previousFolders = folders;
         }
-        String title = ready ? clean(AppText.status(context, status.title), 96)
-                : (context.getString(previousFolders == null ? R.string.checking_your_sync : R.string.sync_status_unavailable));
+        ServerReach reach = ready || status.hasSample ? null : reach(server, status);
+        boolean checking = !ready && !status.hasSample && reach == null && status.problem != ServerReach.Problem.NONE;
+        String title = checking ? context.getString(R.string.checking_your_sync)
+                : reach != null ? reach.title : clean(AppText.status(context, status.title), 96);
         JSONArray shared = new JSONArray();
         for (int i = 0; previousFolders != null && i < previousFolders.length(); i++) {
             shared.put(previousFolders.optJSONObject(i).optString("name"));
         }
         JSONObject laptop = NativePeerControls.fields("id", "laptop", "name", context.getString(R.string.laptop),
-                "state", context.getString(status.laptopOnline ? R.string.online : R.string.offline), "tone", status.laptopOnline ? "ready" : "",
+                "state", context.getString(!status.hasSample ? R.string.not_confirmed
+                        : status.laptopOnline ? R.string.online : R.string.offline), "tone", status.laptopOnline ? "ready" : "",
                 "connection", context.getString(R.string.sync_via_server), "shared", shared);
         String last = relative(status.lastSuccessAt);
-        String detail = !ready ? "" : "up_to_date".equals(status.state) && !last.isEmpty()
+        String detail = checking ? "" : reach != null ? reach.detail : "up_to_date".equals(status.state) && !last.isEmpty()
                 ? context.getString(R.string.last_sync_relative, last) : clean(AppText.status(context, status.detail), 160);
         return NativePeerControls.fields("title", title, "folders", previousFolders,
                 "devices", new JSONArray().put(laptop), "laptop", status.laptopOnline, "phone_online", status.phoneOnline,
                 "deliveries", ready ? status.deliveries : null, "detail", detail, "pending", status.pendingChecks, "tone", ready ? tone(status.state) : "",
-                "ready", ready);
+                "ready", ready, "checking", checking, "failed", reach != null,
+                "paused", status.problem == ServerReach.Problem.PAUSED, "tailscale", reach != null && reach.offerTailscale);
+    }
+
+    /** What to tell the person about a failed check, or null while a check is still expected to answer. */
+    private ServerReach reach(String server, SyncStatus status) {
+        ServerReach.Problem problem = status.problem;
+        if (problem == ServerReach.Problem.NONE || problem == ServerReach.Problem.CHECKING) {
+            linkChangedAt = 0;
+            return null;
+        }
+        ServerReach.Link link = ServerReach.link(context);
+        // The failure belongs to the network it happened on. After a change the service checks again.
+        boolean moved = problem == ServerReach.Problem.UNREACHABLE && status.link != ServerReach.Link.UNKNOWN
+                && link != ServerReach.Link.UNKNOWN && link != ServerReach.Link.OFFLINE && link != status.link;
+        if (!moved) linkChangedAt = 0;
+        else {
+            long now = SystemClock.elapsedRealtime();
+            if (linkChangedAt == 0) linkChangedAt = now;
+            if (now - linkChangedAt < SyncStatus.CHECK_LIMIT_MS) return null;
+        }
+        return ServerReach.explain(context, problem, server, link);
     }
 
     private static String tone(String state) {

@@ -794,7 +794,8 @@ final class PeerScreen {
             if ((which == NEEDS_YOU && !attention) || (which == OTHERS && attention)) continue;
             shown++;
             String name = nameOf(folder, activity.getString(R.string.folder));
-            String state = ready ? AppText.status(activity, folder.optString("state")) : activity.getString(R.string.status_unavailable);
+            String state = ready ? AppText.status(activity, folder.optString("state"))
+                    : activity.getString(existing ? R.string.not_confirmed : R.string.status_unavailable);
             String last = ready ? AppText.status(activity, folder.optString("last_sync")) : "";
             java.util.List<String> meta = new java.util.ArrayList<>();
             if (state.isEmpty()) state = last;
@@ -823,7 +824,7 @@ final class PeerScreen {
             JSONObject device = devices.optJSONObject(i);
             if (device == null) continue;
             String name = nameOf(device, activity.getString(R.string.device));
-            String state = ready ? AppText.status(activity, device.optString("state")) : activity.getString(R.string.status_unavailable);
+            String state = ready || existing ? AppText.status(activity, device.optString("state")) : activity.getString(R.string.status_unavailable);
             String meta = existing ? activity.getString(R.string.private_server)
                     : ready && (device.optInt("pending") > 0 || device.optInt("applied") > 0)
                     ? activity.getString(R.string.pending_and_applied, device.optInt("pending"), device.optInt("applied")) : "";
@@ -1233,7 +1234,11 @@ final class PeerScreen {
             if (existing != null) {
                 section(both ? activity.getString(R.string.private_server) : activity.getString(R.string.all_folders));
                 if (existingFolders != null) folderRows(existingFolders, true, existingReady, Integer.MAX_VALUE, ALL);
-                else add(rows, text(activity.getString(R.string.checking_folders), 15, colors.muted, false), 8);
+                else if (existing.optBoolean("checking")) add(rows, text(activity.getString(R.string.checking_folders), 15, colors.muted, false), 8);
+                else {
+                    empty(existing.optString("title"), existing.optString("detail"));
+                    reachActions(existing);
+                }
             }
             if (count(folders) > 0) {
                 section(both ? activity.getString(R.string.sync_between_devices) : activity.getString(R.string.all_folders));
@@ -1284,10 +1289,31 @@ final class PeerScreen {
         }
         if (primary == null && "home".equals(screen) && existing != null)
             primary = actionRow(activity, R.string.check_now, "", activity::refreshStatusPage);
-        if (primary != null) {
+        if ("home".equals(screen) && existing != null && existing.optBoolean("failed") && !(installed && (storage || stopped))) {
+            reachActions(existing);
+            return;
+        }
+        if (primary != null && primary.getParent() == null) {
             NativeUi.primary(activity, primary);
             addAction(actions, primary, 0);
         }
+    }
+
+    /** The step that can restore a failed server check, then a retry. Nothing here changes the pairing. */
+    private void reachActions(JSONObject existing) {
+        boolean paused = existing.optBoolean("paused"), tailscale = existing.optBoolean("tailscale");
+        // Large text: one action per line, so neither label is cut.
+        actions.setOrientation(roomy() ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        actions.setGravity(roomy() ? Gravity.START : Gravity.CENTER_VERTICAL);
+        primary = paused ? actionRow(activity, R.string.start_reporting, "", activity::startReporting)
+                : tailscale ? actionRow(activity, R.string.open_tailscale, "", activity::openTailscale)
+                : actionRow(activity, R.string.try_again, "", activity::refreshStatusPage);
+        NativeUi.primary(activity, primary);
+        addAction(actions, primary, 0);
+        if (!tailscale) return;
+        Button retry = actionRow(activity, R.string.try_again, "", activity::refreshStatusPage);
+        NativeUi.secondary(activity, retry);
+        addAction(actions, retry, roomy() ? 12 : 0);
     }
 
     void refresh() {
@@ -1337,7 +1363,8 @@ final class PeerScreen {
             // A healthy engine line must not hide folders that need the person.
             boolean known = installed && !failed && !stale && checked > 0;
             boolean existingReady = existing != null && existing.optBoolean("ready");
-            if (!"attention".equals(tone) && !"error".equals(tone) && (known || existingReady)) {
+            boolean unanswered = existing != null && existing.optBoolean("failed");
+            if (!unanswered && !"attention".equals(tone) && !"error".equals(tone) && (known || existingReady)) {
                 java.util.List<String> names = new java.util.ArrayList<>();
                 if (known) attentionNames(data.optJSONArray("folders"), names);
                 if (existingReady) attentionNames(existing.optJSONArray("folders"), names);

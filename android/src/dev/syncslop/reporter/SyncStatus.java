@@ -10,7 +10,8 @@ import java.util.List;
 
 /** Version-one status contract. No persisted success cache. */
 final class SyncStatus {
- static final long MAX_AGE_MS=90000, FUTURE_SKEW_MS=30000;
+ /** A first check with no result after CHECK_LIMIT_MS is reported as unanswered, never left as "checking". */
+ static final long MAX_AGE_MS=90000, FUTURE_SKEW_MS=30000, CHECK_LIMIT_MS=25000;
  /** Issues kept per sample. The server's own "more" flag still marks a longer list. */
  static final int MAX_ISSUES=200;
  final String state,title,detail;
@@ -21,6 +22,9 @@ final class SyncStatus {
  final boolean phoneOnline,laptopOnline,hasSample;
  final Relay relay;
  JSONArray deliveries;
+ ServerReach.Problem problem=ServerReach.Problem.NONE;
+ /** Network this phone had when the check failed. */
+ ServerReach.Link link=ServerReach.Link.UNKNOWN;
  final List<SyncIssue> issues;
  final boolean moreIssues;
 
@@ -68,7 +72,15 @@ final class SyncStatus {
  }
  static SyncStatus fetch(String server,String token){
   try{return parse(Net.post(server,"/api/sync-status",new JSONObject(),token));}
-  catch(Exception error){return disconnected();} // Never expose network, auth, or parser error text.
+  catch(Exception error){return failure(error);}
+ }
+ /** Never exposes network, auth, or parser error text; keeps only what kind of failure it was. */
+ static SyncStatus failure(Exception error){
+  if(error instanceof Net.ResponseException){
+   int code=((Net.ResponseException)error).status;
+   return failed(code==401||code==403?ServerReach.Problem.REFUSED:ServerReach.Problem.UNEXPECTED);
+  }
+  return error instanceof JSONException?failed(ServerReach.Problem.UNEXPECTED):disconnected();
  }
  static SyncStatus parse(JSONObject value) throws JSONException {
   if(integer(value,"version")!=1)throw new JSONException("Unsupported sync status version");
@@ -139,8 +151,11 @@ final class SyncStatus {
   return new SyncStatus(state,title,detail,0,null,0,0,new ArrayList<>(),false,false,false,null,
    Collections.emptyList(),false);
  }
- static SyncStatus checking(){return local("unknown","Checking sync status","Waiting for a fresh response from your dashboard.");}
- static SyncStatus disconnected(){return local("unknown","Sync status disconnected","Cannot reach your dashboard. Sync status is unknown; trying again shortly.");}
+ static SyncStatus checking(){return local("unknown","Checking sync status","Waiting for a fresh response from your dashboard.").because(ServerReach.Problem.CHECKING);}
+ static SyncStatus disconnected(){return failed(ServerReach.Problem.UNREACHABLE);}
+ private SyncStatus because(ServerReach.Problem problem){this.problem=problem;return this;}
+ static SyncStatus paused(){return local("unknown","Sync status monitoring paused","Start reporting to resume status updates. Your sync worker may still be running.").because(ServerReach.Problem.PAUSED);}
+ private static SyncStatus failed(ServerReach.Problem problem){return local("unknown","Sync status disconnected","Cannot reach your dashboard. Sync status is unknown; trying again shortly.").because(problem);}
  static SyncStatus stale(){return local("unknown","Sync status unknown","The latest sync status is too old. Waiting for a fresh response.");}
  boolean fresh(long nowMillis){
   long age=nowMillis-sampledAt*1000;
@@ -181,12 +196,20 @@ final class SyncStatus {
   private String server,token;
   private SyncStatus value=checking();
   private long receivedAt;
-  synchronized void reset(){server=null;token=null;value=checking();receivedAt=0;}
+  private String waitingFor;
+  private long waitingSince;
+  synchronized void reset(){server=null;token=null;value=checking();receivedAt=0;waitingFor=null;}
+  synchronized long attemptedAt(){return server==null?0:receivedAt;}
   synchronized void accept(String server,String token,SyncStatus value,long elapsedMillis){
    this.server=server;this.token=token;this.value=value;receivedAt=elapsedMillis;
   }
   synchronized SyncStatus current(String server,String token,long nowMillis,long elapsedMillis){
-   if(this.server==null||!this.server.equals(server)||this.token==null||!this.token.equals(token))return checking();
+   if(this.server==null||!this.server.equals(server)||this.token==null||!this.token.equals(token)){
+    String wanted=server+"\n"+token;
+    if(!wanted.equals(waitingFor)){waitingFor=wanted;waitingSince=elapsedMillis;}
+    return elapsedMillis-waitingSince<CHECK_LIMIT_MS?checking():disconnected();
+   }
+   waitingFor=null;
    if(!value.hasSample)return value;
    long age=elapsedMillis-receivedAt;
    return age<0||age>=MAX_AGE_MS||!value.fresh(nowMillis)?stale():value;

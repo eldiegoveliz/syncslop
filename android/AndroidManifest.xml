@@ -1,6 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.syncslop.reporter" android:versionCode="51" android:versionName="0.4.6.20">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.syncslop.reporter" android:versionCode="52" android:versionName="0.4.6.21">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
  <uses-permission android:name="android.permission.INTERNET" />
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -8,7 +9,7 @@
  <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
- <queries><package android:name="com.termux" /></queries>
+ <queries><package android:name="com.termux" /><package android:name="com.tailscale.ipn" /></queries>
  <application android:label="Syncslop" android:icon="@drawable/icon" android:theme="@style/SyncslopTheme" android:usesCleartextTraffic="true" android:allowBackup="false" android:supportsRtl="true" android:localeConfig="@xml/locales">
   <activity android:name=".EmbeddedPageActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden" />
   <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
