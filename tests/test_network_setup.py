@@ -194,6 +194,7 @@ class NetworkTests(unittest.TestCase):
         self.assertIn('--login-server=https://headscale.example.com', logins[0])
         self.assertIn('--auth-key=file:' + str(key), logins[0])
         self.assertNotIn(key.read_text().strip(), ' '.join(logins[0]))
+        self.assertTrue(any(item.startswith('--timeout=') for item in logins[0]), 'login cannot wait forever')
         again = n.repair_network(cfg, self.runner, self.probe)
         self.assertEqual(again['phase'], 'ready')
         self.assertEqual(len([x for x in self.calls() if x[0] == 'login' and '--help' not in x]), 1)

@@ -184,6 +184,9 @@ class SchedulerTest(unittest.TestCase):
         for status in ("approval-required", "approval-expired", "approval-stale", "partial"):
             with self.subTest(status=status):
                 self.assertGreater(report_delay(status), 0)
+        # Only a person can finish these, so checking often would just use CPU.
+        for status in ("approval-required", "approval-expired"):
+            self.assertGreaterEqual(report_delay(status), 10)
         self.assertIsNone(report_delay("converged"))
 
     def event(self):
