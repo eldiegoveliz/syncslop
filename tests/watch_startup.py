@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prove bounded phone watch startup and recovery with real inotify and workers."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -272,7 +273,7 @@ class WatchStartupProof(unittest.TestCase):
                 time.sleep(.05)
             self.assertTrue(visited.exists(), 'real worker never reached its recovery queue')
             self.assertFalse(gate.exists())
-            with sqlite3.connect(work / 'agent.sqlite') as database:
+            with closing(sqlite3.connect(work / 'agent.sqlite')) as database, database:
                 self.assertTrue(database.execute('SELECT 1 FROM coverage_gaps').fetchone())
                 self.assertTrue(database.execute('SELECT 1 FROM recovery_directories').fetchone())
                 gate.touch()

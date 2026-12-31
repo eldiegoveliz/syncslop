@@ -1,4 +1,5 @@
 """A queue and its work directory may never be silently separated or shared."""
+from contextlib import closing
 import json
 import multiprocessing
 from pathlib import Path
@@ -51,7 +52,7 @@ class WorkBindingTests(unittest.TestCase):
         sqlite3.connect((work or self.work) / 'scheduler.sqlite').execute('CREATE TABLE x (y)').connection.close()
 
     def transfer(self, path):
-        with sqlite3.connect(self.queue / 'state/bridge.sqlite') as db:
+        with closing(sqlite3.connect(self.queue / 'state/bridge.sqlite')) as db, db:
             db.execute('INSERT INTO transfers (id,source,destination,path,size,sha256,state) VALUES (?,?,?,?,1,?,?)',
                        (os.urandom(8).hex(), 'coordinator', 'agent-phone', path, 'x', 'acknowledged'))
 
@@ -113,7 +114,7 @@ class WorkBindingTests(unittest.TestCase):
         self.transfer('jobs/unrelated.json')
         self.assertFalse(self.bind())
         self.assertFalse((self.work / 'coordinator.json').exists())
-        with sqlite3.connect(self.queue / 'state/bridge.sqlite') as db:
+        with closing(sqlite3.connect(self.queue / 'state/bridge.sqlite')) as db, db:
             self.assertEqual(0, db.execute('SELECT count(*) FROM coordinator').fetchone()[0])
         self.assertTrue(self.bind(adopt=True))
 

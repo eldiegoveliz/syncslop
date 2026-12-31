@@ -1,5 +1,6 @@
 import http.client
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -47,7 +48,7 @@ class MonitorTest(unittest.TestCase):
             self.assertFalse(status[0]['hold']['approval_present'])
         self.assertEqual(before, [(path.read_bytes(), path.stat().st_ino,
                                    path.stat().st_mtime_ns) for path in indexes])
-        with sqlite3.connect(self.work / 'scheduler.sqlite') as db:
+        with closing(sqlite3.connect(self.work / 'scheduler.sqlite')) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM pending_paths').fetchone()[0], 1)
 
     def test_deletion_review_does_not_approve_the_plan_or_allow_traversal(self):

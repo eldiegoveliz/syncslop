@@ -152,16 +152,13 @@ class HeadlessFixture(unittest.TestCase):
                        patch.object(installer, 'HEADLESS', False)):
             change.start()
             self.addCleanup(change.stop)
-        settle = patch.object(installer.time, 'sleep', side_effect=time.sleep)
-        settle.start()
-        self.addCleanup(settle.stop)
         self.group = grp.getgrgid(os.getgid()).gr_name
         self.port = free_port()
 
-    def cli(self, *args, expect=0, version=None):
+    def cli(self, *args, expect=0, version=None, source=None):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = installer.main([*map(str, args), '--home', str(self.home), '--source', str(self.versions[version or self.version]['kit'])])
+            code = installer.main([*map(str, args), '--home', str(self.home), '--source', str(source or self.versions[version or self.version]['kit'])])
         log = self.base / 'services.log'
         self.assertEqual(expect, code, output.getvalue() + '\n' + (log.read_text()[-3000:] if log.exists() else ''))
         return output.getvalue()
@@ -198,11 +195,11 @@ class HeadlessFixture(unittest.TestCase):
         digest = hashlib.sha256(blob).hexdigest()
         relay = self.queue / 'state/phone-relay'
         (relay / (self.token + '.blob')).write_bytes(blob)
-        with sqlite3.connect(self.queue / 'state/bridge.sqlite') as db:
+        with contextlib.closing(sqlite3.connect(self.queue / 'state/bridge.sqlite')) as db, db:
             db.execute('INSERT INTO phone_relay VALUES (?,?,?,?,?,?)', (self.token, 'pictures', 'trip/one.jpg', len(blob), 2**40, digest))
             db.execute('INSERT INTO transfers (id,source,destination,path,size,sha256,state) VALUES (?,?,?,?,1,?,?)',
                        ('d' * 32, 'coordinator', 'agent-laptop', 'jobs/' + 'a' * 32 + '.json', digest, 'acknowledged'))
-        with sqlite3.connect(self.work / 'scheduler.sqlite') as db:
+        with contextlib.closing(sqlite3.connect(self.work / 'scheduler.sqlite')) as db, db:
             db.execute("CREATE TABLE pending_paths (collection TEXT NOT NULL, path TEXT NOT NULL, action TEXT NOT NULL DEFAULT 'upsert', ready_at REAL NOT NULL, PRIMARY KEY (collection,path))")
             db.executemany('INSERT INTO pending_paths VALUES (?,?,?,?)', [('pictures', 'trip/one.jpg', 'upsert', 2**40), ('documents', 'old.txt', 'delete', 2**40)])
         for name in ('documents', 'pictures'):
@@ -410,7 +407,7 @@ class ModeTests(HeadlessFixture):
         with patch.dict(os.environ, HOME=str(second)), patch.dict(installer.SYSTEM, units=self.base / 'units2'):
             output = io.StringIO()
             # Give the queue the history a real one has after its first event.
-            with sqlite3.connect(self.base / 'queue/state/bridge.sqlite') as db:
+            with contextlib.closing(sqlite3.connect(self.base / 'queue/state/bridge.sqlite')) as db, db:
                 db.execute("INSERT INTO transfers (id,source,destination,path,size,sha256,state) VALUES ('e','agent-phone','coordinator','events/x',1,'x','ready')")
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 code = installer.main([*map(str, ('install', '--headless', *self.bridge_args(), '--public-key', self.public, '--no-timer',
@@ -477,10 +474,21 @@ class ModeTests(HeadlessFixture):
         with patch.object(updates, '_download', return_value=self.versions[self.version + 1]['archive']):
             self.assertIn('server: updated', self.cli('update', *self.vault_args()))
 
-    def test_unsigned_source_and_missing_mode_are_refused(self):
+    def test_missing_mode_or_address_is_refused(self):
         self.assertIn('Choose --bridge', self.cli('install', '--headless', expect=1))
         with patch.object(sys, 'stdin', io.StringIO()):
             self.assertIn('is required', self.cli('install', '--headless', '--bridge', '--public-key', self.public, expect=1))
+
+    def test_unsigned_source_is_refused_before_anything_is_installed(self):
+        unsigned = self.base / 'unsigned'
+        shutil.copytree(self.versions[self.version]['kit'], unsigned)
+        (unsigned / 'server-signature.json').unlink()
+        output = self.cli('install', '--headless', *self.bridge_args(), '--public-key', self.public, '--no-timer',
+                          expect=1, source=unsigned)
+        self.assertIn('signed server release', output)
+        self.assertEqual([], list(self.units.iterdir()))
+        self.assertEqual({}, self.services.running)
+        self.assertFalse(installer.SYSTEM['command'].exists())
 
 
 if __name__ == '__main__':

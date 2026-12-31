@@ -107,7 +107,7 @@ def run_queue_merge(release, server_home, laptop_home, phone_home):
         second = coordinator.cycle(execute=True, confirm='documents')
         assert second['summary']['put'] == 0
         assert second['summary']['delete'] == 0
-        with sqlite3.connect(Path(progress['queue']) / 'state/bridge.sqlite') as db:
+        with contextlib.closing(sqlite3.connect(Path(progress['queue']) / 'state/bridge.sqlite')) as db, db:
             acknowledgements = db.execute("SELECT count(*) FROM transfers WHERE state='acknowledged'").fetchone()[0]
             assert acknowledgements > 0
         print(json.dumps({'verified': result['verified'], 'put': result['summary']['put'],
