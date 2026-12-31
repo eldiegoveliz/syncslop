@@ -45,6 +45,30 @@ class SchedulerTest(unittest.TestCase):
             finally:
                 restarted.close()
 
+    def test_event_is_received_while_unclaimed_results_stay_untouched(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            transport = LocalTransport(Queue(base / "queue", shared_gid=os.getgid()))
+            payload = base / "payload.json"
+            payload.write_text("{}")
+            late = [transport.send("agent-phone", "coordinator", payload, f"results/{n}.json")
+                    for n in range(3)]
+            scheduler = Scheduler(transport, base / "work", ["downloads"])
+            try:
+                self.assertEqual(scheduler.receive_events(), set())
+                event = self.event()
+                event["created_at"] = int(time.time())
+                payload.write_text(json.dumps(event))
+                # A device upload is ingested by the separate queue service.
+                LocalTransport(Queue(base / "queue", shared_gid=os.getgid())).send(
+                    "agent-phone", "coordinator", payload, f"events/phone/downloads/{event['id']}.json")
+                self.assertEqual(scheduler.receive_events(), {"downloads"})
+                self.assertEqual(scheduler.next_paths("downloads"), ["photo.jpg"])
+                self.assertEqual(scheduler.receive_events(), set())
+                self.assertCountEqual(transport.manifests("coordinator"), late)
+            finally:
+                scheduler.close()
+
     def test_invalid_event_is_retained_without_blocking_valid_work(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

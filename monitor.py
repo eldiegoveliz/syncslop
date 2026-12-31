@@ -4,6 +4,7 @@ import argparse
 from contextlib import closing
 import datetime
 import fcntl
+import hashlib
 import io
 import ipaddress
 import json
@@ -22,7 +23,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
-from sync_status import sync_status, recent_deliveries
+from sync_status import read_issues, recent_deliveries, sync_status
 from device_reports import DeviceReports, ReportError
 from automation import Coordinator, AutomationError, LocalTransport, value_digest
 import bridge_conflicts
@@ -169,7 +170,18 @@ def queue_status(root):
         ready = [dict(zip(('destination', 'count', 'bytes'), row)) for row in db.execute(
             "SELECT destination,count(*),sum(size) FROM transfers WHERE state='ready' GROUP BY destination"
         )]
-    return {'states': states, 'ready': ready}
+        # Only the sender's submission and the receiver's acknowledgment prove activity.
+        activity = dict(db.execute("""
+            SELECT device, CAST(strftime('%s', max(stamp)) AS INTEGER) FROM (
+                SELECT source AS device, max(created_at) AS stamp FROM transfers
+                WHERE source IN ('agent-laptop','agent-phone') GROUP BY source
+                UNION ALL
+                SELECT destination, max(acknowledged_at) FROM transfers
+                WHERE destination IN ('agent-laptop','agent-phone') AND acknowledged_at IS NOT NULL
+                GROUP BY destination
+            ) GROUP BY device
+        """))
+    return {'states': states, 'ready': ready, 'worker_activity': activity}
 
 
 def collection_status(work):
@@ -395,6 +407,91 @@ class Resources:
             p['cpu_percent_one_core'] or 0, p['rss_bytes']), reverse=True)
 
 
+MAX_CLIPBOARD_BYTES = 8192
+CLIPBOARD_TTL = 120
+CLIPBOARD_LEASE = 30
+
+
+class ClipboardRelay:
+    """Authenticated devices exchange one short-lived clipboard, never disk history."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.item = None
+        self.leases = {}
+        self.sent = {'phone': 0, 'laptop': 0}
+        self.delivered = {'phone': 0, 'laptop': 0}
+        self.acknowledged = {}
+        self.last_publish = {}
+
+    def read(self):
+        with self.lock:
+            now = self.clock()
+            if self.item and self.item['deadline'] <= now:
+                self.item = None
+            return {device: {'connected': self.leases.get(device, 0) > now,
+                             'sent': self.sent[device], 'received': self.delivered[device]}
+                    for device in ('phone', 'laptop')}
+
+    def exchange(self, device, request):
+        if device not in ('phone', 'laptop'):
+            raise ValueError('Unsupported clipboard device')
+        if (not isinstance(request, dict) or
+                not {'enabled', 'after'} <= request.keys() or
+                request.keys() - {'enabled', 'after', 'publish'} or
+                type(request['enabled']) is not bool or
+                not isinstance(request['after'], str) or len(request['after']) > 32):
+            raise ValueError('Invalid clipboard request')
+        publish = request.get('publish')
+        if publish is not None:
+            if (not request['enabled'] or not isinstance(publish, dict) or
+                    set(publish) != {'id', 'text'} or
+                    not isinstance(publish['id'], str) or
+                    not re.fullmatch('[a-f0-9]{32}', publish['id']) or
+                    not isinstance(publish['text'], str) or
+                    not 0 < len(publish['text'].encode('utf-8')) <= MAX_CLIPBOARD_BYTES or
+                    '\x00' in publish['text']):
+                raise ValueError('Clipboard must be text of at most 8 KiB')
+        with self.lock:
+            now = self.clock()
+            if self.item and self.item['deadline'] <= now:
+                self.item = None
+            if (self.item and self.item['source'] != device and
+                    request['after'] == self.item['id'] and self.acknowledged.get(device) != request['after']):
+                self.delivered[device] += 1
+                self.acknowledged[device] = request['after']
+            peer = 'phone' if device == 'laptop' else 'laptop'
+            peer_enabled = self.leases.get(peer, 0) > now
+            self.leases[device] = now + CLIPBOARD_LEASE if request['enabled'] else 0
+            if not request['enabled']:
+                # Disabling either endpoint cancels pending delivery in both directions.
+                self.item = None
+            accepted = False
+            if publish and peer_enabled:
+                fingerprint = hashlib.sha256(publish['text'].encode('utf-8')).hexdigest()
+                previous = self.last_publish.get(device)
+                if previous and previous[0] == publish['id']:
+                    if previous[1] != fingerprint:
+                        raise ValueError('Clipboard identity mismatch')
+                    # A lost response must not replay old text over a newer peer copy.
+                    accepted = True
+                elif self.item and publish['id'] == self.item['id']:
+                    if self.item['source'] != device or self.item['text'] != publish['text']:
+                        raise ValueError('Clipboard identity mismatch')
+                else:
+                    self.item = {**publish, 'source': device, 'deadline': now + CLIPBOARD_TTL}
+                    self.sent[device] += 1
+                self.last_publish[device] = (publish['id'], fingerprint)
+                accepted = True
+            item = self.item
+            result = None
+            if (request['enabled'] and peer_enabled and item and
+                    item['source'] != device and item['id'] != request['after']):
+                result = {k: item[k] for k in ('id', 'text', 'source')}
+            return {'peer_enabled': peer_enabled, 'accepted': accepted, 'item': result}
+
+
 class Monitor:
     def __init__(self, queue, work, interval=10, report_root=None, addresses=None, service_scope='user'):
         self.queue, self.work, self.interval = Path(queue), Path(work), interval
@@ -404,6 +501,7 @@ class Monitor:
         self.snapshot = {}
         self.sync_clients = {}
         self.stopped = threading.Event()
+        self.clipboard = ClipboardRelay()
         self.management_address = '127.0.0.1'
         self.devices = DeviceReports(report_root or self.work / 'monitor-state', addresses)
         self.sessions = WebSessions(self.devices)
@@ -413,7 +511,7 @@ class Monitor:
     def refresh(self):
         self.settings.start()
         problems = []
-        value = {'sampled_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        value = {'clipboard': self.clipboard.read(), 'sampled_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                  'sample_interval_seconds': self.interval}
         for name, read in (('queue', lambda: queue_status(self.queue)),
                            ('collections', lambda: collection_status(self.work)),
@@ -443,9 +541,30 @@ class Monitor:
 
     def read(self):
         with self.lock:
-            return {**self.snapshot, 'devices': self.devices.read(), 'management': self.management.read(),
-                    'first_sync': self.settings.initial_state(),
-                    'settings_change': self.settings.read()}
+            value = {**self.snapshot, 'devices': self.devices.read(), 'management': self.management.read(),
+                     'first_sync': self.settings.initial_state(),
+                     'settings_change': self.settings.read(), 'sync_status_clients': dict(self.sync_clients)}
+        value['sync'] = sync_status(self.work, self.devices.root, value)
+        if value['sync']['state'] != 'unknown':
+            try:
+                relay = json.loads((self.queue / 'state/phone-relay/status.json').read_bytes())
+                relay['mode'] = ('active' if relay['state'] == 'ready' or
+                                 (value['sync']['devices']['laptop']['worker_recent'] and
+                                  value['sync']['state'] == 'syncing') else 'lazy')
+                value['sync']['phone_relay'] = relay
+                if value['sync']['state'] in ('up_to_date', 'syncing', 'waiting'):
+                    if relay['state'] == 'waiting_space':
+                        value['sync'].update(state='waiting', title='Waiting for server space',
+                                             detail='Queued files are still on the phone')
+                    elif relay['state'] == 'ready':
+                        value['sync'].update(state='syncing', title='VPS space reserved',
+                                             detail='The phone can send the next batch')
+                    elif relay['saved'] and not value['sync']['devices']['laptop']['worker_recent']:
+                        value['sync'].update(state='waiting', title='Files saved on server',
+                                             detail='Waiting for the laptop worker. The server is holding verified copies')
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        return value
 
 
 def laptop_package(server, pairing):
@@ -658,14 +777,26 @@ def handler_for(monitor, html, host, downloads=None):
                         raise ReportError('Sync status request must be empty')
                     with monitor.lock:
                         monitor.sync_clients[device] = int(time.time())
-                        clients = dict(monitor.sync_clients)
-                    snapshot = dict(monitor.read(), sync_status_clients=clients)
-                    result = sync_status(monitor.work, monitor.devices.root, snapshot)
+                    snapshot = monitor.read()
+                    result = snapshot['sync']
                     if result['state'] != 'unknown':
                         try:
                             result = {**result, 'deliveries': recent_deliveries(monitor.queue)}
                         except (OSError, ValueError, sqlite3.Error):
                             pass
+                    if device == 'phone' and result['state'] != 'unknown':
+                        try:
+                            paused = {c['name'] for c in result['collections'] if c['state'] == 'paused'}
+                            result = {**result, 'issues': read_issues(
+                                monitor.work, monitor.queue / 'state/phone-relay', paused=paused)}
+                        except (OSError, ValueError, sqlite3.Error):
+                            pass  # The summary remains usable during a diagnostics read failure.
+                elif path == '/api/clipboard':
+                    auth = self.headers.get('Authorization', '')
+                    if not auth.startswith('Bearer '):
+                        raise ReportError('Device credential required')
+                    device = monitor.devices.authenticate(auth[7:], self.client_address[0])
+                    result = monitor.clipboard.exchange(device, value)
                 elif path in ('/api/device/deletions/list', '/api/device/deletions/review', '/api/device/deletions/approve'):
                     auth = self.headers.get('Authorization', '')
                     if not auth.startswith('Bearer '):

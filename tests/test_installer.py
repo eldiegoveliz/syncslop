@@ -79,10 +79,10 @@ def run_queue_merge(release, server_home, laptop_home, phone_home):
         send = transport.send
         receive = transport.receive
 
-        def manifests(self, destination):
+        def manifests(self, destination, **selection):
             for agent in agents:
                 agent.process_once()
-            return transport.manifests(destination)
+            return transport.manifests(destination, **selection)
 
     coordinator = Coordinator(PumpingQueue(), Path(progress['work']), 'documents', timeout=5)
     try:

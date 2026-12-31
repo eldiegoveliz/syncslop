@@ -63,6 +63,28 @@ class AutomaticSyncTest(unittest.TestCase):
             self.assertEqual(self.trashed(self.laptop, name)[0].read_text(), 'keep in trash')
             self.assertEqual(self.trashed(self.phone, name)[0].read_text(), 'keep in trash')
 
+    def test_older_worker_that_cannot_archive_a_long_name_does_not_block(self):
+        too_long = 'a' * 230
+        for agent in self.agents:
+            for name in (too_long, 'short'):
+                (agent.root / name).write_text('keep in trash')
+            archive = agent.archive_plan
+
+            def older(plan, paths, confirm, archive=archive):
+                if any(len(Path(path).name) > 217 for path in paths):
+                    raise OSError(36, 'File name too long')
+                return archive(plan, paths, confirm)
+            agent.archive_plan = older
+        self.coordinator.baseline()
+        for name in (too_long, 'short'):
+            (self.phone.root / name).unlink()
+        scheduler = self.scheduler()
+        scheduler.schedule_paths('downloads', [too_long, 'short'], 0)
+        self.assertEqual(self.drain(scheduler), [])
+        self.assertFalse((self.laptop.root / too_long).exists())
+        self.assertTrue(self.trashed(self.laptop, too_long))
+        self.assertTrue(self.trashed(self.phone, 'short'))
+
     def test_folder_with_only_excluded_files_is_kept_and_still_usable(self):
         for agent in self.agents:
             agent.excludes = ('*|*',)

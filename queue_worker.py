@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 import argparse
+from contextlib import closing
 import fcntl
 import grp
 import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
+import uuid
 from pathlib import Path, PurePosixPath
 
 
@@ -49,6 +52,284 @@ def load_json(path):
     return value
 
 
+# Phone staging: the phone may leave verified files here while the laptop is away.
+# These limits are part of the protocol with worker/bridge_client.py.
+# This lives in the queue module, not its own file, because servers released
+# before 0.4.6.20 accept only the exact file inventory they already know.
+CAPACITY = 1_000_000_000
+OFFER_LIMIT = 24
+PRIORITY = ("documents", "pictures")
+HEADROOM = 128 * 1024 * 1024
+LEASE_SECONDS = 20 * 60
+PRIORITY_RESERVE = 100_000_000
+
+
+class RelayStore:
+    """All mutations run under the queue's existing worker lock."""
+
+    def __init__(self, queue):
+        self.queue = queue
+        self.root = queue.state / 'phone-relay'
+
+    def init(self, db):
+        self.root.mkdir(exist_ok=True, mode=0o700)
+        db.execute("""CREATE TABLE IF NOT EXISTS phone_relay (
+            id TEXT PRIMARY KEY, collection TEXT NOT NULL, path TEXT NOT NULL,
+            size INTEGER NOT NULL, expires INTEGER NOT NULL, sha256 TEXT
+        )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS phone_relay_delivered (
+            id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, delivered INTEGER NOT NULL
+        )""")
+        db.execute('CREATE INDEX IF NOT EXISTS phone_relay_path ON phone_relay(collection,path,sha256)')
+
+    def blob(self, token):
+        return self.root / (token + '.blob')
+
+    def sweep(self, db, now):
+        for row in db.execute('SELECT id FROM phone_relay WHERE sha256 IS NULL AND expires<=?', (now,)):
+            token = row['id']
+            for suffix in ('.relay.part', '.relay.blob'):
+                (self.queue.incoming / (token + suffix)).unlink(missing_ok=True)
+            self.blob(token).unlink(missing_ok=True)
+        db.execute('DELETE FROM phone_relay WHERE sha256 IS NULL AND expires<=?', (now,))
+        db.execute('DELETE FROM phone_relay_delivered WHERE delivered<?', (now - 14 * 86400,))
+
+    def offer(self, db, value, now, paused):
+        required = {'files', 'pending', 'bytes', 'oversized'}
+        if (not isinstance(value, dict) or set(value) not in (required, required | {'oversized_files'})
+                or not isinstance(value['files'], list) or len(value['files']) > OFFER_LIMIT
+                or any(type(value[key]) is not int or value[key] < 0 for key in ('pending', 'bytes', 'oversized'))):
+            raise ValueError('invalid phone relay offer')
+        from cloud import CloudError, valid_name, valid_path
+        from sync_status import safe_display_path
+        files = []
+        try:
+            oversized = value.get('oversized_files', [])
+            if not isinstance(oversized, list) or len(oversized) > min(4, value['oversized']):
+                raise ValueError('invalid oversized relay list')
+            for row in oversized:
+                if (not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], str)
+                        or safe_display_path(row[1]) is None or type(row[2]) is not int or row[2] <= CAPACITY):
+                    raise ValueError('invalid oversized relay file')
+                valid_name(row[0], 'collection')
+            for row in value['files']:
+                if not isinstance(row, list) or len(row) != 4:
+                    raise ValueError('invalid phone relay file')
+                token, collection, path, size = row
+                if (not isinstance(token, str) or not ID_RE.fullmatch(token)
+                        or not isinstance(collection, str) or not isinstance(path, str)
+                        or type(size) is not int or not 0 <= size <= CAPACITY):
+                    raise ValueError('invalid phone relay file')
+                files.append((token, valid_name(collection, 'collection'), valid_path(path), size))
+        except CloudError as error:
+            raise ValueError('invalid phone relay path') from error
+        used, reserved = db.execute("""SELECT COALESCE(sum(size),0),
+            COALESCE(sum(CASE WHEN sha256 IS NULL THEN size ELSE 0 END),0)
+            FROM phone_relay""").fetchone()
+        cap_available = CAPACITY - used
+        available = min(cap_available, shutil.disk_usage(self.queue.root).free - HEADROOM - reserved)
+        for token, collection, path, size in files:
+            if collection in paused:
+                continue
+            if db.execute('SELECT 1 FROM phone_relay WHERE id=? UNION ALL SELECT 1 FROM phone_relay_delivered WHERE id=?',
+                          (token, token)).fetchone():
+                continue
+            allowance = (available if collection in PRIORITY or size > CAPACITY - PRIORITY_RESERVE
+                         else min(available, cap_available - PRIORITY_RESERVE))
+            if size > max(0, allowance) or available < 0:
+                continue
+            if db.execute('SELECT count(*) FROM phone_relay').fetchone()[0] >= 4096:
+                break
+            db.execute('INSERT INTO phone_relay VALUES (?,?,?,?,?,NULL)',
+                       (token, collection, path, size, now + LEASE_SECONDS))
+            available -= size
+            cap_available -= size
+        return files
+
+    def complete(self, db, claim, digest, paused):
+        token = claim.name.removesuffix('.relay.ready')
+        if not ID_RE.fullmatch(token):
+            raise ValueError('invalid phone relay upload id')
+        row = db.execute('SELECT * FROM phone_relay WHERE id=?', (token,)).fetchone()
+        incoming = self.queue.incoming / (token + '.relay.blob')
+        blob = self.blob(token)
+        if row is None:
+            incoming.unlink(missing_ok=True)
+            return
+        if row['sha256'] is not None:
+            incoming.unlink(missing_ok=True)
+            return
+        if row['collection'] in paused:
+            incoming.unlink(missing_ok=True)
+            return
+        # A file already moved before a crash can be committed on replay.
+        source = blob if blob.exists() else incoming
+        if not source.is_file() or source.is_symlink() or source.stat().st_size != row['size']:
+            incoming.unlink(missing_ok=True)
+            raise ValueError('phone relay upload does not match its reservation')
+        if not blob.exists():
+            os.replace(source, blob)
+        self.queue._shared(blob, 0o640)
+        with blob.open('rb') as content:
+            os.fsync(content.fileno())
+        sha = digest(blob)
+        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        db.execute('UPDATE phone_relay SET sha256=? WHERE id=?', (sha, token))
+
+    def process(self, digest):
+        offer = self.queue.incoming / 'phone.relay-offer.json'
+        processing = self.root / 'incoming-offer.json'
+        latest = self.root / 'offer.json'
+        now = int(time.time())
+        pause = self.root / 'paused.json'
+        paused = set(json.loads(pause.read_bytes())) if pause.exists() else set()
+        with closing(self.queue.connect()) as db:
+            for claim in sorted(self.queue.incoming.glob('*.relay.ready')):
+                try:
+                    with db:
+                        self.complete(db, claim, digest, paused)
+                except ValueError:
+                    pass
+                claim.unlink(missing_ok=True)
+            with db:
+                self.sweep(db, now)
+                if offer.exists():
+                    os.replace(offer, processing)
+                if processing.exists():
+                    try:
+                        if processing.is_symlink():
+                            raise ValueError('invalid phone relay offer file')
+                        with processing.open('rb') as source:
+                            raw = source.read(65537)
+                        if len(raw) > 65536:
+                            raise ValueError('phone relay offer is too large')
+                        value = json.loads(raw)
+                        self.offer(db, value, now, paused)
+                        self.queue.atomic_json(latest, value)
+                    except (ValueError, UnicodeError):
+                        pass
+                    finally:
+                        processing.unlink(missing_ok=True)
+                if not latest.exists():
+                    return
+                value = json.loads(latest.read_bytes())
+                files = self.offer(db, value, now, paused)
+                status = {'capacity': CAPACITY, 'pending': value['pending'], 'bytes': value['bytes'],
+                          'oversized': value['oversized'], 'saved': 0, 'saved_bytes': 0}
+                status['saved'], status['saved_bytes'] = db.execute(
+                    'SELECT count(*),COALESCE(sum(size),0) FROM phone_relay WHERE sha256 IS NOT NULL'
+                ).fetchone()
+                status['waiting'] = max(0, status['pending'])
+                reply = {'grants': {}, 'receipts': {}}
+                for token, collection, _, _ in files:
+                    row = db.execute('SELECT expires,sha256 FROM phone_relay WHERE id=?', (token,)).fetchone()
+                    if row is None:
+                        delivered = db.execute('SELECT sha256 FROM phone_relay_delivered WHERE id=?', (token,)).fetchone()
+                        if delivered:
+                            reply['receipts'][token] = delivered['sha256']
+                        continue
+                    if row['sha256']:
+                        reply['receipts'][token] = row['sha256']
+                    elif collection not in paused:
+                        reply['grants'][token] = row['expires']
+                        partial = self.queue.incoming / (token + '.relay.part')
+                        if partial.is_file() and not partial.is_symlink():
+                            reply.setdefault('partials', []).append(token)
+                status['waiting'] = max(0, status['pending'] - len(reply['receipts']))
+                status['bytes'] = max(0, status['bytes'] - sum(
+                    row[3] for row in files if row[0] in reply['receipts']))
+                awaiting = [row for row in files if row[0] not in reply['receipts']]
+                status['state'] = ('ready' if reply['grants'] else
+                                   'paused' if awaiting and all(row[1] in paused for row in awaiting) else
+                                   'waiting_space' if awaiting else
+                                   'queued' if status['waiting'] > status['oversized'] else
+                                   'oversized' if status['waiting'] else
+                                   'saved' if status['saved'] else 'idle')
+                self.write_changed(self.root / 'status.json', status)
+                self.write_changed(self.queue.outgoing / 'agent-phone' / 'relay.json', reply)
+
+    def write_changed(self, path, value):
+        if not path.exists() or json.loads(path.read_bytes()) != value:
+            self.queue.atomic_json(path, value)
+
+    def match(self, db, collection, item):
+        row = db.execute('SELECT id FROM phone_relay WHERE collection=? AND path=? AND size=? AND sha256=?',
+                         (collection, item['path'], item['size'], item['source_sha256'])).fetchone()
+        return row['id'] if row and self.blob(row['id']).is_file() else None
+
+    def matching_paths(self, collection, operations):
+        with closing(self.queue.connect()) as db:
+            return {item['path'] for item in operations
+                    if item['action'] == 'put' and item['source_device'] == 'phone'
+                    and self.match(db, collection, item)}
+
+    def has_staged(self, collection, path):
+        with closing(self.queue.connect()) as db:
+            return db.execute('SELECT 1 FROM phone_relay WHERE collection=? AND path=? AND sha256 IS NOT NULL',
+                              (collection, path)).fetchone() is not None
+
+    def set_paused(self, collections):
+        path = self.root / 'paused.json'
+        if path.exists() and json.loads(path.read_bytes()) == collections:
+            return
+        with open(self.queue.state / 'worker.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.write_changed(path, collections)
+
+    def forward(self, collection, plan):
+        staged = []
+        with open(self.queue.state / 'worker.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with closing(self.queue.connect()) as db:
+                for item in plan['operations']:
+                    if item['action'] != 'put' or item['source_device'] != 'phone':
+                        continue
+                    token = self.match(db, collection, item)
+                    if token is None:
+                        continue
+                    transfer = uuid.uuid4().hex
+                    manifest = {'version': 1, 'id': transfer, 'source': 'agent-phone',
+                                'destination': 'agent-laptop', 'size': item['size'],
+                                'path': f"staging/{plan['id']}/{item['path']}",
+                                'sha256': item['source_sha256']}
+                    blob = self.queue.objects / (transfer + '.blob')
+                    os.link(self.blob(token), blob)
+                    try:
+                        with db:
+                            db.execute('INSERT INTO transfers (id,source,destination,path,size,sha256,state) VALUES (?,?,?,?,?,?,?)',
+                                       (transfer, 'agent-phone', 'agent-laptop', manifest['path'],
+                                        manifest['size'], manifest['sha256'], 'ready'))
+                            self.queue.publish(manifest)
+                    except BaseException:
+                        self.queue.cleanup_transfer(transfer, 'agent-laptop')
+                        raise
+                    staged.append(item['path'])
+            if staged:
+                self.queue.rebuild_indexes()
+        return staged
+
+    def release_verified(self, collection, entries, digest):
+        with open(self.queue.state / 'worker.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with closing(self.queue.connect()) as db, db:
+                for item in entries:
+                    if item['kind'] != 'file':
+                        continue
+                    rows = db.execute('SELECT id FROM phone_relay WHERE collection=? AND path=? AND size=? AND sha256=?',
+                                      (collection, item['path'], item['size'], item['sha256'])).fetchall()
+                    for row in rows:
+                        self.blob(row['id']).unlink(missing_ok=True)
+                        db.execute('INSERT OR REPLACE INTO phone_relay_delivered VALUES (?,?,?)',
+                                   (row['id'], item['sha256'], int(time.time())))
+                        db.execute('DELETE FROM phone_relay WHERE id=?', (row['id'],))
+            self.process(digest)
+            self.queue.rebuild_indexes()
+
+
 class Queue:
     def __init__(self, root, shared_gid=None):
         self.root = Path(root)
@@ -70,6 +351,7 @@ class Queue:
                     raise QueueError('Configured SFTP queue group does not exist')
                 shared_gid = os.getgid()
         self.shared_gid = shared_gid
+        self.phone_relay = RelayStore(self)
 
     def _shared(self, path, mode):
         os.chmod(path, mode)
@@ -115,8 +397,11 @@ class Queue:
                 );
                 CREATE INDEX IF NOT EXISTS transfers_ready_by_destination
                     ON transfers(destination,created_at,id) WHERE state='ready';
+                CREATE INDEX IF NOT EXISTS transfers_ready_by_path
+                    ON transfers(destination,path) WHERE state='ready';
                 PRAGMA user_version = 1;
                 """)
+                self.phone_relay.init(db)
             db.close()
             os.chmod(self.db_path, 0o600)
             self.rebuild_indexes()
@@ -344,6 +629,10 @@ class Queue:
             transfers = [self.manifest_from_row(row) for row in rows if row["destination"] == destination]
             index = directory / "index.json"
             value = {"version": 1, "transfers": transfers}
+            if destination == "agent-phone":
+                relay = directory / "relay.json"
+                value["phone_relay"] = {**(load_json(relay) if relay.exists() else {"grants": {}, "receipts": {}}),
+                                        "issue_paths": True}
             encoded = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
             try:
                 if index.read_bytes() == encoded:
@@ -381,6 +670,7 @@ class Queue:
                     self.reject_incoming(path)
                 except OSError as error:
                     errors.append(f"{path.name}: {error}")
+            self.phone_relay.process(digest)
             self.rebuild_indexes()
             # Keep the marker from before the pass so arrivals during processing
             # get another pass, including files outside the glob snapshots.

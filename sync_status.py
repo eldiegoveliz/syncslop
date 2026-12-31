@@ -4,7 +4,8 @@ import json
 import re
 import sqlite3
 import time
-from pathlib import Path
+from contextlib import closing
+from pathlib import Path, PurePosixPath
 
 CONNECTION_TEXT = {
     'connection': 'Waiting for a device file transfer. Sync will retry automatically.',
@@ -212,3 +213,119 @@ def recent_deliveries(queue):
                 for path, source, dest, size, state, start, end in rows]
     finally:
         db.close()
+
+
+# Operations the engine could not finish, bounded for an authenticated client.
+DEVICES = {'phone', 'laptop'}
+ACTIONS = {'put', 'mkdir', 'quarantine', 'conflict'}
+MAX_ISSUES = 16
+
+
+def safe_display_path(value):
+    if not isinstance(value, str) or not value or len(value.encode('utf-8', 'surrogatepass')) > 640:
+        return None
+    path = PurePosixPath(value)
+    if (path.is_absolute() or not path.parts or '..' in path.parts or path.as_posix() != value
+            or any(ord(char) < 32 or 127 <= ord(char) < 160 or 0xD800 <= ord(char) <= 0xDFFF for char in value)):
+        return None
+    return value
+
+
+def operation_context(operation):
+    if not operation or operation.get('action') not in ACTIONS:
+        return {}
+    action = operation['action']
+    result = {'action': action}
+    source, destination = operation.get('source_device'), operation.get('destination_device')
+    if action != 'conflict' and source in DEVICES and destination in DEVICES and source != destination:
+        result.update(source=source, destination=destination)
+    if action == 'put' and type(operation.get('size')) is int:
+        result['bytes'] = operation['size']
+    return result
+
+
+def directory_context(work, collection, path, attempted_at):
+    """Recover direction for an older retry if its failed run is still on disk."""
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', collection):
+        return {}
+    runs = Path(work) / 'collections' / collection / 'runs'
+    candidates = []
+    for plan in runs.glob('*/plan.json'):
+        try:
+            written = plan.stat().st_mtime
+            if attempted_at - 180 <= written <= attempted_at and not plan.with_name('report.json').exists():
+                candidates.append((written, plan))
+        except OSError:
+            continue
+    for _, plan in sorted(candidates, reverse=True)[:3]:
+        try:
+            with plan.open('rb') as stream:
+                data = stream.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                continue
+            for operation in json.loads(data)['operations']:
+                if (operation['path'] == path and operation['action'] == 'quarantine'
+                        and operation.get('destination_kind') == 'directory'):
+                    return operation_context(operation)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return {}
+
+
+def read_issues(work, relay_root, *, paused=()):
+    issued = {}
+    legacy_directories = {}
+    more = False
+    with closing(sqlite3.connect((Path(work) / 'scheduler.sqlite').as_uri() + '?mode=ro',
+                                 uri=True, timeout=2)) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if {'path_failures', 'pending_paths'} <= tables:
+            for collection, path, kind, attempts, updated in db.execute("""
+                SELECT collection,path,kind,attempts,updated_at FROM path_failures
+                JOIN pending_paths USING(collection,path)
+                ORDER BY updated_at DESC, collection, path LIMIT ?
+            """, (MAX_ISSUES + 1,)):
+                issued[collection, path] = {'kind': kind, 'attempts': attempts}
+                if kind == 'directory':
+                    legacy_directories[collection, path] = updated
+        if 'sync_attempts' in tables:
+            for collection, path, context in db.execute("""
+                SELECT a.collection,a.path,a.context FROM sync_attempts a
+                WHERE EXISTS (SELECT 1 FROM pending_paths p WHERE p.collection=a.collection AND p.path=a.path)
+                   OR EXISTS (SELECT 1 FROM ignored_large_files i WHERE i.collection=a.collection AND i.path=a.path)
+                ORDER BY a.updated_at DESC,a.collection,a.path LIMIT ?
+            """, (MAX_ISSUES + 1,)):
+                detail = json.loads(context)
+                legacy_directories.pop((collection, path), None)
+                issued[collection, path] = {**issued.get((collection, path), {}), **detail}
+        if 'ignored_large_files' in tables:
+            for collection, path in db.execute("""SELECT collection,path FROM ignored_large_files
+                    ORDER BY ignored_at DESC,collection,path LIMIT ?""", (MAX_ISSUES + 1,)):
+                key = (collection, path)
+                issued[key] = {**issued.get(key, {'kind': 'oversized'}),
+                               'policy_excluded': True}
+    for collection, path in list(legacy_directories)[:4]:
+        issued[collection, path].update(directory_context(work, collection, path, legacy_directories[collection, path]))
+    try:
+        candidates = json.loads((Path(relay_root) / 'offer.json').read_bytes()).get('oversized_files', [])
+        for collection, path, size in candidates:
+            issued.setdefault((collection, path), {'kind': 'relay_oversized', 'action': 'put',
+                                                   'source': 'phone', 'destination': 'laptop', 'bytes': size})
+    except (OSError, ValueError, TypeError):
+        pass
+    issues = []
+    for (collection, path), value in issued.items():
+        path = safe_display_path(path)
+        if path is None or not isinstance(collection, str) or len(collection) > 64:
+            more = True
+            continue
+        issues.append({**value, 'collection': collection, 'path': path,
+                       'paused': collection in paused})
+    # The oldest app clients limit JSON responses to 64 KiB. Leave ample room for
+    # status, and account for escaping as well as the bytes in each path.
+    result = []
+    for issue in issues:
+        if len(result) == MAX_ISSUES or len(json.dumps([*result, issue], ensure_ascii=True)) > 22500:
+            break
+        result.append(issue)
+    return {'items': result, 'more': more or len(issues) > len(result)}

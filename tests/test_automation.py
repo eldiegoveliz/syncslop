@@ -8,6 +8,7 @@ import unittest
 import uuid
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from automation import (
     AutomationError, Coordinator, LocalTransport, migrate_baseline_policy,
@@ -94,7 +95,7 @@ class PumpingTransport:
     def send(self, source, destination, file, relative):
         return self.network.send(source, destination, file, relative)
 
-    def manifests(self, destination):
+    def manifests(self, destination, **_):
         for agent in self.agents:
             agent.process_once()
         return [manifest for manifest, _ in self.network.queues.get(destination, [])]
@@ -491,6 +492,112 @@ class LocalTransportTest(unittest.TestCase):
                 {path: (path.stat().st_ino, path.stat().st_mtime_ns) for path in indexes},
                 before,
             )
+
+    def backlog(self, queue, count=3000):
+        """Late answers to timed-out jobs, which nothing collects."""
+        db = queue.connect()
+        with db:
+            db.executemany(
+                """INSERT INTO transfers (id,source,destination,path,size,sha256,state)
+                   VALUES (?,'agent-phone','coordinator',?,2,?,'ready')""",
+                ((f"{n:032x}", f"results/{n:032x}.json", "0" * 64) for n in range(count)),
+            )
+        db.close()
+
+    def traced(self, queue, statements):
+        connect = queue.connect
+
+        def connection():
+            db = connect()
+            db.set_trace_callback(statements.append)
+            return db
+
+        return patch.object(queue, "connect", connection)
+
+    def test_filtered_polls_never_load_or_scan_the_backlog(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            queue = Queue(root / "queue", shared_gid=os.getgid())
+            transport = LocalTransport(queue)
+            self.backlog(queue)
+            self.assertEqual(len(transport.manifests("coordinator")), 3000)
+            statements, built = [], []
+            original = queue.manifest_from_row
+            with (self.traced(queue, statements),
+                  patch.object(queue, "manifest_from_row", lambda row: built.append(1) or original(row))):
+                self.assertEqual(transport.manifests("coordinator", prefix="events/"), [])
+                self.assertEqual(transport.manifests("coordinator", path="results/none.json"), [])
+                self.assertEqual(built, [])
+                wanted = f"results/{7:032x}.json"
+                self.assertEqual(
+                    [item["path"] for item in transport.manifests("coordinator", path=wanted)], [wanted])
+                self.assertEqual(len(built), 1)
+            self.assertEqual(len(statements), 3)
+            db = queue.connect()
+            for statement in statements:
+                plan = " ".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + statement))
+                self.assertIn("SEARCH transfers USING INDEX transfers_ready_by_path (destination=? AND path", plan)
+            db.close()
+
+    def test_event_filter_matches_only_the_prefix_in_arrival_order(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            queue = Queue(root / "queue", shared_gid=os.getgid())
+            transport = LocalTransport(queue)
+            source = root / "value.json"
+            source.write_text("{}")
+            sent = {name: transport.send("agent-phone", "coordinator", source, name)
+                    for name in ("events/z", "events", "events0", "events/a", "results/x", "events-old/a")}
+            transport.send("coordinator", "agent-phone", source, "events/other")
+            db = queue.connect()
+            with db:
+                db.execute("UPDATE transfers SET created_at='2020-01-01 00:00:00' WHERE path='events/z'")
+            db.close()
+            self.assertEqual(transport.manifests("coordinator", prefix="events/"),
+                             [sent["events/z"], sent["events/a"]])
+            transport.acknowledge(sent["events/z"])
+            self.assertEqual(transport.manifests("coordinator", prefix="events/"), [sent["events/a"]])
+
+    def test_existing_queue_gains_the_path_index_without_changing_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            old = Queue(root / "queue", shared_gid=os.getgid())
+            old.init()
+            self.backlog(old, 20)
+            db = old.connect()
+            db.execute("DROP INDEX transfers_ready_by_path")
+            before = [tuple(row) for row in db.execute("SELECT * FROM transfers ORDER BY id")]
+            db.close()
+            transport = LocalTransport(Queue(root / "queue", shared_gid=os.getgid()))
+            self.assertEqual(transport.manifests("coordinator", prefix="events/"), [])
+            db = old.connect()
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM transfers ORDER BY id")], before)
+            db.close()
+
+    def test_wait_collects_a_result_that_arrives_late_among_a_backlog(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = LocalTransport(Queue(root / "queue", shared_gid=os.getgid()))
+            self.backlog(transport.queue)
+            coordinator = Coordinator(transport, root / "work", "downloads", timeout=30)
+            job = coordinator.submit("phone", "ping", {})
+            answer = root / "answer.json"
+            answer.write_text(json.dumps({"version": 1, "job_id": job["id"], "device": "phone",
+                                          "action": "ping", "ok": True, "result": {"pong": 1}}))
+            polls = []
+
+            def reconnect(_):
+                polls.append(1)
+                if len(polls) == 2:
+                    # A device answers through a different process, like SFTP does.
+                    LocalTransport(Queue(root / "queue", shared_gid=os.getgid())).send(
+                        "agent-phone", "coordinator", answer, f"results/{job['id']}.json")
+
+            with patch("automation.time.sleep", reconnect):
+                self.assertEqual(coordinator.wait(job), {"pong": 1})
+            self.assertEqual(len(polls), 2)
+            self.assertEqual(transport.manifests("coordinator", path=f"results/{job['id']}.json"), [])
+            self.assertEqual(len(transport.manifests("coordinator")), 3000)
 
     def test_control_endpoints_remain_indexed_after_ack(self):
         self.assertIn("agent-laptop", DEFAULT_DEVICES)

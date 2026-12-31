@@ -37,6 +37,22 @@ class DirectoryRecovery(AutomationError):
         super().__init__('Directory contents changed; reconciling children first')
 
 
+class PathsChanged(AutomationError):
+    def __init__(self, paths):
+        self.paths = sorted(set(paths))
+        super().__init__('Files are still changing; retrying these paths')
+
+
+def unstable_paths(result, requested):
+    if not isinstance(result, dict):
+        raise AutomationError('agent path inspection structure is invalid')
+    paths = result.get('unstable_paths', [])
+    if (not isinstance(paths, list) or any(not isinstance(path, str) for path in paths)
+            or not set(paths).issubset(requested)):
+        raise AutomationError('agent returned invalid changing paths')
+    return paths
+
+
 MAX_BATCH_BYTES = 600_000_000
 MAX_BATCH_FILES = 200
 # Approval covers a fixed snapshot. Device inspections and recovery transfers
@@ -45,6 +61,9 @@ MAX_REVIEW_PATHS = 10_000
 MAX_DELETE_ENTRIES = 100
 MAX_DELETE_PERCENT = 10
 DELETE_APPROVAL_TTL = 86400
+# Workers before v33 build the peer recovery copy as '.<name>.<32 hex>.tmp'.
+# Longer names exceed the 255-byte filesystem limit on those workers.
+MAX_ARCHIVE_NAME_BYTES = 255 - 38
 RUN_RETENTION = 10
 AUDIT_RETENTION = 2
 
@@ -71,10 +90,10 @@ def prune_files(directory, keep):
         path.unlink(missing_ok=True)
 
 
-def bounded_plan(plan, max_bytes=MAX_BATCH_BYTES, max_files=MAX_BATCH_FILES):
+def bounded_plan(plan, max_bytes=MAX_BATCH_BYTES, max_files=MAX_BATCH_FILES, staged=()):
     oversized = [
         item for item in plan["operations"]
-        if item["action"] == "put" and item["size"] > max_bytes
+        if item["action"] == "put" and item["path"] not in staged and item["size"] > max_bytes
     ]
     if oversized:
         return None, {
@@ -89,10 +108,11 @@ def bounded_plan(plan, max_bytes=MAX_BATCH_BYTES, max_files=MAX_BATCH_FILES):
     selected_files = 0
     for item in plan["operations"]:
         if item["action"] == "put":
-            if selected_files >= max_files or selected_bytes + item["size"] > max_bytes:
+            size = 0 if item["path"] in staged else item["size"]
+            if selected_files >= max_files or selected_bytes + size > max_bytes:
                 continue
             selected_files += 1
-            selected_bytes += item["size"]
+            selected_bytes += size
         selected.append(item)
     if len(selected) == len(plan["operations"]):
         return plan, None
@@ -322,6 +342,10 @@ def snapshots_equal(left, right):
 def snapshot_from_inspection(baseline, device, result, requested):
     """Overlay exact inspected paths on a baseline without walking the collection."""
     validate_snapshot(baseline)
+    changing = unstable_paths(result, requested)
+    if changing:
+        raise PathsChanged(changing)
+    result = {key: value for key, value in result.items() if key != 'unstable_paths'}
     required = {"root", "paths", "entries", "policy", "hashing"}
     if not isinstance(result, dict) or set(result) != required:
         raise AutomationError("agent path inspection structure is invalid")
@@ -446,16 +470,33 @@ class LocalTransport:
             raise AutomationError("queue rejected transfer: " + "; ".join(errors))
         return manifest
 
-    def manifests(self, destination):
+    def manifests(self, destination, *, path=None, prefix=None):
+        """Ready transfers, oldest first, optionally for one path or path prefix.
+
+        Late answers to timed-out jobs stay ready indefinitely, so pollers must
+        name what they want instead of loading the whole backlog.
+        """
         errors = self.queue.process_if_changed()
         if errors:
             raise AutomationError("queue processing failed: " + "; ".join(errors))
         db = self.queue.connect()
-        rows = db.execute(
-            "SELECT * FROM transfers WHERE state='ready' AND destination=? ORDER BY created_at,id",
-            (destination,),
-        ).fetchall()
-        db.close()
+        # Without INDEXED BY, SQLite walks every ready row to avoid a tiny sort.
+        source, condition, values = "transfers", "", (destination,)
+        if path is not None:
+            source += " INDEXED BY transfers_ready_by_path"
+            condition, values = " AND path=?", (destination, path)
+        elif prefix is not None:
+            source += " INDEXED BY transfers_ready_by_path"
+            condition = " AND path>=? AND path<?"
+            values = (destination, prefix, prefix[:-1] + chr(ord(prefix[-1]) + 1))
+        try:
+            rows = db.execute(
+                f"SELECT * FROM {source} WHERE state='ready' AND destination=?{condition}"
+                " ORDER BY created_at,id",
+                values,
+            ).fetchall()
+        finally:
+            db.close()
         return [self.queue.manifest_from_row(row) for row in rows]
 
     def receive(self, manifest, destination, *, acknowledge=True):
@@ -727,7 +768,8 @@ class Coordinator:
     def make_job(self, device, action, payload, lifetime=None):
         if device not in ("laptop", "phone"):
             raise AutomationError("device must be laptop or phone")
-        lifetime = min(self.timeout, 21600) if lifetime is None else lifetime
+        stage_limit = 60 if action == 'ping' else 180 if action == 'inspect-paths' else 900
+        lifetime = min(self.timeout, stage_limit) if lifetime is None else lifetime
         if lifetime < 1 or lifetime > 21600:
             raise AutomationError("job lifetime is invalid")
         now = int(time.time())
@@ -757,7 +799,7 @@ class Coordinator:
         deadline = time.monotonic() + timeout
         expected = f"results/{job['id']}.json"
         while time.monotonic() < deadline:
-            for manifest in self.transport.manifests("coordinator"):
+            for manifest in self.transport.manifests("coordinator", path=expected):
                 if manifest["path"] != expected:
                     continue
                 path = self.results / job["device"] / f"{job['id']}.json"
@@ -825,33 +867,34 @@ class Coordinator:
             requested = sorted({valid_path(path) for path in paths})
             if not requested or len(requested) > MAX_REVIEW_PATHS:
                 raise AutomationError(f"incremental cycle requires 1 to {MAX_REVIEW_PATHS} paths")
-            snapshots = {device: baseline for device in ("laptop", "phone")}
-            policy = None
-            # New files may arrive before their directory events. Inspect their
-            # unknown ancestors too, so missing folders are explicitly planned.
-            known = {item["path"] for item in baseline["entries"]}
+            known = {item['path'] for item in baseline['entries']}
             inspect = set(requested)
             for path in requested:
-                while "/" in path:
-                    path = path.rsplit("/", 1)[0]
+                while '/' in path:
+                    path = path.rsplit('/', 1)[0]
                     if path not in known:
                         inspect.add(path)
+            # New files may arrive before their directory events. Inspect their
+            # unknown ancestors too, so mkdir operations are explicitly planned
+            # and revalidated instead of weakening the destination preconditions.
+            snapshots = {device: baseline for device in ('laptop', 'phone')}
+            policy = None
             inspect = sorted(inspect)
             for offset in range(0, len(inspect), 200):
-                batch = inspect[offset:offset + 200]
-                results = self.request_both("inspect-paths", {"paths": batch})
-                policies = {
-                    device: validate_policy(value.get("policy"), self.collection)
-                    for device, value in results.items()
-                }
-                if (policies["laptop"] != policies["phone"] or
-                        policy is not None and policy != policies["laptop"]):
-                    raise AutomationError("device scan policies do not match")
-                policy = policies["laptop"]
-                snapshots = {
-                    device: snapshot_from_inspection(snapshots[device], device, value, batch)
-                    for device, value in results.items()
-                }
+                batch = inspect[offset:offset+200]
+                results = self.request_both('inspect-paths', {'paths': batch})
+                changing = {path for result in results.values()
+                            for path in unstable_paths(result, batch)}
+                if changing:
+                    raise PathsChanged(changing)
+                policies = {device: validate_policy(value.get('policy'), self.collection)
+                            for device,value in results.items()}
+                if (policies['laptop'] != policies['phone'] or
+                        policy is not None and policies['laptop'] != policy):
+                    raise AutomationError('device scan policies do not match')
+                policy = policies['laptop']
+                snapshots = {device: snapshot_from_inspection(snapshots[device], device, value, batch)
+                             for device,value in results.items()}
             return snapshots, policy
 
         scan_timeout = min(self.timeout, 900)
@@ -1051,11 +1094,14 @@ class Coordinator:
                  for device, snapshot in snapshots.items() for entry in snapshot['entries']}
         batches, batch, total = [], [], 0
         budget = min(self.max_batch_bytes, 700_000_000)
-        for item in deletions:
+        def long_name(item):
+            return len(item['path'].rsplit('/', 1)[-1].encode()) > MAX_ARCHIVE_NAME_BYTES
+        # Long names travel apart, so an older worker cannot fail the others.
+        for item in sorted(deletions, key=long_name):
             size = sizes.get((item['destination_device'], item['path']), 0)
             if size > budget:
                 raise AutomationError('Recovery file exceeds safe VPS capacity; deletion remains pending: ' + item['path'])
-            if batch and (len(batch) >= 200 or total + size > budget):
+            if batch and (len(batch) >= 200 or total + size > budget or long_name(item) != long_name(batch[-1])):
                 batches.append(batch)
                 batch, total = [], 0
             batch.append(item)
@@ -1065,8 +1111,16 @@ class Coordinator:
         receipts = {'laptop': [], 'phone': []}
         for batch in batches:
             paths = [item['path'] for item in batch]
-            self.request_both('send-trash-plan', {'plan': plan, 'paths': paths})
-            archived = self.request_both('archive-plan', {'plan': plan, 'paths': paths, 'confirm': plan['id']})
+            try:
+                self.request_both('send-trash-plan', {'plan': plan, 'paths': paths})
+                archived = self.request_both('archive-plan', {'plan': plan, 'paths': paths, 'confirm': plan['id']})
+            except AutomationError as error:
+                if not (long_name(batch[0]) and 'File name too long' in str(error)):
+                    raise
+                # The device applying a deletion always moves its own file to
+                # trash. For a name this worker cannot archive, that 30-day
+                # copy is the recovery copy; waiting would block forever.
+                continue
             for device, value in archived.items():
                 records = value.get('archives', [])
                 expected = {(item['path'], item['destination_sha256']) for item in batch
@@ -1085,7 +1139,15 @@ class Coordinator:
             atomic_json(self.baseline_path,
                         advance_baseline(baseline, {'laptop': {'entries': []}}, [path]))
 
+    def release_relay(self, snapshot, paths):
+        queue = getattr(self.transport, 'queue', None)
+        if queue is not None:
+            selected = set(paths) if paths is not None else None
+            entries = [item for item in snapshot['entries'] if selected is None or item['path'] in selected]
+            queue.phone_relay.release_verified(self.collection, entries, digest)
+
     def cycle(self, execute=False, confirm=None, paths=None):
+        self.diagnostic_plan = None
         with self.guard():
             return self._cycle(execute, confirm, paths)
 
@@ -1094,6 +1156,7 @@ class Coordinator:
             raise AutomationError("--confirm must exactly match the collection name")
         pending = self.load_pending_deletion()
         if pending is not None:
+            self.diagnostic_plan = pending['plan']
             approval_state, approval = self.approval_state(pending)
             if approval_state != "valid":
                 context = pending["context"]
@@ -1192,6 +1255,7 @@ class Coordinator:
             finally:
                 state.close()
             state_path.unlink(missing_ok=True)
+        self.diagnostic_plan = plan
 
         report = {
             "version": 1,
@@ -1223,15 +1287,17 @@ class Coordinator:
             return report
 
         if not approved:
-            plan, deferred = bounded_plan(
-                plan, self.max_batch_bytes, self.max_batch_files
-            )
+            queue = getattr(self.transport, 'queue', None)
+            staged = (queue.phone_relay.matching_paths(self.collection, plan['operations'])
+                      if queue is not None else ())
+            plan, deferred = bounded_plan(plan, self.max_batch_bytes, self.max_batch_files, staged)
             if plan is None:
                 report["status"] = "blocked"
                 report["blocked"] = deferred
                 atomic_json(run / "report.json", report)
                 prune_directories(self.runs, RUN_RETENTION)
                 return report
+            self.diagnostic_plan = plan
             guard = deletion_guard(
                 plan, baseline, self.max_delete_entries,
                 self.max_delete_percent,
@@ -1258,10 +1324,36 @@ class Coordinator:
             report["deferred"] = deferred
         atomic_json(run / "plan.json", plan)
 
+        if execute and not plan['operations']:
+            if not snapshots_equal(current['laptop'], current['phone']):
+                raise AutomationError('Empty plan has unequal device snapshots')
+            # The initial inspection is the verification for a no-change batch.
+            # No transfer, apply, or second scan is needed when nothing mutates.
+            atomic_json(self.baseline_path, current['laptop'])
+            self.release_relay(current['laptop'], requested_paths)
+            report['summary'] = {**report['summary'], 'delete': 0}
+            report.update(status='converged', incremental=requested_paths is not None,
+                          verified={'paths': len(requested_paths) if requested_paths is not None else len(current['laptop']['entries']),
+                                    'files': 0, 'bytes': 0})
+            atomic_json(run / 'report.json', report)
+            prune_directories(self.runs, RUN_RETENTION)
+            if approved:
+                self.clear_pending_deletion()
+            return report
+
         if execute:
             report['trash_recovery'] = self.recover_deletions(
                 plan, current, require_local_trash=bool(approved and approval.get('require_local_trash')))
-        sent = self.request_both("send-plan", {"plan": plan})
+        queue = getattr(self.transport, 'queue', None)
+        staged = queue.phone_relay.forward(self.collection, plan) if queue is not None else []
+        if staged:
+            jobs = {
+                "laptop": self.submit("laptop", "send-plan", {"plan": plan}),
+                "phone": self.submit("phone", "send-plan", {"plan": plan, "relay_paths": staged}),
+            }
+            sent = {device: self.wait(job) for device, job in jobs.items()}
+        else:
+            sent = self.request_both("send-plan", {"plan": plan})
         dry_run = self.request_both(
             "apply-plan", {"plan": plan, "execute": False, "confirm": None}
         )
@@ -1293,6 +1385,7 @@ class Coordinator:
                 (item["path"] for item in plan["operations"]),
             )
             atomic_json(self.baseline_path, baseline)
+            self.release_relay(converged['laptop'], (item['path'] for item in plan['operations']))
             report["status"] = "partial"
             report["verified"] = {
                 "operations": len(plan["operations"]),
@@ -1316,6 +1409,7 @@ class Coordinator:
             atomic_json(self.baseline_path, settle_baseline(baseline, plan, current, converged, sorted(scope)))
             raise AutomationError("post-apply device snapshots do not match")
         atomic_json(self.baseline_path, converged["laptop"])
+        self.release_relay(converged["laptop"], requested_paths)
         report["status"] = "converged"
         if requested_paths is None:
             report["verified"] = {
