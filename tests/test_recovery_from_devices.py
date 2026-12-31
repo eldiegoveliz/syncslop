@@ -1,7 +1,7 @@
-"""What a server loses if its queue or history is discarded.
+"""A server moved with its history finishes the work its devices reported.
 
-These document why migration must keep server state: devices do not re-announce
-changes they already reported, and a missing baseline cannot express a deletion.
+Devices report a change once, and only the shared history tells a deletion from
+a file the other device never had, so migration must carry both.
 """
 import json
 import os
@@ -18,7 +18,7 @@ from tests.released_worker import bridge_client, device_agent
 from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 
-class LostServerState(unittest.TestCase):
+class MovedServerState(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -56,7 +56,12 @@ class LostServerState(unittest.TestCase):
                 agent.publish_changes()
             scheduler.receive_events()
 
-    def test_reported_changes_are_not_announced_again(self):
+    def moved(self):
+        target = self.base / 'moved'
+        shutil.copytree(self.base / 'server', target)
+        return target.name
+
+    def test_reported_change_is_still_pending_after_the_move(self):
         scheduler = self.scheduler('server')
         self.settle(scheduler)
         scheduler.complete_paths('documents', scheduler.next_paths('documents'))
@@ -65,23 +70,16 @@ class LostServerState(unittest.TestCase):
             {'collection': 'documents', 'path': 'edit.txt', 'action': 'upsert'}])
         self.settle(scheduler)
         self.assertEqual(scheduler.next_paths('documents'), ['edit.txt'])
-        # The same devices reconnect to a server whose pending work was lost.
-        replacement = self.scheduler('replacement')
-        self.settle(replacement)
-        self.assertEqual(replacement.next_paths('documents'), [])
+        scheduler.close()
+        self.assertEqual(self.scheduler(self.moved()).next_paths('documents'), ['edit.txt'])
 
-    def test_missing_baseline_brings_deleted_files_back(self):
+    def test_deletion_is_applied_not_undone_after_the_move(self):
         (self.roots[1] / 'old.txt').unlink()
-        kept = self.base / 'kept'
-        shutil.copytree(self.base / 'server', kept)
-        report = self.coordinator('replacement')
-        report.bootstrap_union('documents')
-        self.assertEqual(report.cycle(execute=True, confirm='documents')['status'], 'converged')
-        self.assertTrue((self.roots[1] / 'old.txt').exists())     # the deletion was undone
-        (self.roots[1] / 'old.txt').unlink()
-        preserved = self.coordinator('kept')
-        self.assertEqual(preserved.cycle(execute=True, confirm='documents')['status'], 'converged')
-        self.assertFalse((self.roots[0] / 'old.txt').exists())    # with history it is applied
+        moved = self.coordinator(self.moved())
+        self.assertEqual(moved.cycle(execute=True, confirm='documents')['status'], 'converged')
+        for root in self.roots:
+            self.assertFalse((root / 'old.txt').exists())
+            self.assertEqual((root / 'keep.txt').read_text(), 'same')
 
 
 if __name__ == '__main__':
