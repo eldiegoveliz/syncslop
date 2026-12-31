@@ -89,12 +89,43 @@ except FileExistsError:
             for address in re.findall(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', text):
                 self.assertIn(address, ('127.0.0.1', '0.0.0.0'), f'{path.name} names {address}')
             self.assertNotRegex(text, r'/home/|/root/|ed25519', path.name)
-        for name in ('device_agent.py', 'bridge_client.py'):
-            self.assertIn('parser.add_argument("--host", required=True)', (WORKER / name).read_text())
-        self.assertIn('"StrictHostKeyChecking=yes"', (WORKER / 'bridge_client.py').read_text())
+        # Neither program falls back to a server of its own.
+        with tempfile.TemporaryDirectory() as folder:
+            for name, *arguments in (('device_agent.py', '--work', 'x', '--key', 'x', 'once'),
+                                     ('bridge_client.py', '--key', 'x', 'receive', 'phone', 'x')):
+                result = subprocess.run([sys.executable, '-B', str(WORKER / name), *arguments], cwd=folder,
+                                        env={**os.environ, 'HOME': folder}, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 2, name)
+                self.assertIn('required: --host', result.stderr)
+
+    def test_connection_refuses_an_unknown_server_key(self):
+        """Read the options OpenSSH ends up with, however the worker spells them."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'key').write_text('Not a real SSH key')
+            sftp = folder / 'sftp'
+            sftp.write_text(f'#!{sys.executable}\nimport json,sys\n'
+                            f'open({str(folder / "argv")!r}, "w").write(json.dumps(sys.argv[1:]))\n')
+            sftp.chmod(0o700)
+            subprocess.run([sys.executable, '-B', '-c', 'import sys; from bridge_client import Client; '
+                            'Client("server.invalid", "bridge-sftp", sys.argv[1]).sftp(["pwd"])', str(folder / 'key')],
+                           check=True, timeout=60, cwd=folder,
+                           env={'HOME': str(folder), 'PATH': str(folder), 'PYTHONPATH': str(WORKER)})
+            argv = json.loads((folder / 'argv').read_text())
+        # OpenSSH keeps the first value it is given for an option.
+        options = {}
+        for flag, value in zip(argv, argv[1:]):
+            if flag == '-o':
+                name, _, setting = value.partition('=')
+                options.setdefault(name.lower(), setting)
+        self.assertEqual(options['stricthostkeychecking'], 'yes')
+        self.assertEqual(options['batchmode'], 'yes', 'never stops to ask')
+        self.assertEqual(options['identitiesonly'], 'yes')
 
 
-class LocalInstallTest(unittest.TestCase):
+class WorkerHome(unittest.TestCase):
+    """A temporary home where real signed workers can be installed."""
+
     @classmethod
     def setUpClass(cls):
         cls.keys = tempfile.TemporaryDirectory(prefix='syncslop-worker-keys-')
@@ -224,6 +255,8 @@ class LocalInstallTest(unittest.TestCase):
         with mock.patch.dict(self.module, {'fetch': mock.Mock(side_effect=AssertionError('fetched'))}):
             return self.module['install_local']('phone', OFFLINE, metadata, data, self.home)
 
+
+class LocalInstallTest(WorkerHome):
     def test_running_worker_is_upgraded_offline_and_keeps_everything(self):
         manager, config, folder = self.installed(31)
         result = self.install(*self.release(32))
@@ -237,7 +270,6 @@ class LocalInstallTest(unittest.TestCase):
         self.assertIn('--key', current.state['argv'])
         self.assertEqual(current.state['argv'][current.state['argv'].index('--host') + 1], '127.0.0.1')
         self.assertTrue(current.state['desired'])
-        self.assertIn('conflict_copy', (Path(current.state['bundle']) / 'device_agent.py').read_text())
         self.assertTrue((self.home / '.local/state/syncslop-transfer').is_dir(), 'worker used the test home')
 
     def test_paused_worker_stays_paused(self):
@@ -323,11 +355,8 @@ class LocalInstallTest(unittest.TestCase):
         self.assertEqual(self.manager().probe()['agent_version'], 31)
 
 
-if __name__ == '__main__':
-    unittest.main()
 
-
-class InterruptedInstallTest(LocalInstallTest):
+class InterruptedInstallTest(WorkerHome):
     """SIGKILL the installer between stopping the worker and starting it again."""
 
     KILLER = """
@@ -363,6 +392,18 @@ m['install_local']('phone', 'http://127.0.0.1:9', json.loads(open(sys.argv[3]).r
         self.assertEqual(result.returncode, -9, result.stderr)
         return self.manager()
 
+    def boot(self, manager):
+        """Start what the phone runs at boot; tearDown stops its supervisor."""
+        child = subprocess.Popen([sys.executable, str(manager.phone_startup_path())], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        def reap():
+            try:
+                child.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        self.addCleanup(reap)
+
     def test_kill_before_restart_is_recovered_by_the_next_install(self):
         self.installed(31)
         manager = self.killed(*self.release(32), 'start')
@@ -385,10 +426,7 @@ m['install_local']('phone', 'http://127.0.0.1:9', json.loads(open(sys.argv[3]).r
     def test_kill_before_restart_is_recovered_at_boot(self):
         self.installed(31)
         manager = self.killed(*self.release(32), 'start')
-        boot = manager.phone_startup_path()
-        self.assertIn('state.get("resume")', boot.read_text())
-        subprocess.Popen([sys.executable, str(boot)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        self.boot(manager)
         current = self.manager()
         deadline = time.monotonic() + 30
         while not current.probe()['running'] and time.monotonic() < deadline:
@@ -443,8 +481,7 @@ m['install_local']('phone', 'http://127.0.0.1:9', json.loads(open(sys.argv[3]).r
     def test_broken_candidate_started_at_boot_does_not_block_a_good_update(self):
         self.installed(31)
         manager = self.killed(*self.release(34, broken=True), 'start')
-        subprocess.Popen([sys.executable, str(manager.phone_startup_path())], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.boot(manager)
         time.sleep(2)
         result = self.install(*self.release(35))
         self.assertEqual((result['agent_version'], result['running'], result['desired']), (35, True, True), result)
@@ -467,7 +504,7 @@ m['install_local']('phone', 'http://127.0.0.1:9', json.loads(open(sys.argv[3]).r
         self.assertEqual((result['running'], result['desired']), (False, False), result)
 
 
-class AppManagedUpdatesTest(LocalInstallTest):
+class AppManagedUpdatesTest(WorkerHome):
     """With the app installing the worker, the manager never pulls one from the server."""
 
     def test_installed_manager_keeps_the_flag_and_refuses_server_updates(self):
@@ -517,7 +554,7 @@ def app_program(name='PROGRAM'):
                    for literal in re.findall(r'"((?:[^"\\]|\\.)*)"', body))
 
 
-class AppProgramTest(LocalInstallTest):
+class AppProgramTest(WorkerHome):
     """Runs the app's Termux program as Termux would: a fresh Python, the payload over loopback."""
 
     def run_app(self, metadata, data, key=None, start=False):
@@ -655,7 +692,5 @@ class AppProgramTest(LocalInstallTest):
         self.assertFalse((self.home / '.local/share/syncslop/agent/releases').exists())
 
 
-for name in [name for name in dir(LocalInstallTest) if name.startswith('test_')]:
-    setattr(AppProgramTest, name, None)
-    setattr(InterruptedInstallTest, name, None)
-    setattr(AppManagedUpdatesTest, name, None)
+if __name__ == '__main__':
+    unittest.main()

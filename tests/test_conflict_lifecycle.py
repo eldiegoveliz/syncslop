@@ -10,7 +10,7 @@ COLLECTION = fixture.COLLECTION
 
 class ConflictLifecycle(unittest.TestCase):
     def setUp(self):
-        self.case = fixture.BridgeConflictTest()
+        self.case = fixture.ConflictFixture()
         self.case.scenario = {f'item-{i}': ('shared', 'left', 'right') for i in range(14)}
         self.case.setUp()
         self.addCleanup(self.case.tearDown)

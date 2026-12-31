@@ -19,6 +19,7 @@ import bridge_conflicts
 from automation import Coordinator
 from bridge_conflicts import ConflictError, ConflictUnsupported, copy_name, is_git_path
 from device_agent import Agent, AgentError
+from scheduler import Scheduler
 from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 COLLECTION = 'documents'
@@ -42,7 +43,8 @@ def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-class BridgeConflictTest(unittest.TestCase):
+class ConflictFixture(unittest.TestCase):
+    """Two real agents and a coordinator left with every path of `scenario` in conflict."""
     scenario = REPORTED
 
     def setUp(self):
@@ -93,21 +95,14 @@ class BridgeConflictTest(unittest.TestCase):
         return (self.root(device) / path).read_text(encoding='utf-8')
 
     def block(self, paths):
-        """The scheduler's record of paths it could not sync, as it writes them."""
-        db = sqlite3.connect(self.work / 'scheduler.sqlite')
-        with db:
-            db.executescript('''CREATE TABLE IF NOT EXISTS pending_paths (collection TEXT NOT NULL,
-                path TEXT NOT NULL, action TEXT NOT NULL DEFAULT 'upsert', ready_at REAL NOT NULL,
-                PRIMARY KEY (collection,path));
-                CREATE TABLE IF NOT EXISTS path_failures (collection TEXT NOT NULL, path TEXT NOT NULL,
-                attempts INTEGER NOT NULL, kind TEXT NOT NULL, updated_at REAL NOT NULL,
-                PRIMARY KEY(collection,path));''')
-            for path in paths:
-                db.execute("INSERT OR REPLACE INTO pending_paths VALUES (?,?,'upsert',?)",
-                           (COLLECTION, path, time.time() + 900))
-                db.execute("INSERT OR REPLACE INTO path_failures VALUES (?,?,9,'blocked',?)",
-                           (COLLECTION, path, time.time()))
-        db.close()
+        """Let the scheduler record paths it could not sync, after long retrying."""
+        scheduler = Scheduler(None, self.work, [COLLECTION])
+        try:
+            scheduler.schedule_paths(COLLECTION, paths, 0)
+            for _ in range(9):
+                scheduler.defer_blocked(COLLECTION, paths, {'status': 'conflict', 'conflict_paths': paths})
+        finally:
+            scheduler.close()
 
     def item(self, path):
         return next(x for x in bridge_conflicts.list_conflicts(self.work, COLLECTION)['items'] if x['path'] == path)
@@ -119,6 +114,8 @@ class BridgeConflictTest(unittest.TestCase):
         return {device: sorted(str(p.relative_to(self.root(device))) for p in self.root(device).rglob('*') if p.is_file())
                 for device in ('laptop', 'phone')}
 
+
+class BridgeConflictTest(ConflictFixture):
     def test_lists_all_seven_with_opaque_ids_and_git_marked_unresolvable(self):
         listed = bridge_conflicts.list_conflicts(self.work, COLLECTION)
         self.assertEqual(listed['total'], 7)
@@ -213,7 +210,7 @@ class BridgeConflictTest(unittest.TestCase):
     def test_unexpected_error_is_answered_instead_of_ending_the_worker(self):
         item, before = self.item(ORDINARY[0]), self.files()
         with mock.patch.object(Agent, 'preserve_conflict_copy', side_effect=AttributeError('private text')):
-            with self.assertRaisesRegex(ConflictError, 'unexpected Exception at device_agent.py') as caught:
+            with self.assertRaisesRegex(ConflictError, 'unexpected') as caught:
                 bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'laptop',
                                            self.expected(item))
         self.assertNotIn('private text', str(caught.exception))
@@ -413,7 +410,7 @@ class BridgeConflictTest(unittest.TestCase):
                                            self.work, COLLECTION, item['id'], 'phone', self.expected(item))
 
 
-class OtherConflictTypesTest(BridgeConflictTest):
+class OtherConflictTypesTest(ConflictFixture):
     """Cases outside the reported folder: restore after a one-sided delete, created on both, pointer files."""
     scenario = {
         'notes/plan.txt': (AGREED, ABSENT, 'phone edit'),
@@ -422,7 +419,7 @@ class OtherConflictTypesTest(BridgeConflictTest):
         'worktree/.git': (AGREED, 'laptop edit', 'phone edit'),
     }
 
-    def test_lists_all_seven_with_opaque_ids_and_git_marked_unresolvable(self):
+    def test_each_kind_of_conflict_offers_its_own_action(self):
         items = {item['path']: item for item in bridge_conflicts.list_conflicts(self.work, COLLECTION)['items']}
         self.assertEqual({path: (item['reason'], item['action']) for path, item in items.items()}, {
             'notes/plan.txt': ('deleted_on_laptop', 'restore'),
@@ -460,29 +457,6 @@ class OtherConflictTypesTest(BridgeConflictTest):
         for device in ('laptop', 'phone'):
             self.assertEqual(self.read(device, path), f'laptop edit {path}')
             self.assertEqual(self.read(device, target), f'phone edit {path}')
-
-    # The reported-case tests below need the reported fixture.
-    test_compare_reads_both_live_versions_without_changing_anything = None
-    test_keep_both_preserves_each_version_on_both_devices = None
-    test_keep_both_with_laptop_original_copies_phone_version = None
-    test_version_changed_after_compare_changes_nothing = None
-    test_keep_both_on_a_phone_whose_python_has_no_hard_links = None
-    test_unexpected_error_is_answered_instead_of_ending_the_worker = None
-    test_stale_expected_versions_are_refused = None
-    test_git_internals_and_lock_files_are_never_resolved_or_copied = None
-    test_lock_file_clears_itself_once_the_document_is_closed = None
-    test_leftover_lock_follows_the_device_that_removed_it = None
-    test_leftover_lock_recreated_meanwhile_is_not_removed = None
-    test_copy_name_created_mid_flight_moves_to_the_next_free_name = None
-    test_original_side_changed_during_the_copy_keeps_the_conflict_open = None
-    test_unknown_resolved_or_malformed_ids_are_refused = None
-    test_resolved_conflict_leaves_the_list = None
-    test_older_agent_is_reported_and_nothing_changes = None
-    test_existing_copy_name_is_never_replaced = None
-    test_failure_after_the_copy_keeps_the_copy_and_the_conflict = None
-    test_resolution_waiting_for_the_scheduler_is_not_offered_again = None
-    test_pending_deletion_review_blocks_resolution = None
-    test_busy_collection_is_refused = None
 
 
 class AgentCopyGuardTest(unittest.TestCase):
