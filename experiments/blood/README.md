@@ -2,19 +2,42 @@
 
 Can a [Blood](https://github.com/anomalyco/blood) program compare two device manifests and a
 baseline exactly as Syncslop does, and is it faster? This folder answers that with synthetic data.
-Nothing here is used by the app, its releases or its services. There is no Blood code yet.
+Nothing here is used by the app, its releases or its services.
 
-## Status: blocked on the VAIO (2027-01-01)
+## Result on the VAIO (2027-01-01)
 
-Blood 0.0.30 does not start there, so nothing was compiled, compared or timed. The official Linux
-x86_64 archive matched its published SHA-256 (`634709a5…cf1ab`), but both `blood` and `blood-dev` are
-marked as needing `x86-64-v3`. The VAIO's i5-3317U has no AVX2, BMI2 or FMA and stops at `x86-64-v2`:
+`compare.blood` gave the same answer as Syncslop v0.4.6.23 in all 20,063 cases (seed 20270101). Median
+time for the whole process with the input cached, and the peak memory:
 
-    blood: CPU ISA level is lower than required      (exit 127, with and without BLOOD_CPU=generic)
+| Paths | `production` | `memory` | Blood | Rounds |
+| --- | --- | --- | --- | --- |
+| 1,000 | 0.603 s, 29 MiB | 0.182 s, 18 MiB | 0.007 s, 3 MiB | 9 |
+| 10,000 | 3.97 s, 65 MiB | 0.726 s, 37 MiB | 0.059 s, 8 MiB | 9 |
+| 50,000 | 19.6 s, 239 MiB | 3.19 s, 123 MiB | 0.329 s, 34 MiB | 5 |
+| 200,000 | 79.2 s, 885 MiB | 12.7 s, 442 MiB | 1.47 s, 137 MiB | 3 |
 
-`BLOOD_CPU=generic` changes the programs Blood builds, not the compiler. To go on, either build
-`compare` on a newer computer with `BLOOD_CPU=generic` and only run it on the VAIO, or wait for a
-compiler release that runs on v2. Both change the approved plan, so that is Diego's decision.
+`production` and `memory` are the two Python times described below. The large sizes have fewer rounds
+than the nine first planned, because the rounds differed little. These are not app sync times.
+
+`scan.blood` is a read-only folder scanner. It matched `cloud.scan_tree` on 12 generated folders and did
+not change them. It leaves the check for names that differ only in case to its caller. Blood is not
+always faster here: Python's OpenSSL hashes large files faster.
+
+| Folder, cached | Python | Blood |
+| --- | --- | --- |
+| 3,890 entries, 6.5 MB | 1.151 s | 0.174 s |
+| 3,890 entries, 200 MB | 2.455 s | 2.111 s |
+| Four files of 64 MiB | 1.992 s | 2.655 s |
+
+## Build
+
+Blood 0.0.30 needs an `x86-64-v3` CPU and the VAIO stops at `x86-64-v2`, so there the unmodified official
+compiler runs under `qemu-x86_64 -cpu max`. The programs it builds with `BLOOD_CPU=generic` run natively,
+and every time above is native. `toolchain.json` has the exact versions and checksums.
+
+    BLOOD=COMPILER BLOOD_CC=CLANG ./build.sh        writes build/compare and build/scan
+
+`COMPILER` is `blood`, or on an older CPU a script that runs `qemu-x86_64 -cpu max /path/to/blood "$@"`.
 
 ## Small check, any machine
 
@@ -36,6 +59,16 @@ It refuses to start on another machine, on battery, without `BLOOD_CPU=generic`,
 toolchain record, or if `cloud.py` or `automation.py` differ from the reviewed v0.4.6.23 files. There
 is no override and no fallback machine: if it refuses, stop and report. It runs every named case,
 20,000 random cases, and then 1,000 to 200,000 paths for nine rounds.
+
+`batches.py` does the same work in steps that can be interrupted, and made the results above. Finished
+steps are skipped when the same command runs again:
+
+    python3 -B experiments/blood/batches.py parity --out DIR --candidate PROGRAM --toolchain FILE
+    python3 -B experiments/blood/batches.py timing --out DIR --candidate PROGRAM --toolchain FILE --size 50000 --rounds 5
+
+The scanner has its own check, which makes its folders under `DIR`:
+
+    python3 -B experiments/blood/scan_check.py --candidate "$PWD/experiments/blood/build/scan" --out DIR
 
 `toolchain.json` needs `version`, `source` (exact release file), `sha256`, `verified_by` (how the
 checksum or signature was checked) and `build_command`, which must set `BLOOD_CPU=generic`. That

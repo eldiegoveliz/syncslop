@@ -1,0 +1,104 @@
+/// Lists a folder as `cloud.scan_tree` does, for synthetic data only. It opens files read-only and
+/// never follows links. Output: `syncslop-scan 1`, sorted `F`/`D` lines as in README.md, then
+/// `ignored LINKS SPECIALS MOUNTS` and `end`. The caller still checks for names that differ only in case.
+namespace compare.scan
+
+/// The folder changed or cannot be represented.
+pub struct Refused { pub reason: str, pub path: str }
+
+struct Found { hex: str, line: str }
+
+@derive(Copy)
+struct Totals { links: u64 = 0, specials: u64 = 0, mounts: u64 = 0 }
+
+priv fn push_hex(mut out: str, bytes: [u8]) {
+    let digits: str = "0123456789abcdef"
+    for b in bytes {
+        out.push_byte(digits.byte((b / 16).to_u64()) & 127)
+        out.push_byte(digits.byte((b % 16).to_u64()) & 127)
+    }
+}
+
+priv fn unchanged(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.dev == b.dev && a.inode == b.inode && a.len == b.len && a.modified.ns == b.modified.ns && a.changed.ns == b.changed.ns
+}
+
+/// Hashes one file through `chunk`, which is reused, and refuses a file that changed meanwhile.
+priv fn hash(path: str, before: std.sys.Stat, mut chunk: std.bytes.Bytes) -> [u8; 32] needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let hasher: std.crypto.Sha256 = std.crypto.Sha256.new()
+    while true {
+        chunk.clear()
+        if std.sys.Fs.read_some(fd, mut chunk)? == 0 { break }
+        hasher.update(chunk)
+    }
+    if !unchanged(before, std.sys.Fs.lstat(path)?) { fail Refused { reason: "changed while hashing", path: path.clone() } }
+    hasher.finish()
+}
+
+priv fn walk(root: str, relative: str, device: u64, mut found: Vec<Found>, mut totals: Totals, mut chunk: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let folder: str = if relative.is_empty() { root.clone() } else { "$root/$relative" }
+    let listing: std.os.DirListing = std.sys.Fs.list_lossless(folder)?
+    if !listing.invalid.is_empty() { fail Refused { reason: "name is not UTF-8", path: folder.clone() } }
+    for entry in listing.entries {
+        let name: str = if relative.is_empty() { entry.name.clone() } else { "$relative/${entry.name}" }
+        let path: str = "$root/$name"
+        let stat: std.sys.Stat = std.sys.Fs.lstat(path)?
+        let hex: str = ""
+        push_hex(mut hex, name)
+        if stat.kind == .Symlink {
+            totals.links += 1
+        } else if stat.kind == .Dir {
+            if stat.dev != device {
+                totals.mounts += 1
+                continue
+            }
+            let line: str = "D ${stat.modified.ns} $hex\n"
+            found.push(Found { hex, line })
+            walk(root, name, device, mut found, mut totals, mut chunk)?
+        } else if stat.kind == .File {
+            let digest: [u8; 32] = hash(path, stat, mut chunk)?
+            let sha: str = ""
+            push_hex(mut sha, digest)
+            let line: str = "F ${stat.len} ${stat.modified.ns} $sha $hex\n"
+            found.push(Found { hex, line })
+        } else {
+            totals.specials += 1
+        }
+    }
+}
+
+pub fn listing(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let top: std.sys.Stat = std.sys.Fs.lstat(root)?
+    if top.kind != .Dir { fail Refused { reason: "not a folder", path: root.clone() } }
+    let found: Vec<Found> = []
+    let totals: Totals = Totals {}
+    let chunk: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1048576)
+    walk(root, "", top.dev, mut found, mut totals, mut chunk)?
+    found.sort_unstable_by() { a, b => std.bytes.cmp(a.hex, b.hex) }
+    let out: str = "syncslop-scan 1\n"
+    for item in found { out.push(item.line) }
+    out.push("ignored ${totals.links} ${totals.specials} ${totals.mounts}\nend\n")
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let words: Vec<str> = std.os.args()
+    if words.len() != 1 {
+        std.sys.Stdio.eprintln("usage: scan FOLDER")
+        return 2
+    }
+    let text: str = listing(words[0]) catch {
+        Refused { reason, path } => {
+            std.sys.Stdio.eprintln("refused: $reason: $path")
+            return 1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot read: $path")
+            return 1
+        },
+    }
+    std.sys.Stdio.write_out(text)?
+    0
+}
