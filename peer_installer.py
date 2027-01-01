@@ -1410,9 +1410,7 @@ def android_overview(value):
     if any(peer.get('unshared_collections') for peer in peers.values()):
         return status('Match your folders', 'Open Folders to see what needs to be added on the other device.')
     if not folders:
-        if all(row['state'] == 'Saved' for row in device_rows):
-            return status('Saved devices', 'Choose the folders you want to share.')
-        return status('Connected', 'Choose the folders you want to share.')
+        return status('Saved devices', 'Choose the folders you want to share.')
     return status('No sync changes waiting', '', 'ready')
 
 

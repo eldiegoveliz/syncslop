@@ -542,6 +542,8 @@ public class MainActivity extends Activity {
  }
 
  void repairTermux(){
+  PeerTermuxAccess.cancelStatus(preferences);
+  if(peerBusy()){message(getString(R.string.syncslop_finishing_check));return;}
   preferences.edit().putBoolean("peer_access_recheck",true).apply();installPeer();
  }
 
@@ -565,7 +567,7 @@ public class MainActivity extends Activity {
  }
 
  boolean peerBusy(){
-  return !dispatchingAction.isEmpty()||preferences.getLong("peer_elapsed_until",0)>SystemClock.elapsedRealtime();
+  return !dispatchingAction.isEmpty()||PeerTermuxAccess.busy(preferences);
  }
 
  String activePeerAction(){
@@ -617,6 +619,7 @@ public class MainActivity extends Activity {
    catch(Exception error){
     if("status".equals(action))preferences.edit().putBoolean("peer_overview_failed",true).apply();
     else{
+     if("start".equals(action))preferences.edit().putBoolean("peer_overview_failed",true).apply();
      failure="Could not complete this step. Open Termux once, return to Syncslop, then try again.";
      preferences.edit().putString("peer_status",failure).putBoolean("peer_install_pending",false).apply();
     }
@@ -828,7 +831,7 @@ public class MainActivity extends Activity {
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;
     peerAction(preferences.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");
-   }else if(PeerScreen.isStatusPage(screen)&&!preferences.getBoolean("peer_overview_failed",false))checkPeerStatus(false);
+   }else if(PeerScreen.isStatusPage(screen))checkPeerStatus(false);
   }
  }
 

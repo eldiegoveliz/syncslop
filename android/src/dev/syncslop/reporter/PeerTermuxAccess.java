@@ -61,9 +61,19 @@ final class PeerTermuxAccess {
    +"echo 'Dpkg::Options:: \"--force-confold\";' >\"$cfg\" || exit 1; "
    +"APT_CONFIG=\"$cfg\" DEBIAN_FRONTEND=noninteractive timeout -k 15 600 "+BIN+"pkg install -y python openssl-tool </dev/null || exit $?; ready";
 
+ private static long duration(String action){
+  if("prepare".equals(action)||"prerequisites".equals(action))return 660000;
+  return "status".equals(action)?30000:120000;
+ }
+ static boolean busy(SharedPreferences prefs){
+  String action=prefs.getString("peer_active_action","");
+  long remaining=prefs.getLong("peer_elapsed_until",0)-android.os.SystemClock.elapsedRealtime();
+  // Uptime resets on reboot, including when Android suppresses BOOT_COMPLETED.
+  return !action.isEmpty()&&remaining>0&&remaining<=duration(action);
+ }
  static synchronized void expire(SharedPreferences prefs){
   String action=prefs.getString("peer_active_action","");
-  if(action.isEmpty()||prefs.getLong("peer_elapsed_until",0)>android.os.SystemClock.elapsedRealtime())return;
+  if(action.isEmpty()||busy(prefs))return;
   SharedPreferences.Editor edit=prefs.edit().remove("peer_active_action").remove("peer_attempt").remove("peer_elapsed_until");
   if(action.equals("prepare")||action.equals("bootstrap")||action.equals("prerequisites"))
    edit.putBoolean("peer_install_pending",false).putString("peer_status","Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.");
@@ -84,7 +94,7 @@ final class PeerTermuxAccess {
   if(!supported(context.getPackageManager().getPackageInfo("com.termux",0).versionName))throw new IOException("Install Termux 0.109 or newer");
   SharedPreferences prefs=ReportService.prefs(context);
   expire(prefs);
-  if(android.os.SystemClock.elapsedRealtime()<prefs.getLong("peer_elapsed_until",0))return;
+  if(busy(prefs))return;
   JSONObject request=new JSONObject();request.put("action",action);
   if(action.equals("native"))request.put("operation",operation).put("request_id",requestId).put("args",args);
   String metadata=prefs.getString("peer_metadata_url","").trim(),data=prefs.getString("peer_data_root","").trim();
@@ -128,7 +138,7 @@ final class PeerTermuxAccess {
   command.putExtra("com.termux.RUN_COMMAND_BACKGROUND",true);
   command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT",result);
   SharedPreferences.Editor pending=prefs.edit()
-      .putLong("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+(packages?660000:action.equals("status")?30000:120000))
+      .putLong("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+duration(action))
       .putString("peer_active_action",action).putString("peer_attempt",attempt);
   if(!action.equals("status")&&!action.equals("native"))pending.putString("peer_status",action.equals("prepare")?"Preparing standalone sync…":"Sync "+action+" requested");
   ServerSocket listener=null;

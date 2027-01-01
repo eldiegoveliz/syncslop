@@ -33,7 +33,8 @@ public class PeerTermuxResult extends BroadcastReceiver {
   }
   try{
    if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){
-    if(overview||"start".equals(requested)){prefs.edit().putBoolean("peer_overview_failed",true).apply();return;}
+    if(overview||"start".equals(requested))prefs.edit().putBoolean("peer_overview_failed",true).apply();
+    if(overview)return;
     if(("prepare".equals(requested)||"prerequisites".equals(requested))&&value.getInt("err",-1)==-1){
      int code=value.getInt("exitCode",-1);
      prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",
@@ -50,7 +51,8 @@ public class PeerTermuxResult extends BroadcastReceiver {
    JSONObject report=new JSONObject(stdout);
    String error=report.optString("peer_error","");
    if(!error.isEmpty()){
-    if(overview||"start".equals(requested)){prefs.edit().putBoolean("peer_overview_failed",true).apply();return;}
+    if(overview||"start".equals(requested))prefs.edit().putBoolean("peer_overview_failed",true).apply();
+    if(overview)return;
 
     if(!error.matches("[A-Za-z]{1,50}"))error="Exception";
     String reason=report.optString("peer_reason","setup"),message="Sync setup could not finish.";
@@ -93,7 +95,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
     if(result.optJSONObject("activity")!=null)safe.put("activity",result.getJSONObject("activity"));
     if(result.has("folders"))safe.put("folders",result.getJSONArray("folders")).put("folder_count",result.getInt("folder_count"));
     if(result.has("devices"))safe.put("devices",result.getJSONArray("devices")).put("device_count",result.getInt("device_count"));
-    prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false)
+    prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false).remove("peer_access_recheck")
         .putLong("peer_overview_at",System.currentTimeMillis()).apply();
     return;
    }
@@ -117,7 +119,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
    }
    if("bundle_update".equals(action)&&!result.optBoolean("accepted"))prefs.edit().remove("peer_update_request").apply();
    if("bootstrap".equals(report.optString("action"))){
-    prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).apply();
+    prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).remove("peer_overview_failed").apply();
     // Existing reporter settings/services and worker state are independent.
     prefs.edit().putString("peer_status","Phone ready. Return to Syncslop to continue setup.").apply();return;
    }
@@ -128,6 +130,8 @@ public class PeerTermuxResult extends BroadcastReceiver {
    SharedPreferences.Editor edit=prefs.edit().putString("peer_status",status);
    if("stop".equals(action)||"start".equals(action))edit.remove("peer_overview").remove("peer_overview_at").remove("peer_overview_failed");
    edit.apply();
-  }catch(Exception error){if(overview||"start".equals(requested)){prefs.edit().putBoolean("peer_overview_failed",true).apply();return;}prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status","Sync setup could not finish ("+error.getClass().getSimpleName()+"). Return to Syncslop and try Allow and set up again.").apply();}
+  }catch(Exception error){if(overview||"start".equals(requested))prefs.edit().putBoolean("peer_overview_failed",true).apply();
+    if(overview)return;
+    prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status","Sync setup could not finish ("+error.getClass().getSimpleName()+"). Return to Syncslop and try Allow and set up again.").apply();}
  }
 }

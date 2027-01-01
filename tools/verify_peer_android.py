@@ -103,6 +103,15 @@ public final class VerifyPeerTermux {
    }
    legacy(c);
   }else{
+   PeerTermuxAccess.send(c,"start");
+   c.values.put("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+86400000);
+   require(!PeerTermuxAccess.busy(ReportService.prefs(c)),"previous boot cannot block recovery");
+   PeerTermuxAccess.send(c,"start");
+   Intent deniedStart=((PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
+   Bundle deniedResult=new Bundle();deniedResult.putInt("err",1);
+   new PeerTermuxResult().onReceive(c,deniedStart.putExtra("result",deniedResult));
+   require(Boolean.TRUE.equals(c.values.get("peer_overview_failed"))&&Boolean.TRUE.equals(c.values.get("peer_access_recheck"))
+    &&c.values.get("peer_status").toString().contains("Repair Termux access"),"failed start retains access guidance");
    PeerTermuxAccess.send(c,"status");
    Intent missing=((PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
    PeerTermuxAccess.cancelStatus(ReportService.prefs(c));
@@ -419,9 +428,9 @@ def verify(args, root):
         assert stored.read_bytes() == data
         overview = execute('status')['peer_result']
         assert overview['title'] == 'Connect another device', overview
-        for old_peer, expected in [({}, 'Saved'), ({'received': 1}, 'Paired')]:
+        for old_peer, expected in [({}, 'Saved'), ({'received': 1}, 'Paired'), ({'confirmed': True}, 'Paired')]:
             old_overview = installer.android_overview({'running': True, 'peers': {'desktop': old_peer}})
-            assert old_overview['devices'][0]['state'] == expected and old_overview['title'] != 'Waiting for a device'
+            assert old_overview['devices'][0]['state'] == expected and old_overview['title'] == 'Saved devices'
         for peer in ({'confirmed': False}, {'confirmed': True, 'error': 'offline'}):
             waiting = installer.android_overview({'running': True, 'peers': {'desktop': peer}})
             assert waiting['title'] == 'Waiting for a device' and waiting['devices'][0]['state'] != 'Paired'

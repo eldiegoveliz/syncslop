@@ -1150,7 +1150,8 @@ final class PeerScreen {
 
     private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known, JSONObject existing) {
         boolean recover = installed && (prefs.getBoolean("peer_overview_failed", false) || !activity.canCheckPeerStatus());
-        String signature = stored + "|" + recover + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing
+        boolean repair = prefs.getBoolean("peer_access_recheck", false);
+        String signature = stored + "|" + recover + repair + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing
                 + activity.nativeControls().pending() + prefs.getString("clipboard_status", "") + workerSignature();
         if (signature.equals(renderedData)) return;
         renderedData = signature;
@@ -1282,7 +1283,8 @@ final class PeerScreen {
                         "", () -> activity.showPeerScreen("choice"));
             }
         } else if (recover) {
-            primary = actionRow(activity, R.string.recover_engine, "", activity::recoverEngine);
+            primary = repair ? actionRow(activity, R.string.repair_termux, "", activity::repairTermux)
+                    : actionRow(activity, R.string.recover_engine, "", activity::recoverEngine);
         } else if (storage || stopped) {
             primary = actionRow(activity, storage ? R.string.retry_storage : R.string.start_sync, "",
                     () -> controls.run("retry", new JSONObject()));
@@ -1352,7 +1354,8 @@ final class PeerScreen {
                 tone = "attention";
             } else if (failed) {
                 status = activity.getString(R.string.status_unavailable);
-                explanation = activity.getString(R.string.resume_termux);
+                int button = prefs.getBoolean("peer_access_recheck", false) ? R.string.repair_termux : R.string.recover_engine;
+                explanation = activity.getString(R.string.recover_hint, activity.getString(button));
                 tone = "attention";
             } else if (stale) {
                 status = activity.getString(R.string.waiting_fresh_check);

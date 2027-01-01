@@ -540,7 +540,7 @@
     <string name="setupguide_copy_open">Copiar comando y abrir Termux</string>
     <string name="setupguide_open_first">Abre Termux desde la lista de apps, espera a que aparezca la línea de comandos y vuelve aquí.</string>
     <string name="setupguide_picker_help">Abre Termux una vez y vuelve a intentar la instalación. Si falta el selector de carpetas, habilita la app Archivos de Android en Configuración.</string>
-    <string name="setupguide_package_help">Esto termina de configurar todos los paquetes pendientes de Termux y conserva la configuración local. En Termux, pega este comando y presiona Intro:\n\n%1$s\n\nEspera a que vuelva la línea de comandos, regresa aquí y toca Permitir y configurar otra vez. Si no puedes acceder al repositorio, ejecuta termux-change-repo en Termux, elige otro servidor principal y repite el comando.\n\nInstala Termux y Termux:Boot opcional desde la misma fuente. Conserva los datos de Termux al reparar la instalación.</string>
+    <string name="setupguide_package_help">Esto termina de configurar todos los paquetes pendientes de Termux y conserva la configuración local. En Termux, pega este comando y presiona Intro:\n\n%1$s\n\nSi dpkg está bloqueado, espera a que terminen las otras instalaciones. Si se trabó una configuración anterior, cierra esa sesión de Termux y vuelve a intentarlo. Espera a que vuelva la línea de comandos, regresa aquí y toca Permitir y configurar otra vez. Si no puedes acceder al repositorio, ejecuta termux-change-repo en Termux, elige otro servidor principal y repite el comando.\n\nInstala Termux y Termux:Boot opcional desde la misma fuente. Conserva los datos de Termux al reparar la instalación.</string>
     <string name="pairflow_title">Conectar un dispositivo</string>
     <string name="pairflow_have_invitation">Pegar una invitación</string>
     <string name="pairflow_create">Crear una invitación</string>
@@ -783,4 +783,5 @@
     <string name="saved_peer">Guardado</string>
     <string name="setup_locked">La configuración de Termux está en curso. Espera a que termine antes de volver a intentarlo.</string>
     <string name="setup_interrupted">Se interrumpió la instalación. Usa la ayuda de configuración para terminar de configurar los paquetes de Termux y vuelve a intentarlo.</string>
+    <string name="recover_hint">Toca “%1$s” para continuar o desliza hacia abajo para volver a comprobar.</string>
 </resources>
