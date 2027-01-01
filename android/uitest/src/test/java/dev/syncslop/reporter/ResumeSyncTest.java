@@ -85,14 +85,16 @@ public class ResumeSyncTest {
         return intent;
     }
 
-    private void finish(String output) {
-        prefs.edit().putString("peer_active_action", "start").putString("peer_attempt", "fixture")
+    private void finish(String output) { finish("start", output); }
+
+    private void finish(String action, String output) {
+        prefs.edit().putString("peer_active_action", action).putString("peer_attempt", "fixture")
                 .putLong("peer_elapsed_until", SystemClock.elapsedRealtime() + 60000).commit();
         Bundle value = new Bundle();
         value.putInt("exitCode", 0);
         value.putInt("err", -1);
         value.putString("stdout", output);
-        new PeerTermuxResult().onReceive(app, new Intent(app, PeerTermuxResult.class).putExtra("peer_action", "start")
+        new PeerTermuxResult().onReceive(app, new Intent(app, PeerTermuxResult.class).putExtra("peer_action", action)
                 .putExtra("peer_attempt", "fixture").putExtra("result", value));
     }
 
@@ -127,6 +129,12 @@ public class ResumeSyncTest {
         assertNull("nothing to keep", command());
         Robolectric.buildActivity(MainActivity.class).setup();
         assertNull("the app itself shows it now", notice());
+    }
+
+    @Test public void firstSetupKeepsTermuxActiveToo() {
+        finish("bootstrap", "{\"action\":\"bootstrap\",\"peer_result\":{\"running\":true}}");
+        assertTrue(prefs.getBoolean("peer_enabled", false));
+        assertEquals(PeerTermuxAccess.KEEPER, command().getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS")[2]);
     }
 
     @Test public void aPhoneWithoutDirectSyncIsNotToldThatSyncIsOff() {

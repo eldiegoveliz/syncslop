@@ -129,7 +129,8 @@ public class PeerTermuxResult extends BroadcastReceiver {
    if("bootstrap".equals(report.optString("action"))){
     prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).remove("peer_overview_failed").remove("peer_start_error").apply();
     // Existing reporter settings/services and worker state are independent.
-    prefs.edit().putString("peer_status","Phone ready. Return to Syncslop to continue setup.").apply();return;
+    prefs.edit().putString("peer_status","Phone ready. Return to Syncslop to continue setup.").apply();
+    PeerTermuxAccess.keep(context);return;
    }
    String status="Peer operation finished";
    if(result.has("running"))status=result.optBoolean("running")?"Standalone peer running":"Standalone peer stopped";
