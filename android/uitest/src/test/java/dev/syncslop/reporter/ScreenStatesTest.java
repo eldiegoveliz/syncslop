@@ -1,7 +1,9 @@
 package dev.syncslop.reporter;
 
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
 import android.view.ViewGroup;
@@ -38,6 +40,12 @@ public class ScreenStatesTest {
         prefs = ReportService.prefs(RuntimeEnvironment.getApplication());
         prefs.edit().clear().commit();
         DockRenderTest.OUT.mkdirs();
+        // An engine snapshot is only trusted while Termux is installed and allowed.
+        PackageInfo termux = new PackageInfo();
+        termux.packageName = "com.termux";
+        termux.versionName = "0.118.3";
+        shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).installPackage(termux);
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(WorkerTermuxInstall.PERMISSION);
     }
 
     /** Standalone engine snapshot: five folders (Music needs you), one laptop, three recent files. */
@@ -65,6 +73,8 @@ public class ScreenStatesTest {
     private MainActivity engine(String overview, String theme) {
         prefs.edit().putBoolean("peer_enabled", true).putString("peer_overview", overview)
                 .putLong("peer_overview_at", System.currentTimeMillis())
+                // The launch check is still in flight: this test APK has no peer assets, so a real one would fail.
+                .putString("peer_active_action", "status").putLong("peer_elapsed_until", SystemClock.elapsedRealtime() + 29000)
                 .putString(AppAppearance.THEME_KEY, theme).commit();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().visible().get();
         idle();
@@ -194,7 +204,7 @@ public class ScreenStatesTest {
         activity.showPeerScreen("devices");
         idle();
         List<String> text = visibleText(activity);
-        assertTrue(text.contains(upper(activity, R.string.paired)));
+        assertTrue(text.contains(upper(activity, R.string.saved_devices)));
         assertTrue(text.contains("Laptop"));
         assertTrue(text.contains(activity.getString(R.string.pending_and_applied, 2, 14)));
         assertTrue(text.contains(activity.getString(R.string.shared_clipboard)));
