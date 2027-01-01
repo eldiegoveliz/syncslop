@@ -63,6 +63,18 @@ def _endpoint(value, *, allow_loopback=False):
     return {k: value[k] for k in ('url', 'transport', 'tls_fingerprint') if k in value}
 
 
+def deliver_reply(value):
+    """Offer one saved reply: 'delivered', 'refused', or 'unreachable' when trying later can help."""
+    from peer_transport import deliver_pairing
+    try:
+        accepted = deliver_pairing(value['endpoint'], value['reply'], bytes.fromhex(value['key']), value['ticket'])
+    except OSError:
+        return 'unreachable'
+    except ValueError:
+        return 'refused'
+    return 'delivered' if accepted else 'refused'
+
+
 class SetupController:
     def __init__(self, app):
         from peer_platform import SecureRoot, make_private_directory
@@ -156,7 +168,7 @@ class SetupController:
             if previous['invite_digest'] != hashlib.sha256(encoded(invite)).hexdigest():
                 raise ValueError('This invitation ticket has conflicting contents')
             return {'reply': previous['reply'], 'peer_id': invite['device_id'],
-                'delivered': self._deliver_reply(invite, previous['reply']), '_reload': True}
+                **self._offer_reply(invite, previous['reply']), '_reload': True}
         key = bytes.fromhex(invite['key'])
         self._peer(invite, key)
         reply = {'version': 1, 'kind': 'reply', 'ticket': invite['ticket'], 'expires': invite['expires'],
@@ -171,18 +183,22 @@ class SetupController:
         # delivered means the other device accepted it. It still has to apply it;
         # the first authenticated exchange is what confirms the pairing.
         return {'reply': code, 'peer_id': invite['device_id'],
-            'delivered': self._deliver_reply(invite, code), '_reload': True}
+            **self._offer_reply(invite, code), '_reload': True}
 
-    def _deliver_reply(self, invite, reply):
+    def _offer_reply(self, invite, reply):
         """Return the reply directly when invited to; otherwise a person carries it."""
+        # A newer invitation from the same device replaces an unfinished one:
+        # its late reply would bring back the older key.
+        self.app.forget_replies(invite['device_id'])
         if invite.get('direct') is not True:
-            return False
-        from peer_transport import deliver_pairing
-        endpoint = _endpoint(invite, allow_loopback=self.config.get('allow_loopback_pairing', False))
-        try:
-            return deliver_pairing(endpoint, reply, bytes.fromhex(invite['key']), invite['ticket'])
-        except (OSError, ValueError):
-            return False
+            return {'delivered': False}
+        value = {'peer_id': invite['device_id'], 'ticket': invite['ticket'], 'expires': invite['expires'],
+            'endpoint': _endpoint(invite, allow_loopback=self.config.get('allow_loopback_pairing', False)),
+            'key': invite['key'], 'reply': reply}
+        result = deliver_reply(value)
+        if result == 'unreachable':
+            self.app.keep_reply(value)
+        return {'delivered': result == 'delivered', 'retrying': result == 'unreachable'}
 
     def accept_direct_reply(self, code):
         """Check a reply received from the network. Returns its ticket and proof."""

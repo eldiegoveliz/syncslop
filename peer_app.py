@@ -143,7 +143,9 @@ def gtk_window(url):
         from gi.repository import Gdk, Gtk, WebKit2
         Gdk.set_program_class('Syncslop')
     except (ImportError, ValueError) as error:
-        raise RuntimeError('Install Python GObject and WebKitGTK 4.1 to open Syncslop.') from error
+        raise RuntimeError('To open the Syncslop window, install Python GObject and WebKitGTK 4.1. '
+            'Ubuntu or Debian: python3-gi gir1.2-webkit2-4.1. Fedora: python3-gobject webkit2gtk4.1. '
+            'Arch: python-gobject webkit2gtk-4.1.') from error
     GLib.set_application_name('Syncslop')
     origin = urllib.parse.urlsplit(url)
     def decide(view, decision, kind):
@@ -318,6 +320,8 @@ class PeerApplication:
         self.runtime_file = self.private / 'runtime.json'
         self.error = None
         self.last_pairing = None
+        self.replies = self._saved_replies()
+        self.offering = None
         self.next_purge = 0
         self.update_lock = threading.Lock()
         self.update_drain_until = 0
@@ -740,6 +744,63 @@ class PeerApplication:
         self.journal.call('submit', ticket, 'pairing.confirm', {'code': code})
         return {'accepted': True, 'proof': proof}
 
+    def _reply_files(self):
+        from peer_platform import SecureRoot, make_private_directory
+        return SecureRoot(make_private_directory(self.private / 'pairing'))
+
+    def _saved_replies(self):
+        """Pairing replies the inviting device has not received, kept across a restart."""
+        folder, found = self._reply_files(), {}
+        for path in (self.private / 'pairing').glob('undelivered-*.json'):
+            try:
+                value = json.loads(path.read_text())
+                if value['expires'] > time.time() and path.name == 'undelivered-' + value['ticket'] + '.json':
+                    found[value['ticket']] = {**value, 'failures': 0, 'at': 0}
+                    continue
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            folder.path(path.name).unlink(missing_ok=True)
+        return found
+
+    def keep_reply(self, value):
+        """Offer this reply again until the invitation expires. It holds the invitation key, so it stays private."""
+        self._reply_files().atomic_write('undelivered-' + value['ticket'] + '.json', encoded(value))
+        self.replies[value['ticket']] = {**value, 'failures': 1, 'at': time.time() + 2}
+
+    def forget_replies(self, peer_id):
+        for ticket in [key for key, value in self.replies.items() if value['peer_id'] == peer_id]:
+            self._forget_reply(ticket)
+
+    def _forget_reply(self, ticket):
+        self.replies.pop(ticket, None)
+        self._reply_files().path('undelivered-' + ticket + '.json').unlink(missing_ok=True)
+
+    def _offer_replies(self):
+        """One attempt at a time, 2 to 30 seconds apart."""
+        if self.offering and self.offering[1].done():
+            (ticket, work), self.offering = self.offering, None
+            value = self.replies.get(ticket)
+            result = 'unreachable' if work.cancelled() or work.exception() else work.result()
+            if value and result != 'unreachable':
+                self._forget_reply(ticket)
+                if result == 'delivered':
+                    # Do not sit out the wait that the failed exchanges built up.
+                    self.engine._retry.pop(value['peer_id'], None)
+                    self.last_sync.pop(value['peer_id'], None)
+            elif value:
+                value['failures'] += 1
+                value['at'] = time.time() + min(30, 2 ** value['failures'])
+        if self.offering or not self.replies:
+            return
+        for ticket, value in list(self.replies.items()):
+            peer = value['peer_id']
+            if value['expires'] <= time.time() or peer not in self.engine.store.peers or self.engine.confirmed(peer):
+                self._forget_reply(ticket)
+            elif value['at'] <= time.time():
+                from peer_setup import deliver_reply
+                self.offering = ticket, self.executor.submit(deliver_reply, value)
+                return
+
     def execute(self, action, args):
         if action.startswith('updates.'):
             from peer_installer import check_update, request_update, verify_metadata
@@ -948,6 +1009,7 @@ class PeerApplication:
                     with self.update_lock:
                         draining = time.monotonic() < self.update_drain_until
                         if not draining:
+                            self._offer_replies()
                             self._schedule_transfers()
                         if self.local_work and self.local_work.done():
                             work, self.local_work = self.local_work, None
@@ -1019,7 +1081,11 @@ def main(argv=None):
         url = sys.stdin.readline(4096).strip()
         if not re.fullmatch(r'http://127[.]0[.]0[.]1:[0-9]{1,5}/#ticket=[0-9a-f]{64}', url):
             raise ValueError('Invalid local Syncslop window')
-        gtk_window(url)
+        try:
+            gtk_window(url)
+        except RuntimeError as error:
+            print(error, file=sys.stderr)
+            return 1
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
@@ -1071,7 +1137,11 @@ def main(argv=None):
                 raise RuntimeError('Syncslop did not become ready; its private startup log is retained')
         if config.get('open_browser', True):
             runtime = json.loads((private / 'runtime.json').read_text())
-            open_app_window(local_request(config, runtime, '/api/ticket', {})['url'], private.parent)
+            try:
+                open_app_window(local_request(config, runtime, '/api/ticket', {})['url'], private.parent)
+            except (OSError, ValueError, RuntimeError) as error:
+                # Sync runs without its window.
+                print('Sync is running, but its window could not open. ' + str(error)[:200], file=sys.stderr)
         print(json.dumps(current))
         return 0
 

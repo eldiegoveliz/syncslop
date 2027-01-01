@@ -863,6 +863,7 @@ function renderPairing(status){
     const slow=!joining.accepted||Date.now()-joining.since>30000;
     setText(text,expired&&!joining.accepted?'The invitation expired before '+name+' confirmed. Create a new invitation there and join again.'
       :!joining.direct?'Reply ready. Return it to '+name+' to finish pairing.'
+      :joining.retrying?'This device could not reach '+name+'. Syncslop keeps trying until the invitation expires. Check that both are awake on the same network. You can also return the reply code.'
       :!joining.accepted?'This device could not reach '+name+'. Check that both are awake on the same network, then try again. You can also return the reply code.'
       :slow?name+' accepted, but the first connection has not worked yet. Syncslop keeps trying while both devices are awake.'
       :name+' accepted. Checking the connection…');
@@ -874,7 +875,7 @@ async function pairflowJoin(code,control){
   const invite=pairflowCode(code,'invite'),result=await action('pairing.import',{code:invite.code},control);
   // Older engines return only a reply. Then the manual step is the way.
   joining={code:invite.code,reply:result.reply,name:invite.device_name,peer:result.peer_id||invite.device_id,
-    direct:invite.direct===true,accepted:result.delivered===true,expires:invite.expires,since:Date.now()};
+    direct:invite.direct===true,accepted:result.delivered===true,retrying:result.retrying===true,expires:invite.expires,since:Date.now()};
   if(joining.accepted)$('#reply').hidden=true;else pairflowShow('reply',result.reply);
   await refresh();
 }

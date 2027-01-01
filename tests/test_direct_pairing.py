@@ -107,5 +107,23 @@ class DirectPairingTests(AppFixture):
         left.action('pairing.confirm', {'code': result['reply']})
         eventually(lambda: left.status()['peers'], description='carried reply')
 
+    def test_a_reply_is_delivered_when_the_inviter_comes_back(self):
+        left, right = self.device('left'), self.device('right')
+        code = left.action('pairing.create', {'direct': True})['code']
+        left.cli('stop')
+        result = right.action('pairing.import', {'code': code})
+        self.assertEqual((False, True), (result['delivered'], result['retrying']))
+        waiting = right.state / 'pairing' / ('undelivered-' + code_value(code)['ticket'] + '.json')
+        self.assertEqual(0o600, waiting.stat().st_mode & 0o777)
+        # The wait survives a restart of the device that joined.
+        right.restart()
+        self.assertTrue(waiting.exists())
+        left.cli('start'); left.refresh_runtime(); left.sign_in()
+        for device in (left, right):
+            eventually(lambda: device.status()['peers'] and all(
+                peer['confirmed'] for peer in device.status()['peers'].values()), timeout=60, description='late reply')
+        self.assertEqual(1, len(json.loads(left.config.read_text())['peers']))
+        eventually(lambda: not waiting.exists(), description='delivered reply removed')
+
 
 del AppFixture

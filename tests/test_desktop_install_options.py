@@ -106,6 +106,18 @@ class PublicLinuxInstallTests(unittest.TestCase):
         self.run_install()
         self.assertEqual(config_path.read_bytes(), before)
 
+    def test_install_succeeds_without_the_window_libraries_and_names_them(self):
+        fake = self.home / 'no-webkit/gi'
+        fake.mkdir(parents=True)
+        (fake / '__init__.py').write_text("def require_version(name, version):\n    raise ValueError('Namespace ' + name + ' not available')\n")
+        result = subprocess.run(['/bin/sh', str(self.kit / 'install-peer.sh'), '--no-startup'],
+            env=dict(self.env, PYTHONPATH=str(fake.parent)), capture_output=True, text=True, timeout=90)
+        self.assertEqual(0, result.returncode, result.stderr[-1500:])
+        self.assertTrue(json.loads(result.stdout)['running'])
+        self.assertIn('gir1.2-webkit2-4.1', result.stderr)
+        self.assertIn('sync is running', result.stderr)
+        self.assertNotIn('Error', result.stderr)
+
     def test_visible_default_is_not_moved_by_hidden_option_on_rerun(self):
         self.run_install()
         before = (self.state / 'device.json').read_bytes()

@@ -606,7 +606,11 @@ def _install(config, data, key, version):
         if config.startup:
             _startup(state, _manifest(state))
     if config.open_browser:
-        control(state, 'open')
+        try:
+            control(state, 'open')
+        except (OSError, ValueError, RuntimeError):
+            # The window explains what it needs. Sync is installed and runs without it.
+            print('Syncslop is installed and sync is running. Only its window could not open.', file=sys.stderr)
     return {'state_dir': str(state), 'version': _manifest(state)['active']['version'], 'running': result.get('running', False),
         'device_id': result.get('device_id'), 'data_root': _read(config_file)['syncslop_root']}
 
@@ -1461,7 +1465,7 @@ def _android_control(state, manifest, request):
                     'confirm': 'Check the reply code and try again.',
                     'folder': 'Check that the folder is accessible and separate from your other sync folders.',
                 }.get(operation, 'The operation couldn’t finish. Try again.')}
-            return {'state': status, **{key: result[key] for key in ('code', 'reply', 'delivered', 'expires', 'engine_ready') if key in result}}
+            return {'state': status, **{key: result[key] for key in ('code', 'reply', 'delivered', 'retrying', 'expires', 'engine_ready') if key in result}}
         if time.monotonic() >= deadline:
             return {'state': 'pending'}
         time.sleep(.15)
