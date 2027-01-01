@@ -29,6 +29,11 @@ public class MainActivity extends Activity {
  private String screen, beforeSettings;
  private long lastManualRefresh;
  private long lastVisibleCheck;
+ // Cover the asynchronous picker write and Termux reload, even across rotation.
+ private static long preparingUntil;
+ private boolean preparingAccess(){
+  return preferences.getBoolean("peer_install_pending",false)&&SystemClock.elapsedRealtime()<preparingUntil;
+ }
  private String dispatchingAction="";
  private boolean requestedResumeCheck, startOnReturn;
  private final SharedPreferences.OnSharedPreferenceChangeListener peerChanges=(prefs,key)->{
@@ -66,7 +71,8 @@ public class MainActivity extends Activity {
   if(startOnReturn)resumeEngine();
   else nativeControls.poll();
   long now=SystemClock.elapsedRealtime();
-  if(!startOnReturn&&!preferences.getBoolean("peer_overview_failed",false)&&now-lastVisibleCheck>=15000&&PeerScreen.isStatusPage(screen)
+  long interval=preferences.getBoolean("peer_overview_failed",false)?60000:15000;
+  if(!startOnReturn&&!preparingAccess()&&now-lastVisibleCheck>=interval&&PeerScreen.isStatusPage(screen)
     &&preferences.getBoolean("peer_enabled",false)&&!peerBusy()&&!nativeControls.pending()){
    lastVisibleCheck=now;
    checkPeerStatus(false);
@@ -619,7 +625,7 @@ public class MainActivity extends Activity {
    catch(Exception error){
     if("status".equals(action))preferences.edit().putBoolean("peer_overview_failed",true).apply();
     else{
-     if("start".equals(action))preferences.edit().putBoolean("peer_overview_failed",true).apply();
+     if("start".equals(action))preferences.edit().putBoolean("peer_overview_failed",true).putString("peer_start_error",getString(R.string.open_termux_retry)).apply();
      failure="Could not complete this step. Open Termux once, return to Syncslop, then try again.";
      preferences.edit().putString("peer_status",failure).putBoolean("peer_install_pending",false).apply();
     }
@@ -758,6 +764,7 @@ public class MainActivity extends Activity {
    message(getString(R.string.pick_termux_home));return;
   }
   final boolean peerAccess=preferences.getBoolean("peer_access_pending",false);
+  if(peerAccess)preparingUntil=SystemClock.elapsedRealtime()+30000;
   new Thread(()->{try{
    Uri home=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
    Uri dot=child(tree,home,".termux");if(dot==null)dot=DocumentsContract.createDocument(getContentResolver(),home,DocumentsContract.Document.MIME_TYPE_DIR,".termux");
@@ -814,6 +821,7 @@ public class MainActivity extends Activity {
 
  @Override protected void onResume(){
   super.onResume();
+  PeerTermuxAccess.checkBoot(this);
   PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);
   preferences.registerOnSharedPreferenceChangeListener(peerChanges);
   nativeControls.received();
@@ -827,7 +835,7 @@ public class MainActivity extends Activity {
    resumeEngine();
    return;
   }
-  if(preferences.getBoolean("peer_enabled",false)){
+  if(!preparingAccess()&&preferences.getBoolean("peer_enabled",false)){
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;
     peerAction(preferences.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");

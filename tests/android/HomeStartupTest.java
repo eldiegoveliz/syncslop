@@ -69,6 +69,12 @@ public class HomeStartupTest {
 
     @Test public void engineFailureOffersRecoveryOnHome() {
         prefs.edit().putBoolean("peer_enabled", true).putBoolean("peer_overview_failed", true).commit();
-        assertPageContains(launch(), R.string.recover_engine);
+        prefs.edit().putLong("peer_overview_at", System.currentTimeMillis())
+                .putString("peer_start_error", "Fixture start failure").commit();
+        MainActivity activity = launch();
+        assertPageContains(activity, R.string.recover_engine);
+        View page = activity.findViewById(android.R.id.content);
+        assertTrue(containsText(page, "Fixture start failure"));
+        assertTrue(containsText(page, activity.getString(R.string.recover_hint, activity.getString(R.string.recover_engine))));
     }
 }

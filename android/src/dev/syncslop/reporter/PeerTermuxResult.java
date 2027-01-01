@@ -17,6 +17,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
   String attempt=intent.getStringExtra("peer_attempt");
   if(attempt==null||!attempt.equals(prefs.getString("peer_attempt",""))||!requested.equals(prefs.getString("peer_active_action","")))return;
   boolean overview="status".equals(requested);
+  boolean starting="start".equals(requested)||("bootstrap".equals(requested)&&prefs.getBoolean("peer_enabled",false));
   SharedPreferences.Editor completed=prefs.edit().putLong("peer_elapsed_until",0).remove("peer_active_action").remove("peer_attempt");
   completed.apply();
   if("native".equals(requested)){
@@ -33,7 +34,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
   }
   try{
    if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){
-    if(overview||"start".equals(requested))prefs.edit().putBoolean("peer_overview_failed",true).apply();
+    if(overview||starting)prefs.edit().putBoolean("peer_overview_failed",true).apply();
     if(overview)return;
     if(("prepare".equals(requested)||"prerequisites".equals(requested))&&value.getInt("err",-1)==-1){
      int code=value.getInt("exitCode",-1);
@@ -44,6 +45,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
        "Python or OpenSSL could not be prepared. Check your internet connection and retry, or use Setup help to check the Termux repository.").apply();
      return;
     }
+    if(starting)prefs.edit().putString("peer_start_error",TermuxResult.commandFailure(value)).apply();
     SharedPreferences.Editor edit=prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",TermuxResult.commandFailure(value)+". Return to Syncslop and try Allow and set up again. Use Settings → Advanced device controls → Repair Termux access if permission is blocked.");if(value.getInt("err",-1)!=-1)edit.putBoolean("peer_access_recheck",true);edit.apply();return;}
    if("prepare".equals(intent.getStringExtra("peer_action"))){PeerTermuxAccess.send(context,"bootstrap");return;}
    if("prerequisites".equals(intent.getStringExtra("peer_action"))){prefs.edit().putString("peer_status","Python and OpenSSL installed. Tap Install standalone peer.").apply();return;}
@@ -51,7 +53,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
    JSONObject report=new JSONObject(stdout);
    String error=report.optString("peer_error","");
    if(!error.isEmpty()){
-    if(overview||"start".equals(requested))prefs.edit().putBoolean("peer_overview_failed",true).apply();
+    if(overview||starting)prefs.edit().putBoolean("peer_overview_failed",true).apply();
     if(overview)return;
 
     if(!error.matches("[A-Za-z]{1,50}"))error="Exception";
@@ -60,6 +62,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
     if(reason.equals("storage_permission"))message="Termux cannot write to that folder. Allow its storage permission in Android settings or choose another folder.";
     if(reason.equals("signed_release"))message="This peer package could not be verified. Install a trusted signed Syncslop release.";
     if(reason.equals("update_channel"))message="Select a valid HTTPS signed update channel in Settings.";
+    if(starting)prefs.edit().putString("peer_start_error",message).apply();
     String file=report.optString("peer_error_file","");
     int line=Math.max(0,Math.min(100000,report.optInt("peer_error_line",0)));
     if(!file.matches("peer_[a-z_]{1,32}\\.py|network_setup\\.py"))file="";
@@ -95,7 +98,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
     if(result.optJSONObject("activity")!=null)safe.put("activity",result.getJSONObject("activity"));
     if(result.has("folders"))safe.put("folders",result.getJSONArray("folders")).put("folder_count",result.getInt("folder_count"));
     if(result.has("devices"))safe.put("devices",result.getJSONArray("devices")).put("device_count",result.getInt("device_count"));
-    prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false).remove("peer_access_recheck")
+    prefs.edit().putString("peer_overview",safe.toString()).putBoolean("peer_overview_failed",false).remove("peer_access_recheck").remove("peer_start_error")
         .putLong("peer_overview_at",System.currentTimeMillis()).apply();
     return;
    }
@@ -119,7 +122,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
    }
    if("bundle_update".equals(action)&&!result.optBoolean("accepted"))prefs.edit().remove("peer_update_request").apply();
    if("bootstrap".equals(report.optString("action"))){
-    prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).remove("peer_overview_failed").apply();
+    prefs.edit().putBoolean("peer_enabled",true).putBoolean("peer_install_pending",false).remove("peer_overview_failed").remove("peer_start_error").apply();
     // Existing reporter settings/services and worker state are independent.
     prefs.edit().putString("peer_status","Phone ready. Return to Syncslop to continue setup.").apply();return;
    }
@@ -128,10 +131,11 @@ public class PeerTermuxResult extends BroadcastReceiver {
    if(result.optBoolean("accepted"))status="Signed engine update accepted. Current transfers finish first. Return here to check or resume.";
    if(result.has("update_available"))status=result.optBoolean("update_available")?"Verified peer update available":"No newer signed peer update";
    SharedPreferences.Editor edit=prefs.edit().putString("peer_status",status);
-   if("stop".equals(action)||"start".equals(action))edit.remove("peer_overview").remove("peer_overview_at").remove("peer_overview_failed");
+   if("stop".equals(action)||"start".equals(action))edit.remove("peer_overview").remove("peer_overview_at").remove("peer_overview_failed").remove("peer_start_error");
    edit.apply();
-  }catch(Exception error){if(overview||"start".equals(requested))prefs.edit().putBoolean("peer_overview_failed",true).apply();
+  }catch(Exception error){if(overview||starting)prefs.edit().putBoolean("peer_overview_failed",true).apply();
     if(overview)return;
+    if(starting)prefs.edit().putString("peer_start_error","Sync setup could not finish.").apply();
     prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status","Sync setup could not finish ("+error.getClass().getSimpleName()+"). Return to Syncslop and try Allow and set up again.").apply();}
  }
 }

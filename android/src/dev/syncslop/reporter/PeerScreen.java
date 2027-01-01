@@ -1355,7 +1355,10 @@ final class PeerScreen {
             } else if (failed) {
                 status = activity.getString(R.string.status_unavailable);
                 int button = prefs.getBoolean("peer_access_recheck", false) ? R.string.repair_termux : R.string.recover_engine;
-                explanation = activity.getString(R.string.recover_hint, activity.getString(button));
+                String error = prefs.getString("peer_start_error", "");
+                String reason = error.startsWith("Termux helper failed") ? activity.getString(R.string.termux_attention)
+                        : AppText.status(activity, error);
+                explanation = (reason.isEmpty() ? "" : reason + "\n") + activity.getString(R.string.recover_hint, activity.getString(button));
                 tone = "attention";
             } else if (stale) {
                 status = activity.getString(R.string.waiting_fresh_check);

@@ -1477,6 +1477,9 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
     config = InstallConfig(home=home, platform='termux', startup=request.get('startup', True), open_browser=False)
     state = config.state_dir
     key = _key(trusted_public_key)
+    # Access repair must not activate a bundled upgrade or undo a rollback.
+    if action == 'bootstrap' and (state / 'installation.json').exists():
+        action = 'start'
     if action == 'bootstrap':
         if request.get('data_root'):
             config.data_root = _plain(request['data_root'])

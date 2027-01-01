@@ -107,10 +107,14 @@ public final class VerifyPeerTermux {
    c.values.put("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+86400000);
    require(!PeerTermuxAccess.busy(ReportService.prefs(c)),"previous boot cannot block recovery");
    PeerTermuxAccess.send(c,"start");
+   android.provider.Settings.Global.boot++;
+   PeerTermuxAccess.checkBoot(c);
+   require(!PeerTermuxAccess.busy(ReportService.prefs(c)),"reboot invalidates even an in-range deadline");
+   PeerTermuxAccess.send(c,"start");
    Intent deniedStart=((PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
    Bundle deniedResult=new Bundle();deniedResult.putInt("err",1);
    new PeerTermuxResult().onReceive(c,deniedStart.putExtra("result",deniedResult));
-   require(Boolean.TRUE.equals(c.values.get("peer_overview_failed"))&&Boolean.TRUE.equals(c.values.get("peer_access_recheck"))
+   require(c.values.containsKey("peer_start_error")&&Boolean.TRUE.equals(c.values.get("peer_overview_failed"))&&Boolean.TRUE.equals(c.values.get("peer_access_recheck"))
     &&c.values.get("peer_status").toString().contains("Repair Termux access"),"failed start retains access guidance");
    PeerTermuxAccess.send(c,"status");
    Intent missing=((PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
@@ -122,6 +126,7 @@ public final class VerifyPeerTermux {
    PeerTermuxAccess.send(c,"native","retry","fixture",new JSONObject());
    c.values.put("peer_elapsed_until",1L);PeerTermuxAccess.expire(ReportService.prefs(c));
    require("{}".equals(c.values.remove("peer_native_receipt"))&&Boolean.TRUE.equals(c.values.get("peer_overview_failed")),"native timeout reaches Home recovery");
+   PeerTermuxAccess.send(c,"status");
    PeerTermuxAccess.send(c,"prepare");handoff(c,"prepare");
    Intent first=c.started;
    PeerTermuxAccess.send(c,"prepare");require(first==c.started,"no duplicate install");
@@ -212,6 +217,11 @@ public final class VerifyPeerTermux {
 def stubs(old):
     values = {name: value for name, value in old.STUBS.items()
               if not name.endswith('VerifyTermux.java')}
+    values['android/provider/Settings.java'] = '''package android.provider;
+public class Settings {public static class Global {
+ public static int boot=1; public static final String BOOT_COUNT="boot_count";
+ public static int getInt(Object resolver,String key,int fallback){return boot;}
+}}'''
     values['android/os/SystemClock.java'] = '''package android.os;
 public class SystemClock {public static long elapsedRealtime(){return System.nanoTime()/1000000;}}'''
     values['android/content/SharedPreferences.java'] = '''package android.content;
@@ -224,6 +234,7 @@ public interface SharedPreferences {
     values['android/content/Context.java'] = '''package android.content;
 import java.nio.file.*;import java.util.*;import android.content.res.*;import android.content.pm.*;
 public class Context {
+ public Object getContentResolver(){return null;}
  public final Map<String,Object> values=new HashMap<>();public Intent started;public Path assets;
  public int stopped=0,foregroundStarts=0,permission=0;public String version="0.118.0";
  private final SharedPreferences prefs=new SharedPreferences(){
@@ -471,6 +482,10 @@ def verify(args, root):
         assert re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/?#ticket=[0-9a-f]{64}', opened['url'])
         assert execute('stop')['peer_result']['running'] is False
         assert execute('status')['peer_result']['title'] == 'Sync is stopped'
+        # A repair must start the trusted engine without reading the new APK bundle.
+        repaired = installer.android_action({'action': 'bootstrap'}, home=home, trusted_public_key=public,
+                                             bundle_path=root / 'missing.zip', metadata_path=root / 'missing.json')
+        assert repaired['running'] is True
         summary['android_overview_excludes_private_paths'] = True
         occupied = root / 'occupied-folder'
         occupied.mkdir()

@@ -65,6 +65,13 @@ final class PeerTermuxAccess {
   if("prepare".equals(action)||"prerequisites".equals(action))return 660000;
   return "status".equals(action)?30000:120000;
  }
+ static synchronized void checkBoot(Context context){
+  SharedPreferences prefs=ReportService.prefs(context);
+  int boot=android.provider.Settings.Global.getInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+  if(boot<0||boot==prefs.getLong("peer_boot",-1))return;
+  prefs.edit().putLong("peer_boot",boot).remove("peer_elapsed_until").apply();
+  expire(prefs);
+ }
  static boolean busy(SharedPreferences prefs){
   String action=prefs.getString("peer_active_action","");
   long remaining=prefs.getLong("peer_elapsed_until",0)-android.os.SystemClock.elapsedRealtime();
@@ -93,8 +100,13 @@ final class PeerTermuxAccess {
   if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)throw new IOException("Enable Termux access first");
   if(!supported(context.getPackageManager().getPackageInfo("com.termux",0).versionName))throw new IOException("Install Termux 0.109 or newer");
   SharedPreferences prefs=ReportService.prefs(context);
+  checkBoot(context);
   expire(prefs);
-  if(busy(prefs))return;
+  if("prepare".equals(action))cancelStatus(prefs);
+  if(busy(prefs)){
+   if("prepare".equals(action)&&!"prepare".equals(prefs.getString("peer_active_action","")))throw new IOException("Peer busy");
+   return;
+  }
   JSONObject request=new JSONObject();request.put("action",action);
   if(action.equals("native"))request.put("operation",operation).put("request_id",requestId).put("args",args);
   String metadata=prefs.getString("peer_metadata_url","").trim(),data=prefs.getString("peer_data_root","").trim();
