@@ -4,6 +4,18 @@ Can a [Blood](https://github.com/anomalyco/blood) program compare two device man
 baseline exactly as Syncslop does, and is it faster? This folder answers that with synthetic data.
 Nothing here is used by the app, its releases or its services. There is no Blood code yet.
 
+## Status: blocked on the VAIO (2027-01-01)
+
+Blood 0.0.30 does not start there, so nothing was compiled, compared or timed. The official Linux
+x86_64 archive matched its published SHA-256 (`634709a5…cf1ab`), but both `blood` and `blood-dev` are
+marked as needing `x86-64-v3`. The VAIO's i5-3317U has no AVX2, BMI2 or FMA and stops at `x86-64-v2`:
+
+    blood: CPU ISA level is lower than required      (exit 127, with and without BLOOD_CPU=generic)
+
+`BLOOD_CPU=generic` changes the programs Blood builds, not the compiler. To go on, either build
+`compare` on a newer computer with `BLOOD_CPU=generic` and only run it on the VAIO, or wait for a
+compiler release that runs on v2. Both change the approved plan, so that is Diego's decision.
+
 ## Small check, any machine
 
     cd experiments/blood && python3 -B -m unittest test_harness && cd ../..
