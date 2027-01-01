@@ -115,7 +115,8 @@ class PublicLinuxInstallTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr[-1500:])
         self.assertTrue(json.loads(result.stdout)['running'])
         self.assertIn('gir1.2-webkit2-4.1', result.stderr)
-        self.assertIn('sync is running', result.stderr)
+        # Said by the window itself, so a slow computer shows it too.
+        self.assertIn('Syncslop is running, but its window needs', result.stderr)
         self.assertNotIn('Error', result.stderr)
 
     def test_visible_default_is_not_moved_by_hidden_option_on_rerun(self):

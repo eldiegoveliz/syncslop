@@ -143,7 +143,7 @@ def gtk_window(url):
         from gi.repository import Gdk, Gtk, WebKit2
         Gdk.set_program_class('Syncslop')
     except (ImportError, ValueError) as error:
-        raise RuntimeError('To open the Syncslop window, install Python GObject and WebKitGTK 4.1. '
+        raise RuntimeError('Syncslop is running, but its window needs Python GObject and WebKitGTK 4.1. Install them. '
             'Ubuntu or Debian: python3-gi gir1.2-webkit2-4.1. Fedora: python3-gobject webkit2gtk4.1. '
             'Arch: python-gobject webkit2gtk-4.1.') from error
     GLib.set_application_name('Syncslop')
