@@ -775,4 +775,5 @@
     <string name="setup_locked">Termux setup is already running. Wait for it to finish before retrying.</string>
     <string name="setup_interrupted">Installation interrupted. Use Setup help to finish configuring Termux packages, then retry.</string>
     <string name="recover_hint">Tap “%1$s” to continue, or pull down to check again.</string>
+    <string name="termux_installed_step">1. Termux is installed. Open it once before continuing.</string>
 </resources>

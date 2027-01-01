@@ -784,4 +784,5 @@
     <string name="setup_locked">La configuración de Termux está en curso. Espera a que termine antes de volver a intentarlo.</string>
     <string name="setup_interrupted">Se interrumpió la instalación. Usa la ayuda de configuración para terminar de configurar los paquetes de Termux y vuelve a intentarlo.</string>
     <string name="recover_hint">Toca “%1$s” para continuar o desliza hacia abajo para volver a comprobar.</string>
+    <string name="termux_installed_step">1. Termux ya está instalado. Ábrelo una vez antes de continuar.</string>
 </resources>

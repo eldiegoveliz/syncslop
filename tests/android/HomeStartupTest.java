@@ -67,14 +67,14 @@ public class HomeStartupTest {
         assertPageContains(activity, R.string.setupguide_steps);
     }
 
-    @Test public void engineFailureOffersRecoveryOnHome() {
-        prefs.edit().putBoolean("peer_enabled", true).putBoolean("peer_overview_failed", true).commit();
+    @Test public void missingAccessOverridesCachedHealthOnHome() {
+        prefs.edit().putBoolean("peer_enabled", true).putString("peer_overview", "{\"title\":\"Cached healthy\"}").commit();
         prefs.edit().putLong("peer_overview_at", System.currentTimeMillis())
-                .putString("peer_start_error", "Fixture start failure").commit();
+                .commit();
         MainActivity activity = launch();
         assertPageContains(activity, R.string.recover_engine);
         View page = activity.findViewById(android.R.id.content);
-        assertTrue(containsText(page, "Fixture start failure"));
-        assertTrue(containsText(page, activity.getString(R.string.recover_hint, activity.getString(R.string.recover_engine))));
+        assertPageContains(activity, R.string.termux_attention);
+        assertTrue(!containsText(page, "Cached healthy"));
     }
 }

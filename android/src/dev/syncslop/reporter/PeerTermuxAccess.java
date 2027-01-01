@@ -94,7 +94,10 @@ final class PeerTermuxAccess {
   SharedPreferences.Editor edit=prefs.edit().remove("peer_active_action").remove("peer_attempt").remove("peer_elapsed_until");
   if(action.equals("prepare")||action.equals("bootstrap")||action.equals("prerequisites"))
    setupFailure(prefs,edit,TIMEOUT);
-  if(action.equals("start"))edit.putString("peer_start_error",TIMEOUT).putString("peer_status",TIMEOUT);
+  if(action.equals("start")){
+   String retry="Open Termux, return to Syncslop, and try again.";
+   edit.putString("peer_start_error",retry).putString("peer_status",retry);
+  }
   if(action.equals("native"))edit.putString("peer_native_receipt","{}");
   if(action.equals("status")||action.equals("start")||action.equals("native"))edit.putBoolean("peer_overview_failed",true);
   edit.apply();

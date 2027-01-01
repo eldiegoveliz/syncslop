@@ -1492,9 +1492,18 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
                 installed = _manifest(state)
                 if installed['trusted_key'] != key:
                     raise InstallError('APK release trust does not match the installed peer')
-                if config.startup and installed.get('startup_enabled') and 'startup' not in installed:
-                    _startup(state, installed)
                 action = 'start'
+        if action == 'start':
+            result = control(state, 'start')
+            # Boot registration is optional. Never overwrite an unowned script.
+            if config.startup and installed.get('startup_enabled') and 'startup' not in installed:
+                try:
+                    with _lock(state):
+                        if _manifest(state) == installed:
+                            _startup(state, installed)
+                except (InstallError, OSError):
+                    result['startup_pending'] = True
+            return result
     if action == 'bootstrap':
         if request.get('data_root'):
             config.data_root = _plain(request['data_root'])

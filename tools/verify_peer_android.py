@@ -494,6 +494,12 @@ def verify(args, root):
         manifest = installer._manifest(state)
         manifest.pop('startup')
         installer._json(state / 'installation.json', manifest)
+        script = next((home / '.termux/boot').glob('syncslop-peer-*.sh'))
+        original_script = script.read_bytes()
+        script.write_bytes(b'local changes')
+        partial = installer.android_action({'action': 'bootstrap'}, home=home, trusted_public_key=public)
+        assert partial['running'] and partial['startup_pending'] and script.read_bytes() == b'local changes'
+        script.write_bytes(original_script)
         # A repair must start the trusted engine without reading the new APK bundle.
         repaired = installer.android_action({'action': 'bootstrap'}, home=home, trusted_public_key=public,
                                              bundle_path=root / 'missing.zip', metadata_path=root / 'missing.json')

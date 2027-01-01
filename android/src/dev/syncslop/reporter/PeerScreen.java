@@ -585,7 +585,7 @@ final class PeerScreen {
 
     private void refreshInstall(boolean installed, boolean busy, String action) {
         boolean termux = activity.hasTermux();
-        label(detail, installed ? "" : (termux ? "" : activity.getString(R.string.setupguide_install) + "\n\n")
+        label(detail, installed ? "" : activity.getString(termux ? R.string.termux_installed_step : R.string.setupguide_install) + "\n\n"
                 + activity.getString(R.string.setupguide_ready));
         setupSteps.setVisibility(installed ? View.GONE : View.VISIBLE);
         setupOpen.setVisibility(termux && !installed ? View.VISIBLE : View.GONE);
@@ -1240,7 +1240,7 @@ final class PeerScreen {
                 else if (existing.optBoolean("checking")) add(rows, text(activity.getString(R.string.checking_folders), 15, colors.muted, false), 8);
                 else {
                     empty(existing.optString("title"), existing.optString("detail"));
-                    reachActions(existing);
+                    reachActions(existing, recover || storage || stopped || !installed);
                 }
             }
             if (count(folders) > 0) {
@@ -1298,21 +1298,22 @@ final class PeerScreen {
         if (primary == null && "home".equals(screen) && existing != null)
             primary = actionRow(activity, R.string.check_now, "", activity::refreshStatusPage);
         if ("home".equals(screen) && existing != null && existing.optBoolean("failed") && !(installed && (recover || storage || stopped))) {
-            reachActions(existing);
+            reachActions(existing, false);
             return;
         }
         if (primary != null && primary.getParent() == null) {
             NativeUi.primary(activity, primary);
-            addAction(actions, primary, 0);
+            addAction(actions, primary, actions.getChildCount() > 0 ? 12 : 0);
         }
     }
 
     /** The step that can restore a failed server check, then a retry. Nothing here changes the pairing. */
-    private void reachActions(JSONObject existing) {
+    private void reachActions(JSONObject existing, boolean extraAction) {
+        boolean stack = roomy() || extraAction;
         boolean paused = existing.optBoolean("paused"), tailscale = existing.optBoolean("tailscale");
         // Large text: one action per line, so neither label is cut.
-        actions.setOrientation(roomy() ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        actions.setGravity(roomy() ? Gravity.START : Gravity.CENTER_VERTICAL);
+        actions.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        actions.setGravity(stack ? Gravity.START : Gravity.CENTER_VERTICAL);
         primary = paused ? actionRow(activity, R.string.start_reporting, "", activity::startReporting)
                 : tailscale ? actionRow(activity, R.string.open_tailscale, "", activity::openTailscale)
                 : actionRow(activity, R.string.try_again, "", activity::refreshStatusPage);
@@ -1321,7 +1322,7 @@ final class PeerScreen {
         if (!tailscale) return;
         Button retry = actionRow(activity, R.string.try_again, "", activity::refreshStatusPage);
         NativeUi.secondary(activity, retry);
-        addAction(actions, retry, roomy() ? 12 : 0);
+        addAction(actions, retry, stack ? 12 : 0);
     }
 
     void refresh() {
@@ -1340,6 +1341,7 @@ final class PeerScreen {
         catch (JSONException error) { data = new JSONObject(); }
         long checked = prefs.getLong("peer_overview_at", 0);
         boolean failed = prefs.getBoolean("peer_overview_failed", false);
+        boolean accessible = installed && activity.canCheckPeerStatus();
         boolean stale = checked > 0 && System.currentTimeMillis() - checked > 90000;
         JSONObject existing = activity.existingSync();
         if (headline != null) {
@@ -1350,7 +1352,7 @@ final class PeerScreen {
                 status = activity.getString(R.string.ready_to_start);
                 explanation = activity.getString(R.string.setup_to_share_folders);
                 tone = "";
-            } else if (checked == 0 && !busy && !activity.canCheckPeerStatus()) {
+            } else if (!accessible) {
                 status = activity.getString(R.string.termux_attention);
                 explanation = activity.getString(R.string.check_termux_access);
                 tone = "attention";
@@ -1370,12 +1372,12 @@ final class PeerScreen {
             if (existing != null) {
                 status = existing.optString("title", activity.getString(R.string.checking_sync));
                 String dashboard = AppText.status(activity, existing.optString("detail"));
-                boolean directFailure = installed && (failed || !activity.canCheckPeerStatus());
+                boolean directFailure = installed && (failed || !accessible);
                 explanation = directFailure ? String.join("\n", nonEmpty(dashboard, explanation)) : dashboard;
                 tone = directFailure ? "attention" : existing.optString("tone");
             }
             // A healthy engine line must not hide folders that need the person.
-            boolean known = installed && !failed && !stale && checked > 0;
+            boolean known = accessible && !failed && !stale && checked > 0;
             boolean existingReady = existing != null && existing.optBoolean("ready");
             boolean unanswered = existing != null && existing.optBoolean("failed");
             if (!unanswered && !"attention".equals(tone) && !"error".equals(tone) && (known || existingReady)) {
@@ -1393,7 +1395,10 @@ final class PeerScreen {
         }
         String checkedAt = checked == 0 ? "" : activity.getString(R.string.checked_at, DateFormat.getTimeFormat(activity).format(new Date(checked)));
         String feedback = "";
-        if (activity.manuallyRefreshing()) feedback = activity.getString(R.string.checking_now);
+        if ("prepare".equals(action)) feedback = activity.getString(R.string.getting_termux_ready);
+        else if ("bootstrap".equals(action)) feedback = activity.getString(R.string.installing_syncslop);
+        else if ("start".equals(action)) feedback = activity.getString(R.string.getting_phone_ready);
+        else if (activity.manuallyRefreshing()) feedback = activity.getString(R.string.checking_now);
         else if (activity.nativeControls().pending()) feedback = activity.getString(R.string.working);
         else if ("status".equals(action) && existing == null) feedback = activity.getString(R.string.checking_status);
         else if (failed && existing == null) feedback = activity.getString(R.string.engine_unreachable);
@@ -1402,7 +1407,7 @@ final class PeerScreen {
         if ("home".equals(screen) && pending > 0)
             line = String.join(" · ", nonEmpty(line, activity.getResources().getQuantityString(R.plurals.pending_checks_count, pending, pending)));
         label(note, line);
-        snapshotRows(stored, data, installed, !failed && !stale && checked > 0, existing);
+        snapshotRows(stored, data, installed, accessible && !failed && !stale && checked > 0, existing);
         if (primary != null) enabled(primary, !activity.nativeControls().pending());
     }
 }
