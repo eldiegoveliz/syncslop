@@ -1,0 +1,9 @@
+{
+  "version": "0.0.30 (#b47e811c)",
+  "source": "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz",
+  "sha256": "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab",
+  "verified_by": "SHA256SUMS.txt of the v0.0.30 release and the digest in GitHub's release API",
+  "build_command": "BLOOD_CPU=generic BLOOD_CC=clang-21 qemu-x86_64 -cpu max blood build compare.main -o build/compare",
+  "compiler_runs_under": "qemu-user 1:10.2.1+ds-1ubuntu3.4, because the VAIO lacks x86-64-v3. The built program runs natively.",
+  "clang": "Ubuntu clang-21 and lld-21 1:21.1.8-6ubuntu1"
+}

@@ -1,0 +1,302 @@
+/// Compares a baseline and two device manifests exactly as Syncslop's server does.
+/// Reads `syncslop-compare 1` on stdin and writes `syncslop-plan 1`, or `invalid`. See README.md.
+///
+/// Lowercase hex sorts like the bytes it stands for, so paths are ordered and copied as they
+/// arrive. They are decoded only to check them and to find `.git`.
+namespace compare
+
+pub const LIMIT: u64 = 9223372036854775807
+
+/// The input breaks the contract.
+@derive(Copy)
+pub struct Bad {}
+
+/// One manifest line. Positions point into the input.
+@derive(Copy)
+pub struct Entry {
+    pub from: u64,
+    pub to: u64,
+    pub sha: u64,
+    pub size: u64,
+    pub dir: bool,
+    pub git: bool,
+}
+
+/// Value of a lowercase hex digit, or 16.
+@inline
+priv fn nibble(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { return b - '0' }
+    if b >= 'a' && b <= 'f' { return b - 'a' + 10 }
+    16
+}
+
+/// A decimal without `+`, leading zeros or `-0`. Returns the size without its sign.
+priv fn number(d: [u8], from: u64, to: u64, signed: bool) -> u64 fails { Bad } {
+    let at: u64 = from
+    let limit: u64 = LIMIT
+    if at < to && d[at] == '-' {
+        if !signed { fail Bad {} }
+        at += 1
+        limit = LIMIT + 1
+        if at < to && d[at] == '0' { fail Bad {} }
+    }
+    let digits: u64 = to - at
+    if digits == 0 || digits > 19 || (d[at] == '0' && digits > 1) { fail Bad {} }
+    // Nineteen digits always fit in u64.
+    let value: u64 = 0
+    while at < to {
+        let b: u8 = d[at]
+        if b < '0' || b > '9' { fail Bad {} }
+        value = value * 10 + (b - '0').to_u64()
+        at += 1
+    }
+    if value > limit { fail Bad {} }
+    value
+}
+
+/// Checks one path and says whether any part of it is `.git`, in any ASCII case.
+priv fn check_path(path: [u8]) -> bool fails { Bad } {
+    if path.len() == 1 && path[0] == '.' { return false }
+    let git: bool = false
+    let start: u64 = 0
+    let at: u64 = 0
+    while at <= path.len() {
+        if at == path.len() || path[at] == '/' {
+            let size: u64 = at - start
+            if size == 0 { fail Bad {} }
+            if path[start] == '.' {
+                if size == 1 || (size == 2 && path[start + 1] == '.') { fail Bad {} }
+                if size == 4 && std.bytes.eq_ignore_ascii_case(path, start, at, ".git") { git = true }
+            }
+            start = at + 1
+        } else if path[at] == 0 {
+            fail Bad {}
+        }
+        at += 1
+    }
+    git
+}
+
+/// Decodes a hex path into `name`, which is reused, and checks it.
+priv fn read_path(d: [u8], from: u64, to: u64, mut name: std.bytes.Bytes) -> bool fails { Bad } {
+    if from == to || (to - from) % 2 != 0 { fail Bad {} }
+    name.clear()
+    let at: u64 = from
+    let high: u8 = 0
+    while at < to {
+        let a: u8 = nibble(d[at])
+        let b: u8 = nibble(d[at + 1])
+        if a > 15 || b > 15 { fail Bad {} }
+        let byte: u8 = a * 16 + b
+        high = high | byte
+        name.push_byte(byte)
+        at += 2
+    }
+    if high > 127 {
+        std.bytes.validate_utf8(name) catch { std.Malformed { .. } => { fail Bad {} } }
+    }
+    check_path(name)?
+}
+
+priv fn space(d: [u8], from: u64, to: u64) -> u64 fails { Bad } {
+    let at: u64 = std.bytes.find_byte(d, from, to, ' ')
+    if at == to { fail Bad {} }
+    at
+}
+
+priv fn read_entry(d: [u8], from: u64, to: u64, mut name: std.bytes.Bytes) -> Entry fails { Bad } {
+    if to - from < 2 || d[from + 1] != ' ' { fail Bad {} }
+    if d[from] == 'D' {
+        let time: u64 = space(d, from + 2, to)?
+        let _ = number(d, from + 2, time, true)?
+        let git: bool = read_path(d, time + 1, to, mut name)?
+        return Entry { from: time + 1, to, sha: 0, size: 0, dir: true, git }
+    }
+    if d[from] != 'F' { fail Bad {} }
+    let size_end: u64 = space(d, from + 2, to)?
+    let size: u64 = number(d, from + 2, size_end, false)?
+    let time_end: u64 = space(d, size_end + 1, to)?
+    let _ = number(d, size_end + 1, time_end, true)?
+    let sha: u64 = time_end + 1
+    let sha_end: u64 = space(d, sha, to)?
+    if sha_end - sha != 64 { fail Bad {} }
+    for i in sha..sha_end {
+        if nibble(d[i]) > 15 { fail Bad {} }
+    }
+    let git: bool = read_path(d, sha_end + 1, to, mut name)?
+    Entry { from: sha_end + 1, to, sha, size, dir: false, git }
+}
+
+/// Reads one section, sorts it and refuses duplicates. Moves `at` past it.
+priv fn read_side(d: [u8], mut at: u64, label: str, mut name: std.bytes.Bytes) -> Vec<Entry> fails { Bad } {
+    let head: u64 = std.bytes.find_byte(d, at, d.len(), '\n')
+    if head == d.len() || !std.bytes.starts_with(d[at..head], label) { fail Bad {} }
+    let digits: u64 = at + label.len()
+    if head - digits > 9 { fail Bad {} }
+    let count: u64 = number(d, digits, head, false)?
+    at = head + 1
+    // The shortest entry has six bytes, so a false count cannot reserve more than the input.
+    if count > (d.len() - at) / 6 { fail Bad {} }
+    let entries: Vec<Entry> = Vec.with_capacity<Entry>(count)
+    let total: u64 = 0
+    for i in 0..count {
+        let end: u64 = std.bytes.find_byte(d, at, d.len(), '\n')
+        if end == d.len() { fail Bad {} }
+        let entry: Entry = read_entry(d, at, end, mut name)?
+        total += entry.size
+        if total > LIMIT { fail Bad {} }
+        entries.push(entry)
+        at = end + 1
+    }
+    entries.sort_unstable_by() { a, b => std.bytes.cmp(d[a.from..a.to], d[b.from..b.to]) }
+    let n: u64 = 1
+    while n < entries.len() {
+        if std.bytes.eq(d[entries[n - 1].from..entries[n - 1].to], d[entries[n].from..entries[n].to]) { fail Bad {} }
+        n += 1
+    }
+    entries
+}
+
+priv fn same_path(d: [u8], a: Entry, b: Entry) -> bool {
+    std.bytes.eq(d[a.from..a.to], d[b.from..b.to])
+}
+
+/// Whether both devices hold the same thing. Times never count.
+priv fn same(d: [u8], a: Option<Entry>, b: Option<Entry>) -> bool {
+    match (a, b) {
+        (.None, .None) => true,
+        (.Some(x), .Some(y)) => x.dir == y.dir && (x.dir || (x.size == y.size
+            && std.bytes.eq(d[x.sha..x.sha + 64], d[y.sha..y.sha + 64]))),
+        _ => false,
+    }
+}
+
+priv fn push_kind(mut out: std.bytes.Bytes, item: Option<Entry>) {
+    match item {
+        .Some(e) => out.push_str(if e.dir { "d " } else { "f " }),
+        .None => out.push_str("- "),
+    }
+}
+
+priv fn push_sha(mut out: std.bytes.Bytes, d: [u8], item: Option<Entry>) {
+    if item is .Some(e) {
+        if !e.dir {
+            out.push_bytes(d[e.sha..e.sha + 64])
+            out.push_byte(' ')
+            return
+        }
+    }
+    out.push_str("- ")
+}
+
+priv fn is_dir(item: Option<Entry>) -> bool {
+    if item is .Some(e) { e.dir } else { false }
+}
+
+/// Writes the operation for one path that differs between the devices.
+priv fn push_operation(mut out: std.bytes.Bytes, d: [u8], path: Entry, base: Option<Entry>, left: Option<Entry>, right: Option<Entry>) {
+    let to_right: bool = same(d, right, base)
+    let both: bool = !to_right && !same(d, left, base)
+    let source: Option<Entry> = if to_right || both { left } else { right }
+    let target: Option<Entry> = if to_right || both { right } else { left }
+    let action: str = "put "
+    let reason: str = "changed "
+    if both {
+        action = "conflict "
+        reason = "both "
+    } else if source is .None {
+        action = "quarantine "
+        reason = "deleted "
+    } else if target.is_some() && is_dir(source) != is_dir(target) {
+        action = "conflict "
+        reason = "types "
+    } else {
+        if is_dir(source) { action = "mkdir " }
+        if target is .None { reason = "new " }
+    }
+    out.push_str(action)
+    out.push_str(if to_right || both { "lr " } else { "rl " })
+    push_kind(mut out, source)
+    push_kind(mut out, target)
+    let size: Option<u64> = .None
+    if source is .Some(e) {
+        if !e.dir { size = .Some(e.size) }
+    }
+    if size is .Some(bytes) { out.push_u64(bytes) } else { out.push_byte('-') }
+    out.push_byte(' ')
+    push_sha(mut out, d, source)
+    push_sha(mut out, d, target)
+    push_sha(mut out, d, base)
+    out.push_str(reason)
+    out.push_bytes(d[path.from..path.to])
+    out.push_byte('\n')
+}
+
+priv fn at_or_none(entries: Vec<Entry>, index: u64) -> Option<Entry> {
+    if index < entries.len() { .Some(entries[index]) } else { .None }
+}
+
+/// The first of two paths in byte order.
+priv fn first(d: [u8], a: Option<Entry>, b: Option<Entry>) -> Option<Entry> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => if std.bytes.cmp(d[x.from..x.to], d[y.from..y.to]) is .Greater { b } else { a },
+        (.Some(_), .None) => a,
+        _ => b,
+    }
+}
+
+priv fn at_path(d: [u8], item: Option<Entry>, path: Entry) -> Option<Entry> {
+    if item is .Some(e) {
+        if same_path(d, e, path) { return item }
+    }
+    .None
+}
+
+/// The plan for one comparison.
+pub fn plan(d: [u8]) -> std.bytes.Bytes fails { Bad } {
+    let header: str = "syncslop-compare 1\n"
+    if !std.bytes.starts_with(d, header) { fail Bad {} }
+    let at: u64 = header.len()
+    let name: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096)
+    let base: Vec<Entry> = read_side(d, mut at, "S baseline ", mut name)?
+    let left: Vec<Entry> = read_side(d, mut at, "S left ", mut name)?
+    let right: Vec<Entry> = read_side(d, mut at, "S right ", mut name)?
+    if !std.bytes.eq(d[at..d.len()], "E\n") { fail Bad {} }
+
+    let operations: std.bytes.Bytes = std.bytes.Bytes.new()
+    let unchanged: u64 = 0
+    let b: u64 = 0
+    let l: u64 = 0
+    let r: u64 = 0
+    while true {
+        let in_base: Option<Entry> = at_or_none(base, b)
+        let in_left: Option<Entry> = at_or_none(left, l)
+        let in_right: Option<Entry> = at_or_none(right, r)
+        let .Some(path) = first(d, first(d, in_base, in_left), in_right) else { break }
+        let old: Option<Entry> = at_path(d, in_base, path)
+        let one: Option<Entry> = at_path(d, in_left, path)
+        let two: Option<Entry> = at_path(d, in_right, path)
+        if old.is_some() { b += 1 }
+        if one.is_some() { l += 1 }
+        if two.is_some() { r += 1 }
+        if path.git { continue }
+        if same(d, one, two) {
+            unchanged += 1
+        } else {
+            push_operation(mut operations, d, path, old, one, two)
+        }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(operations.len() + 64)
+    out.push_str("syncslop-plan 1\nunchanged ")
+    out.push_u64(unchanged)
+    out.push_byte('\n')
+    out.push_bytes(operations)
+    out.push_str("end\n")
+    out
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+    let answer: std.bytes.Bytes = plan(input) catch { Bad {} => std.bytes.Bytes.from_vec(std.bytes.of_str("invalid\n")) }
+    std.sys.Stdio.write_out(answer)?
+}
