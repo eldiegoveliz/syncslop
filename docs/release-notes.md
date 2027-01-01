@@ -1,3 +1,18 @@
+## 0.4.7
+
+Versions now have three numbers. 0.4.7 comes after 0.4.6.23 and installs over it.
+
+- Android: sync starts again by itself after you restart the phone and unlock it. If it cannot
+  start, Syncslop shows a notification, if you allow them.
+- Android: first setup finishes when a Termux settings file was edited before, and keeps your
+  version. It no longer waits forever, and a repeated tap does not start a second install.
+- Android: after an interruption, **Resume sync with Termux** on Home brings sync back.
+- Android: the setup button is near the top and stays in place when a message appears or goes.
+- Pairing: if the other device is asleep or out of reach, Syncslop keeps trying until the
+  invitation expires. You no longer need to enter the code again.
+- Linux: installing without WebKitGTK no longer ends in an error. Sync runs, and the message
+  names the packages that the window needs.
+
 ## 0.4.6.23
 
 - Syncslop no longer syncs Git's own data: any `.git` folder, or the `.git` file of a
