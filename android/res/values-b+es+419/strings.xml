@@ -116,7 +116,7 @@
     <string name="close">Cerrar</string>
     <string name="code_copied">Código copiado.</string>
     <string name="compare_phone_laptop">Compara el teléfono y la computadora</string>
-    <string name="computer_paired">La computadora está vinculada. Ahora elige una carpeta.</string>
+    <string name="computer_paired">Respuesta guardada. Mantén ambos dispositivos activos hasta que se conecten.</string>
     <string name="confirm_app_update">Confirmar actualización de Syncslop</string>
     <string name="confirm_bundled_engine">¿Actualizar el motor de Termux cuando terminen las transferencias en curso? Con versiones anteriores, primero detén la sincronización. Las tareas guardadas se reanudarán después del reinicio.</string>
     <string name="confirm_restore_release">¿Restaurar la versión anterior y conservar el estado actual del dispositivo?</string>
@@ -153,7 +153,7 @@
     <string name="dashboard_unreachable">No se puede acceder al panel. Se volverá a consultar el estado de sincronización en breve.</string>
     <string name="dashboard_update_checks_enabled">Búsqueda de actualizaciones del panel activada</string>
     <string name="data_folder_detail">Carpeta de datos: %1$s</string>
-    <string name="default_data_folder">Carpeta de datos: nueva carpeta Syncslop-peer en Termux</string>
+    <string name="default_data_folder">Carpeta predeterminada en Termux: Syncslop-peer/files</string>
     <string name="deleted_kind">eliminado</string>
     <string name="delivery_history_unavailable">Historial de entregas no disponible</string>
     <string name="delivery_rate">%1$d s desde que se puso en cola · Promedio de %2$s/s</string>
@@ -203,7 +203,7 @@
     <string name="get_termux">Descargar Termux</string>
     <string name="get_termux_in_browser">Abre github.com/termux/termux-app en tu navegador para descargar Termux.</string>
     <string name="getting_phone_ready">Preparando este teléfono…</string>
-    <string name="getting_termux_ready">Preparando Termux…</string>
+    <string name="getting_termux_ready">Preparando Python y OpenSSL. Puede tardar hasta 10 minutos.</string>
     <string name="grant_termux_folder">Si Android te pide permiso, toca «Permitir». En el selector de carpetas, elige Termux y toca «Usar esta carpeta».</string>
     <string name="hide_file_operations">Ocultar operaciones de archivos</string>
     <string name="higher_text_contrast">Mayor contraste del texto</string>
@@ -529,9 +529,9 @@
     <string name="scan_reconnect_path">Vuelve a conectar la carpeta original o restaura el archivo faltante y reintenta. Conserva los originales hasta confirmar sus respaldos.</string>
     <string name="private_diagnostics_consent">Compartir diagnósticos del dispositivo y los procesos con mi panel privado y permitir la administración del motor</string>
 
-    <string name="setupguide_install">1. Instala Termux desde F-Droid o sus versiones oficiales en GitHub. Ábrelo una vez y espera a que aparezca la línea de comandos. Luego vuelve aquí.</string>
-    <string name="setupguide_ready">2. Permite que Syncslop ejecute comandos de Termux. En el selector de carpetas, abre el menú, elige Termux y toca Usar esta carpeta → Permitir.</string>
-    <string name="setupguide_steps">3. Syncslop instala Python y openssl-tool en Termux. Necesitas internet si faltan estos paquetes. Mantén ambas apps abiertas hasta que termine.\n\n4. El motor de sincronización firmado se instala desde esta app. Continúa a Dispositivos para conectar el otro equipo.</string>
+    <string name="setupguide_install">1. Obtener Termux abre GitHub. En Assets, instala el APK universal. Abre Termux, espera a que aparezca la línea de comandos y vuelve aquí.</string>
+    <string name="setupguide_ready">2. Termux ejecuta la sincronización en este teléfono. Permite los comandos y elige Termux → Usar esta carpeta → Permitir para habilitar el acceso. Compartirás otra carpeta. Si se abre una terminal, vuelve a Syncslop sin escribir nada.</string>
+    <string name="setupguide_steps">3. Si faltan Python y OpenSSL, se necesita internet. La descarga puede ser de unos 120 MB. Mantén ambas aplicaciones abiertas.\n\n4. Syncslop instala el motor firmado incluido en la aplicación. Ve a Dispositivos para conectar una computadora.</string>
     <string name="setupguide_open_termux">Abrir Termux</string>
     <string name="setupguide_help">Ayuda y recuperación de la instalación</string>
     <string name="setupguide_packages">Python u OpenSSL no se instalaron</string>
@@ -617,9 +617,9 @@
         <item quantity="other">%d carpetas</item>
     </plurals>
     <plurals name="devices_count">
-        <item quantity="one">%d dispositivo vinculado</item>
-        <item quantity="many">%d dispositivos vinculados</item>
-        <item quantity="other">%d dispositivos vinculados</item>
+        <item quantity="one">%d dispositivo</item>
+        <item quantity="many">%d dispositivos</item>
+        <item quantity="other">%d dispositivos</item>
     </plurals>
     <plurals name="need_you_count">
         <item quantity="one">%d requiere atención</item>
@@ -772,4 +772,12 @@
     <string name="reach_unexpected">Hubo una respuesta, pero no era un estado de sincronización. Si esta red Wi-Fi pide iniciar sesión, hazlo primero. Syncslop sigue comprobando.</string>
     <string name="reach_paused_title">El estado está en pausa</string>
     <string name="reach_paused">Inicia el monitoreo de estado para ver la sincronización aquí. Tus archivos pueden seguir sincronizándose.</string>
+    <string name="recover_engine">Reanudar con Termux</string>
+    <string name="resume_termux">Abre Termux y vuelve aquí sin escribir nada. Syncslop iniciará la sincronización cuando vuelvas.</string>
+    <string name="terminal_return">Vuelve a Syncslop. No necesitas escribir nada.</string>
+    <string name="saved_devices">Dispositivos guardados</string>
+    <string name="file_location">Archivos en este teléfono</string>
+    <string name="first_contact">Esperando la primera conexión</string>
+    <string name="package_failure">No se pudo preparar Python u OpenSSL. Revisa tu conexión a internet y vuelve a intentarlo, o usa la ayuda de configuración para revisar el repositorio de Termux.</string>
+    <string name="setup_timeout">Se agotó el tiempo de configuración. Abre Termux, revisa tu conexión a internet y vuelve a intentarlo. Si lo necesitas, usa la ayuda de configuración.</string>
 </resources>

@@ -145,6 +145,7 @@ final class NativePeerControls {
         hint.setText(R.string.pairflow_paste_help);
         content.addView(hint);
         EditText input = new EditText(activity);
+        input.setMaxLines(3);
         input.setHint(invitation ? activity.getString(R.string.paste_invitation) : activity.getString(R.string.paste_reply));
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -172,6 +173,7 @@ final class NativePeerControls {
                 } catch (IllegalArgumentException invalid) { input.setError(activity.getString(R.string.paste_full_code)); }
             });
         });
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.show();
     }
 

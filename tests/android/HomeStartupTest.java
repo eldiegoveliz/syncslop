@@ -62,6 +62,13 @@ public class HomeStartupTest {
     @Test public void installScreenShowsSetupSteps() {
         MainActivity activity = launch();
         activity.showPeerScreen("install");
+        assertPageContains(activity, R.string.setupguide_install);
+        assertPageContains(activity, R.string.setupguide_ready);
         assertPageContains(activity, R.string.setupguide_steps);
+    }
+
+    @Test public void engineFailureOffersRecoveryOnHome() {
+        prefs.edit().putBoolean("peer_enabled", true).putBoolean("peer_overview_failed", true).commit();
+        assertPageContains(launch(), R.string.recover_engine);
     }
 }

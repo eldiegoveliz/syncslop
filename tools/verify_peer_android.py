@@ -62,11 +62,16 @@ public final class VerifyPeerTermux {
   require(Boolean.TRUE.equals(c.started.extras.get("com.termux.RUN_COMMAND_BACKGROUND")),"background");
   PendingIntent p=(PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT");
   require(p!=null&&action.equals(p.intent.getStringExtra("peer_action")),"typed callback");
-  require(p.flags==(PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_UPDATE_CURRENT),"callback flags");
+  require(p.flags==(PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_ONE_SHOT),"callback flags");
   require((Long)c.values.get("peer_running_until")>System.currentTimeMillis(),"inflight guard");
   return (String[])c.started.extras.get("com.termux.RUN_COMMAND_ARGUMENTS");}
  static void callback(Context c,String action,String stdout){Bundle b=new Bundle();b.putInt("exitCode",0);b.putInt("err",-1);b.putString("stdout",stdout);
-  new PeerTermuxResult().onReceive(c,new Intent("result").putExtra("peer_action",action).putExtra("result",b));}
+  if(!action.equals(c.values.get("peer_active_action"))){
+   c.values.put("peer_active_action",action);c.values.put("peer_attempt","fixture");
+   c.values.put("peer_running_until",System.currentTimeMillis()+30000);
+  }
+  new PeerTermuxResult().onReceive(c,new Intent("result").putExtra("peer_action",action)
+   .putExtra("peer_attempt",(String)c.values.get("peer_attempt")).putExtra("result",b));}
  public static void main(String[] args)throws Exception{
   Context c=context(args[1]);
   if(args[0].equals("handoff")||args[0].equals("execute")){
@@ -96,7 +101,17 @@ public final class VerifyPeerTermux {
    }
    legacy(c);
   }else{
-   PeerTermuxAccess.send(c,"prepare");callback(c,"prepare","");handoff(c,"bootstrap");legacy(c);
+   PeerTermuxAccess.send(c,"prepare");handoff(c,"prepare");
+   Intent first=c.started;
+   PeerTermuxAccess.send(c,"prepare");require(first==c.started,"no duplicate install");
+   Intent late=((PendingIntent)first.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
+   c.values.put("peer_running_until",1L);PeerTermuxAccess.expire(ReportService.prefs(c));
+   require(c.values.get("peer_status").toString().contains("timed out"),"lost callback recovery");
+   PeerTermuxAccess.send(c,"prepare");Intent retry=c.started;
+   Bundle success=new Bundle();success.putInt("exitCode",0);
+   new PeerTermuxResult().onReceive(c,late.putExtra("result",success));
+   require(c.started==retry&&"prepare".equals(c.values.get("peer_active_action")),"late result ignored");
+   callback(c,"prepare","");handoff(c,"bootstrap");legacy(c);
    callback(c,"bootstrap","{\"action\":\"bootstrap\",\"peer_result\":{\"running\":true}}");
    require(Boolean.TRUE.equals(c.values.get("peer_enabled")),"enabled standalone");legacy(c);
    require(c.values.get("peer_status").toString().contains("Return"),"background return instruction");
@@ -154,7 +169,7 @@ public final class VerifyPeerTermux {
    callback(c,"resume_update","{\"action\":\"resume_update\",\"peer_result\":{\"phase\":\"complete\"}}");
    require(!c.values.containsKey("peer_update_request"),"completed retry cleared");
    c.values.put("peer_auto_update",false);
-   c.values.put("peer_running_until",0L);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+   c.values.put("peer_running_until",System.currentTimeMillis()+120000);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
    c.started=null;c.values.put("termux_running_until",0L);TermuxAccess.collect(c);
    require(c.started==null,"legacy upgrade defaults to private reports off");
@@ -217,10 +232,15 @@ public class PackageInfo {public String versionName;public PackageInfo(String v)
     values['android/app/PendingIntent.java'] = '''package android.app;
 import android.content.*;import android.os.*;
 public class PendingIntent implements Parcelable {
- public static final int FLAG_UPDATE_CURRENT=134217728,FLAG_MUTABLE=33554432;
+ public static final int FLAG_ONE_SHOT=1073741824,FLAG_UPDATE_CURRENT=134217728,FLAG_MUTABLE=33554432;
  public Intent intent;public int flags;
  public static PendingIntent getBroadcast(Context c,int code,Intent i,int f){PendingIntent p=new PendingIntent();p.intent=i;p.flags=f;return p;}
  public int describeContents(){return 0;}public void writeToParcel(Parcel p,int f){}
+}'''
+    values['dev/syncslop/reporter/WorkerTermuxInstall.java'] = '''package dev.syncslop.reporter;
+final class WorkerTermuxInstall {
+ static void rebooted(android.content.Context context){}
+ static void maybe(android.content.Context context,boolean force){}
 }'''
     values['dev/syncslop/reporter/MainActivity.java'] = '''package dev.syncslop.reporter;
 final class MainActivity {public String opened;public void runOnUiThread(Runnable r){r.run();}
@@ -311,14 +331,18 @@ def verify(args, root):
         'root=Path(__file__).parent\n' +
         '(root/"pkg-calls.json").write_text(json.dumps(sys.argv[1:]))\n' +
         'mode=os.environ.get("SYNCSLOP_PREPARE_FIXTURE", "install")\n' +
+        'assert os.environ["DEBIAN_FRONTEND"]=="noninteractive" and not sys.stdin.read()\n' +
+        'assert Path(os.environ["APT_CONFIG"]).read_text().strip()==\'Dpkg::Options:: "--force-confold";\'\n' +
+        'if mode=="hang":import time;time.sleep(60)\n' +
         'if mode=="fail":sys.exit(28)\n' +
         'if mode=="install" and "openssl-tool" in sys.argv[1:]:\n' +
         ' (root/"openssl").symlink_to(' + repr(openssl) + ')\n')
     pkg.chmod(0o700)
     prepared = prepare_file.read_text().replace('/data/data/com.termux/files/usr/bin', str(prefix))
     def prepare(mode):
-        return subprocess.run(['sh', '-c', prepared], capture_output=True,
+        return subprocess.run(['sh', '-c', prepared.replace('timeout -k 15 600', 'timeout -k 1 1') if mode == 'hang' else prepared], capture_output=True,
                               env={**os.environ, 'SYNCSLOP_PREPARE_FIXTURE': mode}, timeout=20)
+    assert prepare('hang').returncode == 124, 'Unresponsive package command must time out'
     assert prepare('claim-success').returncode != 0, 'Missing executable cannot report preparation success'
     assert prepare('fail').returncode == 28, 'Package failure must reach the Android callback'
     assert prepare('install').returncode == 0
@@ -371,12 +395,16 @@ def verify(args, root):
         assert stored.read_bytes() == data
         overview = execute('status')['peer_result']
         assert overview['title'] == 'Connect another device', overview
+        for peer in ({}, {'confirmed': False}, {'confirmed': True, 'error': 'offline'}):
+            waiting = installer.android_overview({'running': True, 'peers': {'desktop': peer}})
+            assert waiting['title'] == 'Waiting for a device' and waiting['devices'][0]['state'] != 'Paired'
         assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices',
                                  'can_add_folder', 'needs_network', 'engine_version', 'activity'}
         assert overview['folder_count'] == 1 and overview['device_count'] == 0
         assert overview['folders'][0]['name'] == config['collections'][0]['id']
         folder = overview['folders'][0]
-        assert set(folder) - {'scan_path'} == {'name', 'state', 'tone', 'mode', 'scanned', 'changed', 'phase', 'targets'}
+        assert folder['location'] == 'Termux / Syncslop-peer/files', folder
+        assert set(folder) - {'scan_path', 'location'} == {'name', 'state', 'tone', 'mode', 'scanned', 'changed', 'phase', 'targets'}
         if 'scan_path' in folder:
             assert folder['scan_path'] == 'fixture.txt'
         assert overview['engine_version'] == 1

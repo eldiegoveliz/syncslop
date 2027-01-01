@@ -2,6 +2,10 @@
 <resources>
     <!-- Stable English messages from installed engines, servers, and saved status. -->
     <array name="legacy_statuses">
+        <item>@string/device</item>
+        <item>@string/first_contact</item>
+        <item>@string/package_failure</item>
+        <item>@string/setup_timeout</item>
         <item>@string/after_boot_open</item>
         <item>@string/after_boot_reporter</item>
         <item>@string/allow_then_retry_update</item>

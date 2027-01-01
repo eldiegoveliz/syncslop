@@ -1332,12 +1332,14 @@ def android_overview(value):
                 row['can_retry'] = True
             if source_issues.get('count'):
                 row.update(source_issue_count=source_issues['count'], source_issues=source_issues.get('issues', []), can_retry=True)
+            if folder.get('location'):
+                row['location'] = folder['location']
             folder_rows.append(row)
         for peer_id, peer in list(peers.items())[:64]:
             name = ''.join(c for c in (peer.get('name') or '')[:80] if c.isprintable()).strip()
             pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
-            state = ('Status unavailable' if unavailable else 'Waiting for first connection' if peer.get('confirmed') is False else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
-            device_rows.append({'id': peer_id, 'name': name or 'Paired device', 'state': state,
+            state = ('Status unavailable' if unavailable else 'Waiting for first connection' if peer.get('confirmed') is not True else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
+            device_rows.append({'id': peer_id, 'name': name or 'Device', 'state': state,
                                 'applied': peer.get('applied', 0), 'pending': peer.get('pending', 0),
                                 'tone': 'attention' if peer.get('error') else 'active' if pending and not unavailable else ''})
 
@@ -1388,7 +1390,7 @@ def android_overview(value):
 
     archive_wait = value.get('archive_pending_count', 0)
     sync_wait = value.get('pending_apply', 0) + sum(peer.get('pending', 0) for peer in peers.values())
-    if any(peer.get('error') for peer in peers.values()):
+    if any(peer.get('error') or peer.get('confirmed') is not True for peer in peers.values()):
         return status('Waiting for a device',
                       'Check that the other device is awake, connected, and running Syncslop.', 'attention')
     if archive_wait or sync_wait:
@@ -1528,7 +1530,17 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
         release_update_request(state, value['request_id'])
         return value
     if action in ('start', 'stop', 'status'):
-        return control(state, action)
+        result = control(state, action)
+        if action == 'status' and result.get('collections'):
+            # Only show user folders in Android storage or relative to the Termux picker.
+            roots = {item['id']: Path(item['root']) for item in _read(manifest['config_file'])['collections']}
+            for folder in result['collections']:
+                root = roots.get(folder['id'])
+                if root and root.is_relative_to(home):
+                    folder['location'] = 'Termux / ' + str(root.relative_to(home))
+                elif root and root.is_relative_to('/storage'):
+                    folder['location'] = str(root)
+        return result
     if action == 'open':
         control(state, 'start')
         return {'action': 'open_local_page', 'url': _local(state, _manifest(state), '/api/ticket', {})['url']}

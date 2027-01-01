@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
  private EditText server,code,peerMetadata;
  private static final String TERMUX_PERMISSION="com.termux.permission.RUN_COMMAND";
- private static final String TERMUX_SITE="https://github.com/termux/termux-app#installation";
+ private static final String TERMUX_SITE="https://github.com/termux/termux-app/releases/latest";
  private SharedPreferences preferences;
  AppAppearance appearance;
  private final java.util.Map<String, LinearLayout> settingsPages=new java.util.HashMap<>();
@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
  private long lastManualRefresh;
  private long lastVisibleCheck;
  private String dispatchingAction="";
- private boolean requestedResumeCheck;
+ private boolean requestedResumeCheck, startOnReturn;
  private final SharedPreferences.OnSharedPreferenceChangeListener peerChanges=(prefs,key)->{
   if("peer_native_receipt".equals(key))nativeControls.received();
   if(key!=null&&(key.startsWith("peer_")||key.startsWith("worker_install_"))&&peerScreen!=null)peerScreen.refresh();
@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
  private final Handler handler=new Handler();
  private final Runnable update=new Runnable(){public void run(){
   SharedPreferences preferences=ReportService.prefs(MainActivity.this);
+  PeerTermuxAccess.expire(preferences);
   boolean enabled=UpdateChoice.BUILTIN.equals(preferences.getString("update_mode",UpdateChoice.MANUAL))&&preferences.getBoolean("auto_updates",false)&&getPackageManager().canRequestPackageInstalls();
   if(automaticUpdates.isChecked()!=enabled){refreshingUpdates=true;try{automaticUpdates.setChecked(enabled);}finally{refreshingUpdates=false;}}
   String text=AppText.status(MainActivity.this,preferences.getString("peer_status","Standalone sync is not installed"));
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
   getWindow().getDecorView().setSystemUiVisibility(bars);
   if(Build.VERSION.SDK_INT>=29)getWindow().setNavigationBarContrastEnforced(false);
   String defaultScreen="home";
+  startOnReturn=state!=null&&state.getBoolean("start_on_return",false);
   screen=state==null?defaultScreen:state.getString("screen",defaultScreen);
   beforeSettings=state==null?defaultScreen:state.getString("before_settings",defaultScreen);
   if(state!=null){
@@ -498,11 +500,30 @@ public class MainActivity extends Activity {
   installPeer();
  }
 
+ void recoverEngine(){
+  if(peerBusy()){message(getString(R.string.syncslop_finishing_check));return;}
+  if(!hasTermux()){message(getString(R.string.install_termux_and_return));return;}
+  if(!canCheckPeerStatus()){
+   new AlertDialog.Builder(this).setMessage(R.string.allow_termux_commands)
+    .setPositiveButton(R.string.open_app_settings,(dialog,which)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+    .setNegativeButton(R.string.cancel,null).show();
+   return;
+  }
+  new AlertDialog.Builder(this).setMessage(R.string.resume_termux)
+   .setPositiveButton(R.string.setupguide_open_termux,(dialog,which)->{
+    Intent open=getPackageManager().getLaunchIntentForPackage("com.termux");
+    if(open==null){message(getString(R.string.open_termux_retry));return;}
+    try{startOnReturn=true;startActivity(open);}
+    catch(ActivityNotFoundException error){startOnReturn=false;message(getString(R.string.open_termux_retry));}
+   }).setNegativeButton(R.string.cancel,null).show();
+ }
+
  void repairTermux(){
   preferences.edit().putBoolean("peer_access_recheck",true).apply();installPeer();
  }
 
  private void installPeer(){
+  if(peerBusy())return;
   savePeerOptions();
   if(!hasTermux()){message(getString(R.string.install_termux_and_return));return;}
   preferences.edit().putBoolean("peer_install_pending",true).putString("peer_status","").apply();
@@ -732,6 +753,7 @@ public class MainActivity extends Activity {
      preferences.edit().putBoolean("peer_install_pending",false).putBoolean("peer_access_recheck",peerAccess).apply();
      message(getString(R.string.open_termux_return));return;
     }
+    if(peerAccess)Toast.makeText(this,R.string.terminal_return,Toast.LENGTH_LONG).show();
     startActivity(open);
     new Thread(()->{try{
      Thread.sleep(1500);
@@ -760,6 +782,7 @@ public class MainActivity extends Activity {
   state.putString("screen",screen);state.putString("before_settings",beforeSettings);
   state.putString("detail_key",detailKey);state.putString("detail_title",detailTitle);
   state.putString("detail_parent",detailParent);state.putBoolean("detail_existing",detailExisting);
+  state.putBoolean("start_on_return",startOnReturn);
   super.onSaveInstanceState(state);
  }
 
@@ -773,6 +796,14 @@ public class MainActivity extends Activity {
   if(existingSync()!=null)refreshExistingStatus();
   // The signed worker in this APK installs itself without the server, and starts again if it stopped.
   WorkerTermuxInstall.opened(this);
+  if(startOnReturn){
+   startOnReturn=false;
+   if(preferences.getBoolean("peer_enabled",false)&&canCheckPeerStatus()&&!peerBusy()){
+    lastVisibleCheck=SystemClock.elapsedRealtime()-15000;
+    peerAction(preferences.getString("peer_update_request","").isEmpty()?"start":"resume_update");
+    return;
+   }
+  }
   if(preferences.getBoolean("peer_enabled",false)){
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;

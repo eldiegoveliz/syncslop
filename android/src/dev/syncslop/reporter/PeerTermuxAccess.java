@@ -49,7 +49,25 @@ final class PeerTermuxAccess {
   return m.find()&&(Integer.parseInt(m.group(1))>0||Integer.parseInt(m.group(2))>=109);
  }
  // Termux puts the OpenSSL executable in openssl-tool; openssl is the library.
- static final String PREPARE = "if [ ! -x /data/data/com.termux/files/usr/bin/python ] || [ ! -x /data/data/com.termux/files/usr/bin/openssl ]; then /data/data/com.termux/files/usr/bin/pkg install -y python openssl-tool || exit $?; fi; test -x /data/data/com.termux/files/usr/bin/python && test -x /data/data/com.termux/files/usr/bin/openssl && /data/data/com.termux/files/usr/bin/python -c 'import ssl,sqlite3,ctypes' && /data/data/com.termux/files/usr/bin/openssl version >/dev/null";
+ // Scope dpkg policy to this pkg process. Keep locally edited conffiles, including openssl.cnf.
+ static final String BIN="/data/data/com.termux/files/usr/bin/";
+ static final String PREPARE =
+   "export PATH="+BIN+":$PATH; "
+   +"if [ ! -x "+BIN+"python ] || [ ! -x "+BIN+"openssl ]; then "
+   +"cfg=$(mktemp) || exit 1; trap 'rm -f \"$cfg\"' EXIT; "
+   +"echo 'Dpkg::Options:: \"--force-confold\";' >\"$cfg\" || exit 1; "
+   +"APT_CONFIG=\"$cfg\" DEBIAN_FRONTEND=noninteractive timeout -k 15 600 "+BIN+"pkg install -y python openssl-tool </dev/null || exit $?; fi; "
+   +BIN+"python -c 'import ssl,sqlite3,ctypes' && "+BIN+"openssl version >/dev/null";
+
+ static synchronized void expire(SharedPreferences prefs){
+  String action=prefs.getString("peer_active_action","");
+  if(action.isEmpty()||prefs.getLong("peer_running_until",0)>System.currentTimeMillis())return;
+  SharedPreferences.Editor edit=prefs.edit().remove("peer_active_action").remove("peer_attempt").remove("peer_running_until");
+  if(action.equals("prepare")||action.equals("bootstrap")||action.equals("prerequisites"))
+   edit.putBoolean("peer_install_pending",false).putString("peer_status","Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.");
+  if(action.equals("status")||action.equals("start"))edit.putBoolean("peer_overview_failed",true);
+  edit.apply();
+ }
  static synchronized void send(Context context,String action) throws Exception {
   send(context,action,null,null,null);
  }
@@ -58,6 +76,7 @@ final class PeerTermuxAccess {
   if(context.checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED)throw new IOException("Enable Termux access first");
   if(!supported(context.getPackageManager().getPackageInfo("com.termux",0).versionName))throw new IOException("Install Termux 0.109 or newer");
   SharedPreferences prefs=ReportService.prefs(context);
+  expire(prefs);
   if(System.currentTimeMillis()<prefs.getLong("peer_running_until",0))return;
   JSONObject request=new JSONObject();request.put("action",action);
   if(action.equals("native"))request.put("operation",operation).put("request_id",requestId).put("args",args);
@@ -73,12 +92,10 @@ final class PeerTermuxAccess {
   JSONObject payload=new JSONObject();payload.put("request",request);
   byte[] packageBody=null;
   Intent command=new Intent("com.termux.RUN_COMMAND");command.setClassName("com.termux","com.termux.app.RunCommandService");
-  if(action.equals("prepare")){
-   command.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/sh");
+  boolean packages=action.equals("prepare")||action.equals("prerequisites");
+  if(packages){
+   command.putExtra("com.termux.RUN_COMMAND_PATH",BIN+"sh");
    command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-c",PREPARE});
-  }else if(action.equals("prerequisites")){
-   command.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/pkg");
-   command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"install","-y","python","openssl-tool"});
   }else{
    payload.put("installer",Base64.getEncoder().encodeToString(asset(context,"peer_installer.py")));
    payload.put("public_key",new JSONObject(new String(asset(context,"peer_release_key.json"),"UTF-8")));
@@ -98,12 +115,14 @@ final class PeerTermuxAccess {
    command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-B","-c",PROGRAM});
   }
   Intent resultIntent=new Intent(context,PeerTermuxResult.class);resultIntent.putExtra("peer_action",action);
-  PendingIntent result=PendingIntent.getBroadcast(context,73+java.util.Arrays.asList("prepare","bootstrap","start","stop","status","open","check_update","update","rollback","bundle_status","bundle_update","resume_update","prerequisites","native").indexOf(action),resultIntent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
+  String attempt=UUID.randomUUID().toString();
+  resultIntent.putExtra("peer_attempt",attempt);
+  PendingIntent result=PendingIntent.getBroadcast(context,attempt.hashCode(),resultIntent,PendingIntent.FLAG_ONE_SHOT|PendingIntent.FLAG_MUTABLE);
   command.putExtra("com.termux.RUN_COMMAND_BACKGROUND",true);
   command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT",result);
   SharedPreferences.Editor pending=prefs.edit()
-      .putLong("peer_running_until",System.currentTimeMillis()+120000)
-      .putString("peer_active_action",action);
+      .putLong("peer_running_until",System.currentTimeMillis()+(packages?660000:action.equals("status")||action.equals("start")?30000:120000))
+      .putString("peer_active_action",action).putString("peer_attempt",attempt);
   if(!action.equals("status")&&!action.equals("native"))pending.putString("peer_status",action.equals("prepare")?"Preparing standalone sync…":"Sync "+action+" requested");
   ServerSocket listener=null;
   try{
@@ -122,7 +141,7 @@ final class PeerTermuxAccess {
    if(listener!=null)servePayload(listener,token,packageBody);
   }catch(Exception error){
    if(listener!=null)try{listener.close();}catch(IOException ignored){}
-   prefs.edit().putLong("peer_running_until",0).remove("peer_active_action").apply();
+   prefs.edit().putLong("peer_running_until",0).remove("peer_active_action").remove("peer_attempt").apply();
    throw error;
   }
  }

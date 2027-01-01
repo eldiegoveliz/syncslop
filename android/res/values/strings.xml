@@ -116,7 +116,7 @@
     <string name="close">Close</string>
     <string name="code_copied">Code copied.</string>
     <string name="compare_phone_laptop">Compare Phone and Laptop</string>
-    <string name="computer_paired">Computer paired. Choose a folder next.</string>
+    <string name="computer_paired">Reply saved. Keep both devices awake until they connect.</string>
     <string name="confirm_app_update">Confirm Syncslop app update</string>
     <string name="confirm_bundled_engine">Update the Termux engine when its current transfer batch finishes? Older engines need Stop sync first. Saved work resumes after restart.</string>
     <string name="confirm_restore_release">Restore the previous source release while keeping current device state?</string>
@@ -153,7 +153,7 @@
     <string name="dashboard_unreachable">Cannot reach your dashboard. Sync status is unknown; trying again shortly.</string>
     <string name="dashboard_update_checks_enabled">Dashboard update checks enabled</string>
     <string name="data_folder_detail">Data folder: %1$s</string>
-    <string name="default_data_folder">Data folder: new Syncslop-peer folder in Termux</string>
+    <string name="default_data_folder">Default folder in Termux: Syncslop-peer/files</string>
     <string name="deleted_kind">deleted</string>
     <string name="delivery_history_unavailable">Delivery history unavailable</string>
     <string name="delivery_rate">%1$d s from queue to receipt · %2$s/s average</string>
@@ -203,7 +203,7 @@
     <string name="get_termux">Get Termux</string>
     <string name="get_termux_in_browser">Open github.com/termux/termux-app in your browser to get Termux.</string>
     <string name="getting_phone_ready">Getting this phone ready…</string>
-    <string name="getting_termux_ready">Getting Termux ready…</string>
+    <string name="getting_termux_ready">Preparing Python and OpenSSL. This can take up to 10 minutes.</string>
     <string name="grant_termux_folder">Tap Allow if Android asks. In the folder picker, choose Termux and tap Use this folder.</string>
     <string name="hide_file_operations">Hide file operations</string>
     <string name="higher_text_contrast">Higher text contrast</string>
@@ -529,9 +529,9 @@
     <string name="scan_reconnect_path">Reconnect the original folder or restore the missing file, then retry. Keep originals until their backups are confirmed.</string>
     <string name="private_diagnostics_consent">Share device and process diagnostics with my private dashboard and enable worker management</string>
 
-    <string name="setupguide_install">1. Install Termux from F-Droid or its official GitHub releases. Open it once and wait for its prompt, then return here.</string>
-    <string name="setupguide_ready">2. Allow Syncslop to run Termux commands. In the folder picker, open the menu, choose Termux, then Use this folder → Allow.</string>
-    <string name="setupguide_steps">3. Syncslop installs Python and openssl-tool in Termux. Internet is needed if these packages are missing. Keep both apps open while this finishes.\n\n4. The signed sync engine installs from this app. Continue to Devices to connect your other device.</string>
+    <string name="setupguide_install">1. Get Termux opens GitHub. Under Assets, install the universal APK. Open Termux once, wait for the prompt, then return here.</string>
+    <string name="setupguide_ready">2. Termux runs the sync engine on this phone. Allow commands and select Termux → Use this folder → Allow so Syncslop can enable access. This is not the folder you will share. If a terminal opens, go back to Syncslop without typing.</string>
+    <string name="setupguide_steps">3. Missing Python and OpenSSL packages need internet. The download can be around 120 MB. Keep both apps open.\n\n4. Syncslop installs the signed engine from this app. Continue to Devices to connect a computer.</string>
     <string name="setupguide_open_termux">Open Termux</string>
     <string name="setupguide_help">Setup help and recovery</string>
     <string name="setupguide_packages">Python or OpenSSL did not install</string>
@@ -616,8 +616,8 @@
         <item quantity="other">%d folders</item>
     </plurals>
     <plurals name="devices_count">
-        <item quantity="one">%d paired device</item>
-        <item quantity="other">%d paired devices</item>
+        <item quantity="one">%d device</item>
+        <item quantity="other">%d devices</item>
     </plurals>
     <plurals name="need_you_count">
         <item quantity="one">%d needs you</item>
@@ -763,4 +763,12 @@
     <string name="reach_unexpected">Something answered, but not with a sync status. If this Wi-Fi asks you to sign in, do that first. Syncslop keeps checking.</string>
     <string name="reach_paused_title">Sync status is paused</string>
     <string name="reach_paused">Start status monitoring to see your sync here. Your files may still be syncing.</string>
+    <string name="recover_engine">Resume sync with Termux</string>
+    <string name="resume_termux">Open Termux, then return here without typing. Syncslop will start sync when you return.</string>
+    <string name="terminal_return">Return to Syncslop. No typing needed.</string>
+    <string name="saved_devices">Saved devices</string>
+    <string name="file_location">Files on this phone</string>
+    <string name="first_contact">Waiting for first connection</string>
+    <string name="package_failure">Python or OpenSSL could not be prepared. Check your internet connection and retry, or use Setup help to check the Termux repository.</string>
+    <string name="setup_timeout">Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.</string>
 </resources>

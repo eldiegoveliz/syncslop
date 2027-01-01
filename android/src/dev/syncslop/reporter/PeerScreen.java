@@ -562,11 +562,11 @@ final class PeerScreen {
         note = text("", 15, colors.muted, false);
         note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(content, note, 8);
+        setupSteps = text(activity.getString(R.string.setupguide_steps), 15, colors.muted, false);
+        add(content, setupSteps, 32);
         primary = actionRow(activity, "", "", R.drawable.sync_mark, activity::beginSetup);
         NativeUi.primary(activity, primary);
         addAction(content, primary, 24);
-        setupSteps = text(activity.getString(R.string.setupguide_steps), 15, colors.muted, false);
-        add(content, setupSteps, 32);
         setupOpen = actionRow(activity, R.string.setupguide_open_termux, "", () -> SetupGuide.openTermux(activity));
         add(content, setupOpen, 16);
         setupHelp = actionRow(activity, R.string.setupguide_help, "", () -> SetupGuide.recovery(activity));
@@ -585,9 +585,8 @@ final class PeerScreen {
 
     private void refreshInstall(boolean installed, boolean busy, String action) {
         boolean termux = activity.hasTermux();
-        label(detail, installed ? "" : termux
-                ? activity.getString(R.string.setupguide_ready)
-                : activity.getString(R.string.setupguide_install));
+        label(detail, installed ? "" : (termux ? "" : activity.getString(R.string.setupguide_install) + "\n\n")
+                + activity.getString(R.string.setupguide_ready));
         setupSteps.setVisibility(installed ? View.GONE : View.VISIBLE);
         setupOpen.setVisibility(termux && !installed ? View.VISIBLE : View.GONE);
         setupHelp.setVisibility(installed ? View.GONE : View.VISIBLE);
@@ -808,6 +807,7 @@ final class PeerScreen {
                 if (excluded > 0) meta.add(activity.getResources().getQuantityString(R.plurals.not_synced_count, excluded, excluded));
             }
             if (ready && !existing && folder.has("phase")) {
+                if (folder.has("location")) meta.add(folder.optString("location"));
                 if (folder.has("mode")) meta.add("vault".equals(folder.optString("mode")) ? activity.getString(R.string.vault_backup) : activity.getString(R.string.full_sync));
                 if (folder.optLong("scanned") > 0 || folder.optLong("changed") > 0)
                     meta.add(activity.getString(R.string.scan_progress_counts, folder.optLong("scanned"), folder.optLong("changed")));
@@ -994,6 +994,7 @@ final class PeerScreen {
             return;
         }
         if (folderPage) {
+            fact(activity.getString(R.string.file_location), item.optString("location"));
             // Controls sit next to the state they change, above the details.
             if (!activity.detailExisting && item.has("mode") && !"Waiting for storage".equals(state)) {
                 boolean paused = "Paused".equals(state);
@@ -1148,7 +1149,8 @@ final class PeerScreen {
     }
 
     private void snapshotRows(String stored, JSONObject data, boolean installed, boolean known, JSONObject existing) {
-        String signature = stored + "|" + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing
+        boolean recover = installed && (prefs.getBoolean("peer_overview_failed", false) || !activity.canCheckPeerStatus());
+        String signature = stored + "|" + recover + installed + known + prefs.getBoolean("peer_guide_pending", false) + existing
                 + activity.nativeControls().pending() + prefs.getString("clipboard_status", "") + workerSignature();
         if (signature.equals(renderedData)) return;
         renderedData = signature;
@@ -1257,7 +1259,7 @@ final class PeerScreen {
             titleAction(R.drawable.action_plus, R.string.connect_computer,
                     installed && !storage && !stopped && total > 0 ? () -> controls.pairing(data.optBoolean("needs_network")) : null);
             if (total > 0) {
-                section(activity.getString(R.string.paired));
+                section(activity.getString(R.string.saved_devices));
                 deviceRows(existingDevices, true, existingReady);
                 deviceRows(devices, false, known);
             } else if (known || !installed) {
@@ -1279,6 +1281,8 @@ final class PeerScreen {
                 primary = actionRow(activity, existing == null ? R.string.setup_this_phone : R.string.setup_direct_sync,
                         "", () -> activity.showPeerScreen("choice"));
             }
+        } else if (recover) {
+            primary = actionRow(activity, R.string.recover_engine, "", activity::recoverEngine);
         } else if (storage || stopped) {
             primary = actionRow(activity, storage ? R.string.retry_storage : R.string.start_sync, "",
                     () -> controls.run("retry", new JSONObject()));
@@ -1289,7 +1293,7 @@ final class PeerScreen {
         }
         if (primary == null && "home".equals(screen) && existing != null)
             primary = actionRow(activity, R.string.check_now, "", activity::refreshStatusPage);
-        if ("home".equals(screen) && existing != null && existing.optBoolean("failed") && !(installed && (storage || stopped))) {
+        if ("home".equals(screen) && existing != null && existing.optBoolean("failed") && !(installed && (recover || storage || stopped))) {
             reachActions(existing);
             return;
         }
@@ -1340,7 +1344,7 @@ final class PeerScreen {
             String tone = data.optString("tone");
             if (!installed) {
                 status = activity.getString(R.string.ready_to_start);
-                explanation = "";
+                explanation = activity.getString(R.string.setup_to_share_folders);
                 tone = "";
             } else if (checked == 0 && !busy && !activity.canCheckPeerStatus()) {
                 status = activity.getString(R.string.termux_attention);
@@ -1348,7 +1352,7 @@ final class PeerScreen {
                 tone = "attention";
             } else if (failed) {
                 status = activity.getString(R.string.status_unavailable);
-                explanation = activity.getString(R.string.pull_to_check_again);
+                explanation = activity.getString(R.string.resume_termux);
                 tone = "attention";
             } else if (stale) {
                 status = activity.getString(R.string.waiting_fresh_check);
