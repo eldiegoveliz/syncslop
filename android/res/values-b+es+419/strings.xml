@@ -529,7 +529,7 @@
     <string name="scan_reconnect_path">Vuelve a conectar la carpeta original o restaura el archivo faltante y reintenta. Conserva los originales hasta confirmar sus respaldos.</string>
     <string name="private_diagnostics_consent">Compartir diagnósticos del dispositivo y los procesos con mi panel privado y permitir la administración del motor</string>
 
-    <string name="setupguide_install">1. Obtener Termux abre GitHub. En Assets, instala el APK universal. Abre Termux, espera a que aparezca la línea de comandos y vuelve aquí.</string>
+    <string name="setupguide_install">1. Descargar Termux abre GitHub. En Assets, instala el APK universal. Abre Termux, espera a que aparezca la línea de comandos y vuelve aquí.</string>
     <string name="setupguide_ready">2. Termux ejecuta la sincronización en este teléfono. Permite los comandos y elige Termux → Usar esta carpeta → Permitir para habilitar el acceso. Compartirás otra carpeta. Si se abre una terminal, vuelve a Syncslop sin escribir nada.</string>
     <string name="setupguide_steps">3. Si faltan Python y OpenSSL, se necesita internet. La descarga puede ser de unos 120 MB. Mantén ambas aplicaciones abiertas.\n\n4. Syncslop instala el motor firmado incluido en la aplicación. Ve a Dispositivos para conectar una computadora.</string>
     <string name="setupguide_open_termux">Abrir Termux</string>
@@ -540,7 +540,7 @@
     <string name="setupguide_copy_open">Copiar comando y abrir Termux</string>
     <string name="setupguide_open_first">Abre Termux desde la lista de apps, espera a que aparezca la línea de comandos y vuelve aquí.</string>
     <string name="setupguide_picker_help">Abre Termux una vez y vuelve a intentar la instalación. Si falta el selector de carpetas, habilita la app Archivos de Android en Configuración.</string>
-    <string name="setupguide_package_help">En Termux, pega este comando y presiona Intro:\n\n%1$s\n\nEspera a que vuelva la línea de comandos, regresa aquí y toca Permitir e instalar otra vez. Si no puedes acceder al repositorio, ejecuta termux-change-repo en Termux, elige otro servidor principal y repite el comando.\n\nInstala Termux y Termux:Boot opcional desde la misma fuente. Conserva los datos de Termux al reparar la instalación.</string>
+    <string name="setupguide_package_help">Esto termina de configurar todos los paquetes pendientes de Termux y conserva la configuración local. En Termux, pega este comando y presiona Intro:\n\n%1$s\n\nEspera a que vuelva la línea de comandos, regresa aquí y toca Permitir y configurar otra vez. Si no puedes acceder al repositorio, ejecuta termux-change-repo en Termux, elige otro servidor principal y repite el comando.\n\nInstala Termux y Termux:Boot opcional desde la misma fuente. Conserva los datos de Termux al reparar la instalación.</string>
     <string name="pairflow_title">Conectar un dispositivo</string>
     <string name="pairflow_have_invitation">Pegar una invitación</string>
     <string name="pairflow_create">Crear una invitación</string>
@@ -780,4 +780,7 @@
     <string name="first_contact">Esperando la primera conexión</string>
     <string name="package_failure">No se pudo preparar Python u OpenSSL. Revisa tu conexión a internet y vuelve a intentarlo, o usa la ayuda de configuración para revisar el repositorio de Termux.</string>
     <string name="setup_timeout">Se agotó el tiempo de configuración. Abre Termux, revisa tu conexión a internet y vuelve a intentarlo. Si lo necesitas, usa la ayuda de configuración.</string>
+    <string name="saved_peer">Guardado</string>
+    <string name="setup_locked">La configuración de Termux está en curso. Espera a que termine antes de volver a intentarlo.</string>
+    <string name="setup_interrupted">Se interrumpió la instalación. Usa la ayuda de configuración para terminar de configurar los paquetes de Termux y vuelve a intentarlo.</string>
 </resources>

@@ -1338,7 +1338,11 @@ def android_overview(value):
         for peer_id, peer in list(peers.items())[:64]:
             name = ''.join(c for c in (peer.get('name') or '')[:80] if c.isprintable()).strip()
             pending = peer.get('waiting') or value.get('archive_targets_pending', {}).get(peer_id)
-            state = ('Status unavailable' if unavailable else 'Waiting for first connection' if peer.get('confirmed') is not True else 'Needs attention' if peer.get('error') else 'Work pending' if pending else 'Paired')
+            # Older engines have transfer counters but no authenticated-contact flag.
+            confirmed = peer.get('confirmed')
+            saved = 'Paired' if confirmed or peer.get('applied') or peer.get('received') else 'Saved'
+            state = ('Status unavailable' if unavailable else 'Waiting for first connection' if confirmed is False
+                     else 'Needs attention' if peer.get('error') else 'Work pending' if pending else saved)
             device_rows.append({'id': peer_id, 'name': name or 'Device', 'state': state,
                                 'applied': peer.get('applied', 0), 'pending': peer.get('pending', 0),
                                 'tone': 'attention' if peer.get('error') else 'active' if pending and not unavailable else ''})
@@ -1390,7 +1394,7 @@ def android_overview(value):
 
     archive_wait = value.get('archive_pending_count', 0)
     sync_wait = value.get('pending_apply', 0) + sum(peer.get('pending', 0) for peer in peers.values())
-    if any(peer.get('error') or peer.get('confirmed') is not True for peer in peers.values()):
+    if any(peer.get('error') or peer.get('confirmed') is False for peer in peers.values()):
         return status('Waiting for a device',
                       'Check that the other device is awake, connected, and running Syncslop.', 'attention')
     if archive_wait or sync_wait:
@@ -1406,6 +1410,8 @@ def android_overview(value):
     if any(peer.get('unshared_collections') for peer in peers.values()):
         return status('Match your folders', 'Open Folders to see what needs to be added on the other device.')
     if not folders:
+        if all(row['state'] == 'Saved' for row in device_rows):
+            return status('Saved devices', 'Choose the folders you want to share.')
         return status('Connected', 'Choose the folders you want to share.')
     return status('No sync changes waiting', '', 'ready')
 
@@ -1533,9 +1539,10 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
         result = control(state, action)
         if action == 'status' and result.get('collections'):
             # Only show user folders in Android storage or relative to the Termux picker.
-            roots = {item['id']: Path(item['root']) for item in _read(manifest['config_file'])['collections']}
             for folder in result['collections']:
-                root = roots.get(folder['id'])
+                if not folder.get('root'):
+                    continue
+                root = Path(folder['root'])
                 if root and root.is_relative_to(home):
                     folder['location'] = 'Termux / ' + str(root.relative_to(home))
                 elif root and root.is_relative_to('/storage'):

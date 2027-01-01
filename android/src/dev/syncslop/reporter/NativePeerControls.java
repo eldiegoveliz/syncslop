@@ -151,8 +151,10 @@ final class NativePeerControls {
         input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16000)});
         content.addView(input);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        scroll.addView(content);
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(invitation ? R.string.pairflow_have_invitation : R.string.pairflow_have_reply)
-                .setView(content).setPositiveButton(R.string.pairflow_review, null)
+                .setView(scroll).setPositiveButton(R.string.pairflow_review, null)
                 .setNeutralButton(R.string.pairflow_paste, null).setNegativeButton(R.string.cancel, null).create();
         dialog.setOnShowListener(visible -> {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {

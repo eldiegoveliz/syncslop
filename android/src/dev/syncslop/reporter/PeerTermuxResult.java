@@ -17,7 +17,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
   String attempt=intent.getStringExtra("peer_attempt");
   if(attempt==null||!attempt.equals(prefs.getString("peer_attempt",""))||!requested.equals(prefs.getString("peer_active_action","")))return;
   boolean overview="status".equals(requested);
-  SharedPreferences.Editor completed=prefs.edit().putLong("peer_running_until",0).remove("peer_active_action").remove("peer_attempt");
+  SharedPreferences.Editor completed=prefs.edit().putLong("peer_elapsed_until",0).remove("peer_active_action").remove("peer_attempt");
   completed.apply();
   if("native".equals(requested)){
    JSONObject result=null;
@@ -35,8 +35,11 @@ public class PeerTermuxResult extends BroadcastReceiver {
    if(value.getInt("exitCode",-1)!=0||value.getInt("err",-1)!=-1){
     if(overview||"start".equals(requested)){prefs.edit().putBoolean("peer_overview_failed",true).apply();return;}
     if(("prepare".equals(requested)||"prerequisites".equals(requested))&&value.getInt("err",-1)==-1){
+     int code=value.getInt("exitCode",-1);
      prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",
-       value.getInt("exitCode",-1)==124?"Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.":
+       code==75?"Termux setup is already running. Wait for it to finish before retrying.":
+       code==76||code==137?"Installation interrupted. Use Setup help to finish configuring Termux packages, then retry.":
+       code==124?"Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.":
        "Python or OpenSSL could not be prepared. Check your internet connection and retry, or use Setup help to check the Termux repository.").apply();
      return;
     }

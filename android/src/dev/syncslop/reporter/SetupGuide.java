@@ -11,7 +11,7 @@ import android.widget.Toast;
 
 /** Recovery actions are fixed, visible commands; no downloaded shell scripts. */
 final class SetupGuide {
-    static final String PACKAGES = "pkg update && pkg install python openssl-tool";
+    static final String PACKAGES = "dpkg --force-confold --configure -a && pkg update && pkg install python openssl-tool";
 
     static void openTermux(MainActivity activity) {
         Intent open = activity.getPackageManager().getLaunchIntentForPackage("com.termux");

@@ -63,9 +63,10 @@ public class MainActivity extends Activity {
   if(!clipboard.contentEquals(clipboardStatus.getText()))clipboardStatus.setText(clipboard);
   if(syncTitle.isShown())renderSyncStatus();
   if(peerScreen!=null)peerScreen.refresh();
-  nativeControls.poll();
+  if(startOnReturn)resumeEngine();
+  else nativeControls.poll();
   long now=SystemClock.elapsedRealtime();
-  if(now-lastVisibleCheck>=15000&&PeerScreen.isStatusPage(screen)
+  if(!startOnReturn&&!preferences.getBoolean("peer_overview_failed",false)&&now-lastVisibleCheck>=15000&&PeerScreen.isStatusPage(screen)
     &&preferences.getBoolean("peer_enabled",false)&&!peerBusy()&&!nativeControls.pending()){
    lastVisibleCheck=now;
    checkPeerStatus(false);
@@ -500,7 +501,29 @@ public class MainActivity extends Activity {
   installPeer();
  }
 
+ private void resumeEngine(){
+  if(peerBusy())return;
+  if(!preferences.getBoolean("peer_enabled",false)||!canCheckPeerStatus()){
+   startOnReturn=false;
+   return;
+  }
+  if(!preferences.getString("peer_update_request","").isEmpty()){
+   if(requestedRecoveryUpdate){
+    startOnReturn=false;
+    message(AppText.status(this,preferences.getString("peer_status","")));
+    return;
+   }
+   requestedRecoveryUpdate=true;
+   peerAction("resume_update");
+   return;
+  }
+  lastVisibleCheck=SystemClock.elapsedRealtime()-15000;
+  peerAction("start");
+  startOnReturn=false;
+ }
+ private boolean requestedRecoveryUpdate;
  void recoverEngine(){
+  PeerTermuxAccess.cancelStatus(preferences);
   if(peerBusy()){message(getString(R.string.syncslop_finishing_check));return;}
   if(!hasTermux()){message(getString(R.string.install_termux_and_return));return;}
   if(!canCheckPeerStatus()){
@@ -513,7 +536,7 @@ public class MainActivity extends Activity {
    .setPositiveButton(R.string.setupguide_open_termux,(dialog,which)->{
     Intent open=getPackageManager().getLaunchIntentForPackage("com.termux");
     if(open==null){message(getString(R.string.open_termux_retry));return;}
-    try{startOnReturn=true;startActivity(open);}
+    try{requestedRecoveryUpdate=false;startActivity(open);handler.removeCallbacks(update);startOnReturn=true;}
     catch(ActivityNotFoundException error){startOnReturn=false;message(getString(R.string.open_termux_retry));}
    }).setNegativeButton(R.string.cancel,null).show();
  }
@@ -542,7 +565,7 @@ public class MainActivity extends Activity {
  }
 
  boolean peerBusy(){
-  return !dispatchingAction.isEmpty()||preferences.getLong("peer_running_until",0)>System.currentTimeMillis();
+  return !dispatchingAction.isEmpty()||preferences.getLong("peer_elapsed_until",0)>SystemClock.elapsedRealtime();
  }
 
  String activePeerAction(){
@@ -797,18 +820,15 @@ public class MainActivity extends Activity {
   // The signed worker in this APK installs itself without the server, and starts again if it stopped.
   WorkerTermuxInstall.opened(this);
   if(startOnReturn){
-   startOnReturn=false;
-   if(preferences.getBoolean("peer_enabled",false)&&canCheckPeerStatus()&&!peerBusy()){
-    lastVisibleCheck=SystemClock.elapsedRealtime()-15000;
-    peerAction(preferences.getString("peer_update_request","").isEmpty()?"start":"resume_update");
-    return;
-   }
+   PeerTermuxAccess.cancelStatus(preferences);
+   resumeEngine();
+   return;
   }
   if(preferences.getBoolean("peer_enabled",false)){
    if(!preferences.getString("peer_update_request","").isEmpty()||(!requestedResumeCheck&&preferences.getBoolean("peer_auto_update",false))){
     requestedResumeCheck=true;
     peerAction(preferences.getString("peer_update_request","").isEmpty()?"bundle_status":"resume_update");
-   }else if(PeerScreen.isStatusPage(screen))checkPeerStatus(false);
+   }else if(PeerScreen.isStatusPage(screen)&&!preferences.getBoolean("peer_overview_failed",false))checkPeerStatus(false);
   }
  }
 

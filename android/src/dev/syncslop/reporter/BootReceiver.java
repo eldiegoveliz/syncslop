@@ -5,7 +5,7 @@ public class BootReceiver extends BroadcastReceiver {
   if(Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())){
    SharedPreferences prefs=ReportService.prefs(context);
    // No previous Termux command can still be running after a reboot.
-   prefs.edit().remove("peer_running_until").remove("peer_overview_at").remove("peer_overview").apply();
+   prefs.edit().remove("peer_elapsed_until").remove("peer_native_id").remove("peer_native_op").remove("peer_overview_at").remove("peer_overview").apply();
    PeerTermuxAccess.expire(prefs);
    WorkerTermuxInstall.rebooted(context);
   }

@@ -540,7 +540,7 @@
     <string name="setupguide_copy_open">Copy command and open Termux</string>
     <string name="setupguide_open_first">Open Termux from your app list, wait for its prompt, then return here.</string>
     <string name="setupguide_picker_help">Open Termux once, then retry setup. If the folder picker is missing, enable the Android Files app in Settings.</string>
-    <string name="setupguide_package_help">In Termux, paste this command and press Enter:\n\n%1$s\n\nWait for the prompt, return here, and retry Allow and set up. If a repository cannot be reached, run termux-change-repo in Termux, choose another main mirror, then retry the command.\n\nUse Termux and optional Termux:Boot from the same source. Keep existing Termux data when repairing setup.</string>
+    <string name="setupguide_package_help">This finishes configuring all pending Termux packages and keeps local settings. In Termux, paste this command and press Enter:\n\n%1$s\n\nWait for the prompt, return here, and retry Allow and set up. If a repository cannot be reached, run termux-change-repo in Termux, choose another main mirror, then retry the command.\n\nUse Termux and optional Termux:Boot from the same source. Keep existing Termux data when repairing setup.</string>
     <string name="pairflow_title">Connect a device</string>
     <string name="pairflow_have_invitation">Paste an invitation</string>
     <string name="pairflow_create">Create an invitation</string>
@@ -771,4 +771,7 @@
     <string name="first_contact">Waiting for first connection</string>
     <string name="package_failure">Python or OpenSSL could not be prepared. Check your internet connection and retry, or use Setup help to check the Termux repository.</string>
     <string name="setup_timeout">Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.</string>
+    <string name="saved_peer">Saved</string>
+    <string name="setup_locked">Termux setup is already running. Wait for it to finish before retrying.</string>
+    <string name="setup_interrupted">Installation interrupted. Use Setup help to finish configuring Termux packages, then retry.</string>
 </resources>

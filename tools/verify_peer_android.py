@@ -63,13 +63,15 @@ public final class VerifyPeerTermux {
   PendingIntent p=(PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT");
   require(p!=null&&action.equals(p.intent.getStringExtra("peer_action")),"typed callback");
   require(p.flags==(PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_ONE_SHOT),"callback flags");
-  require((Long)c.values.get("peer_running_until")>System.currentTimeMillis(),"inflight guard");
+  require((Long)c.values.get("peer_elapsed_until")>android.os.SystemClock.elapsedRealtime(),"inflight guard");
   return (String[])c.started.extras.get("com.termux.RUN_COMMAND_ARGUMENTS");}
- static void callback(Context c,String action,String stdout){Bundle b=new Bundle();b.putInt("exitCode",0);b.putInt("err",-1);b.putString("stdout",stdout);
-  if(!action.equals(c.values.get("peer_active_action"))){
+ static void syntheticCallback(Context c,String action,String stdout){
+   // Isolate result projection from transport in tests that do not dispatch a command.
    c.values.put("peer_active_action",action);c.values.put("peer_attempt","fixture");
-   c.values.put("peer_running_until",System.currentTimeMillis()+30000);
-  }
+   c.values.put("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+30000);
+   callback(c,action,stdout);
+ }
+ static void callback(Context c,String action,String stdout){Bundle b=new Bundle();b.putInt("exitCode",0);b.putInt("err",-1);b.putString("stdout",stdout);
   new PeerTermuxResult().onReceive(c,new Intent("result").putExtra("peer_action",action)
    .putExtra("peer_attempt",(String)c.values.get("peer_attempt")).putExtra("result",b));}
  public static void main(String[] args)throws Exception{
@@ -101,11 +103,21 @@ public final class VerifyPeerTermux {
    }
    legacy(c);
   }else{
+   PeerTermuxAccess.send(c,"status");
+   Intent missing=((PendingIntent)c.started.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
+   PeerTermuxAccess.cancelStatus(ReportService.prefs(c));
+   PeerTermuxAccess.send(c,"start");handoff(c,"start");
+   new PeerTermuxResult().onReceive(c,missing.putExtra("result",new Bundle()));
+   require("start".equals(c.values.get("peer_active_action")),"lost status cannot overwrite start");
+   callback(c,"start","{\"action\":\"start\",\"peer_result\":{\"running\":true}}");
+   PeerTermuxAccess.send(c,"native","retry","fixture",new JSONObject());
+   c.values.put("peer_elapsed_until",1L);PeerTermuxAccess.expire(ReportService.prefs(c));
+   require("{}".equals(c.values.remove("peer_native_receipt"))&&Boolean.TRUE.equals(c.values.get("peer_overview_failed")),"native timeout reaches Home recovery");
    PeerTermuxAccess.send(c,"prepare");handoff(c,"prepare");
    Intent first=c.started;
    PeerTermuxAccess.send(c,"prepare");require(first==c.started,"no duplicate install");
    Intent late=((PendingIntent)first.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent;
-   c.values.put("peer_running_until",1L);PeerTermuxAccess.expire(ReportService.prefs(c));
+   c.values.put("peer_elapsed_until",1L);PeerTermuxAccess.expire(ReportService.prefs(c));
    require(c.values.get("peer_status").toString().contains("timed out"),"lost callback recovery");
    PeerTermuxAccess.send(c,"prepare");Intent retry=c.started;
    Bundle success=new Bundle();success.putInt("exitCode",0);
@@ -119,10 +131,10 @@ public final class VerifyPeerTermux {
    PeerTermuxResult.foreground=new WeakReference<>(owner);
    String url="http://127.0.0.1:5432/#ticket="+new String(new char[64]).replace((char)0,'a');
    JSONObject open=new JSONObject().put("action","open").put("peer_result",new JSONObject().put("action","open_local_page").put("url",url));
-   callback(c,"open",open.toString());require(url.equals(owner.opened),"review link opened on phone");
+   syntheticCallback(c,"open",open.toString());require(url.equals(owner.opened),"review link opened on phone");
    require(!c.values.toString().contains("#ticket="),"review ticket not stored");
    owner.opened=null;open.getJSONObject("peer_result").put("url",url.replace("127.0.0.1","example.com"));
-   callback(c,"open",open.toString());require(owner.opened==null,"remote review link rejected");
+   syntheticCallback(c,"open",open.toString());require(owner.opened==null,"remote review link rejected");
    PeerTermuxResult.foreground.clear();
    String jobID=new String(new char[32]).replace('\0','a');
    PeerTermuxAccess.send(c,"native","retry",jobID,new JSONObject());handoff(c,"native");
@@ -130,22 +142,22 @@ public final class VerifyPeerTermux {
    require(nativePayload.getJSONObject("request").getString("request_id").equals(jobID),"native durable request");
    callback(c,"native",new JSONObject().put("action","native").put("peer_result",new JSONObject().put("state","pending")).toString());
    require(new JSONObject(c.values.get("peer_native_receipt").toString()).getString("state").equals("pending"),"native receipt survives background");legacy(c);
-   callback(c,"bootstrap","{\"peer_error\":\"PermissionError\",\"peer_reason\":\"storage_permission\"}");
+   syntheticCallback(c,"bootstrap","{\"peer_error\":\"PermissionError\",\"peer_reason\":\"storage_permission\"}");
    require(c.values.get("peer_status").toString().contains("storage permission"),"permission guidance");legacy(c);
-   callback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_reason","setup")
+   syntheticCallback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_reason","setup")
     .put("peer_error_file","peer_installer.py").put("peer_error_line",343).put("message","SECRET_DIAGNOSTIC_FIXTURE").toString());
    require(c.values.get("peer_status").toString().contains("InstallError at peer_installer.py:343"),"safe setup diagnostic");
-   callback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_runtime_error","RuntimeError")
+   syntheticCallback(c,"bootstrap",new JSONObject().put("peer_error","InstallError").put("peer_runtime_error","RuntimeError")
     .put("peer_runtime_file","peer_app.py").put("peer_runtime_line",185).toString());
    require(c.values.get("peer_status").toString().contains("RuntimeError at peer_app.py:185"),"child runtime diagnostic");
-   callback(c,"bootstrap",new JSONObject().put("peer_error","ValueError").put("peer_error_file","SECRET_DIAGNOSTIC_FIXTURE")
+   syntheticCallback(c,"bootstrap",new JSONObject().put("peer_error","ValueError").put("peer_error_file","SECRET_DIAGNOSTIC_FIXTURE")
     .put("peer_error_line",-1).put("message","SECRET_DIAGNOSTIC_FIXTURE").toString());
    require(!new JSONObject(c.values).toString().contains("SECRET_DIAGNOSTIC_FIXTURE"),"diagnostic message and path redacted");legacy(c);
    String versionReport="{\"action\":\"bundle_status\",\"peer_result\":{\"current_version\":13,\"bundled_version\":14,\"update_available\":true}}";
-   Intent beforeCheck=c.started;callback(c,"bundle_status",versionReport);
+   Intent beforeCheck=c.started;syntheticCallback(c,"bundle_status",versionReport);
    require(c.started==beforeCheck,"manual engine check never updates");
    require(c.values.get("peer_status").toString().contains("13")&&c.values.get("peer_status").toString().contains("14"),"installed/bundled comparison");
-   c.values.put("peer_auto_update",true);callback(c,"bundle_status",versionReport);handoff(c,"bundle_update");
+   c.values.put("peer_auto_update",true);syntheticCallback(c,"bundle_status",versionReport);handoff(c,"bundle_update");
    String updateStdin=(String)c.started.extras.get("com.termux.RUN_COMMAND_STDIN");
    require(updateStdin.length()<256,"small bundled update intent");
    JSONObject transfer=new JSONObject(updateStdin).getJSONObject("transfer");
@@ -166,10 +178,10 @@ public final class VerifyPeerTermux {
    }
    require(updatePayload.has("bundle")&&updatePayload.has("metadata"),"actual signed bundled update assets");
    require(c.values.get("peer_update_request").equals(updatePayload.getJSONObject("request").getString("request_id")),"retry ID saved before Termux handoff");
-   callback(c,"resume_update","{\"action\":\"resume_update\",\"peer_result\":{\"phase\":\"complete\"}}");
+   syntheticCallback(c,"resume_update","{\"action\":\"resume_update\",\"peer_result\":{\"phase\":\"complete\"}}");
    require(!c.values.containsKey("peer_update_request"),"completed retry cleared");
    c.values.put("peer_auto_update",false);
-   c.values.put("peer_running_until",System.currentTimeMillis()+120000);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+   c.values.put("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+120000);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
    c.started=null;c.values.put("termux_running_until",0L);TermuxAccess.collect(c);
    require(c.started==null,"legacy upgrade defaults to private reports off");
@@ -191,6 +203,8 @@ public final class VerifyPeerTermux {
 def stubs(old):
     values = {name: value for name, value in old.STUBS.items()
               if not name.endswith('VerifyTermux.java')}
+    values['android/os/SystemClock.java'] = '''package android.os;
+public class SystemClock {public static long elapsedRealtime(){return System.nanoTime()/1000000;}}'''
     values['android/content/SharedPreferences.java'] = '''package android.content;
 public interface SharedPreferences {
  long getLong(String key,long fallback);String getString(String key,String fallback);
@@ -341,7 +355,16 @@ def verify(args, root):
     prepared = prepare_file.read_text().replace('/data/data/com.termux/files/usr/bin', str(prefix))
     def prepare(mode):
         return subprocess.run(['sh', '-c', prepared.replace('timeout -k 15 600', 'timeout -k 1 1') if mode == 'hang' else prepared], capture_output=True,
-                              env={**os.environ, 'SYNCSLOP_PREPARE_FIXTURE': mode}, timeout=20)
+                              env={**os.environ, 'HOME': str(root), 'SYNCSLOP_PREPARE_FIXTURE': mode}, timeout=20)
+    import fcntl
+    with (root / '.syncslop-prepare.lock').open('a') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        assert prepare('install').returncode == 75 and not calls.exists()
+    journal = root / 'var/lib/dpkg/updates/0000'
+    journal.parent.mkdir(parents=True)
+    journal.touch()
+    assert prepare('install').returncode == 76 and not calls.exists()
+    journal.unlink()
     assert prepare('hang').returncode == 124, 'Unresponsive package command must time out'
     assert prepare('claim-success').returncode != 0, 'Missing executable cannot report preparation success'
     assert prepare('fail').returncode == 28, 'Package failure must reach the Android callback'
@@ -352,13 +375,14 @@ def verify(args, root):
     (prefix / 'python').unlink()
     (prefix / 'python').write_text('#!/bin/sh\nexit 41\n')
     (prefix / 'python').chmod(0o700)
-    assert prepare('fail').returncode == 41, 'Broken Python runtime must fail before bootstrap'
+    assert prepare('claim-success').returncode == 41 and calls.exists(), 'Broken Python runtime must fail before bootstrap'
     (prefix / 'python').unlink()
     (prefix / 'python').symlink_to(sys.executable)
     (prefix / 'openssl').unlink()
+    calls.unlink()
     (prefix / 'openssl').write_text('#!/bin/sh\nexit 42\n')
     (prefix / 'openssl').chmod(0o700)
-    assert prepare('fail').returncode == 42, 'Broken OpenSSL tool must fail before bootstrap'
+    assert prepare('claim-success').returncode == 42 and calls.exists(), 'Broken OpenSSL tool must fail before bootstrap'
     (prefix / 'openssl').unlink()
     (prefix / 'openssl').symlink_to(openssl)
     response = root / 'termux-response.json'
@@ -395,7 +419,10 @@ def verify(args, root):
         assert stored.read_bytes() == data
         overview = execute('status')['peer_result']
         assert overview['title'] == 'Connect another device', overview
-        for peer in ({}, {'confirmed': False}, {'confirmed': True, 'error': 'offline'}):
+        for old_peer, expected in [({}, 'Saved'), ({'received': 1}, 'Paired')]:
+            old_overview = installer.android_overview({'running': True, 'peers': {'desktop': old_peer}})
+            assert old_overview['devices'][0]['state'] == expected and old_overview['title'] != 'Waiting for a device'
+        for peer in ({'confirmed': False}, {'confirmed': True, 'error': 'offline'}):
             waiting = installer.android_overview({'running': True, 'peers': {'desktop': peer}})
             assert waiting['title'] == 'Waiting for a device' and waiting['devices'][0]['state'] != 'Paired'
         assert set(overview) == {'title', 'detail', 'tone', 'folder_count', 'device_count', 'folders', 'devices',
