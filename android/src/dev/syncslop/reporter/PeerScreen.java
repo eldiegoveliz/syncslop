@@ -1283,6 +1283,8 @@ final class PeerScreen {
                         "", () -> activity.showPeerScreen("choice"));
             }
         } else if (recover) {
+            if ("home".equals(screen))
+                linkRow(activity.getString(R.string.setupguide_help), R.drawable.sync_mark, () -> SetupGuide.recovery(activity));
             primary = repair ? actionRow(activity, R.string.repair_termux, "", activity::repairTermux)
                     : actionRow(activity, R.string.recover_engine, "", activity::recoverEngine);
         } else if (storage || stopped) {
@@ -1367,8 +1369,10 @@ final class PeerScreen {
             }
             if (existing != null) {
                 status = existing.optString("title", activity.getString(R.string.checking_sync));
-                explanation = existing.optString("detail");
-                tone = existing.optString("tone");
+                String dashboard = AppText.status(activity, existing.optString("detail"));
+                boolean directFailure = installed && (failed || !activity.canCheckPeerStatus());
+                explanation = directFailure ? String.join("\n", nonEmpty(dashboard, explanation)) : dashboard;
+                tone = directFailure ? "attention" : existing.optString("tone");
             }
             // A healthy engine line must not hide folders that need the person.
             boolean known = installed && !failed && !stale && checked > 0;

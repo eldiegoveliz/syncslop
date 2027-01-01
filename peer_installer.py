@@ -409,8 +409,12 @@ def _recover(state):
     if not journal_path.exists():
         return
     journal = _read(journal_path, MAX_FILE)
-    current = _manifest(state)
     old = journal['previous']
+    if old is None and not (Path(state) / 'installation.json').exists():
+        # A first activation can stop before the candidate pointer is published.
+        journal_path.unlink()
+        return
+    current = _manifest(state)
     # Always stop the active candidate before restoring its predecessor.
     # The known-good CLI can stop the shared local runtime even when the new
     # source cannot import. Calling the broken candidate would block recovery.
@@ -1479,7 +1483,18 @@ def android_action(request, *, trusted_public_key, home=None, bundle_path=None, 
     key = _key(trusted_public_key)
     # Access repair must not activate a bundled upgrade or undo a rollback.
     if action == 'bootstrap' and (state / 'installation.json').exists():
-        action = 'start'
+        with _lock(state):
+            if _manifest(state)['trusted_key'] != key:
+                raise InstallError('APK release trust does not match the installed peer')
+            _recover(state)
+            # Interrupted first activation may have removed the unproven candidate.
+            if (state / 'installation.json').exists():
+                installed = _manifest(state)
+                if installed['trusted_key'] != key:
+                    raise InstallError('APK release trust does not match the installed peer')
+                if config.startup and installed.get('startup_enabled') and 'startup' not in installed:
+                    _startup(state, installed)
+                action = 'start'
     if action == 'bootstrap':
         if request.get('data_root'):
             config.data_root = _plain(request['data_root'])

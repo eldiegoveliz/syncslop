@@ -195,8 +195,17 @@ public final class VerifyPeerTermux {
    syntheticCallback(c,"resume_update","{\"action\":\"resume_update\",\"peer_result\":{\"phase\":\"complete\"}}");
    require(!c.values.containsKey("peer_update_request"),"completed retry cleared");
    c.values.put("peer_auto_update",false);
+   android.provider.Settings.Global.boot++;
    c.values.put("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+120000);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
+   callback(c,"start","{\"action\":\"start\",\"peer_result\":{\"running\":true}}");
+   PeerTermuxAccess.send(c,"prepare");
+   Intent repair=c.started;
+   new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
+   require(c.started==repair&&"prepare".equals(c.values.get("peer_active_action")),"late boot preserves current repair");
+   Bundle interrupted=new Bundle();interrupted.putInt("exitCode",76);
+   new PeerTermuxResult().onReceive(c,((PendingIntent)repair.extras.get("com.termux.RUN_COMMAND_PENDING_INTENT")).intent.putExtra("result",interrupted));
+   require(c.values.get("peer_start_error").toString().contains("interrupted")&&Boolean.TRUE.equals(c.values.get("peer_access_recheck")),"installed repair guidance");
    c.started=null;c.values.put("termux_running_until",0L);TermuxAccess.collect(c);
    require(c.started==null,"legacy upgrade defaults to private reports off");
    c.values.put("diagnostic_server",c.values.get("server"));TermuxAccess.collect(c);
@@ -482,10 +491,16 @@ def verify(args, root):
         assert re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/?#ticket=[0-9a-f]{64}', opened['url'])
         assert execute('stop')['peer_result']['running'] is False
         assert execute('status')['peer_result']['title'] == 'Sync is stopped'
+        manifest = installer._manifest(state)
+        manifest.pop('startup')
+        installer._json(state / 'installation.json', manifest)
         # A repair must start the trusted engine without reading the new APK bundle.
         repaired = installer.android_action({'action': 'bootstrap'}, home=home, trusted_public_key=public,
                                              bundle_path=root / 'missing.zip', metadata_path=root / 'missing.json')
-        assert repaired['running'] is True
+        assert repaired['running'] is True and installer._manifest(state)['startup']['kind'] == 'termux-boot'
+        installer._json(state / 'activation.json', {'previous': None, 'candidate': manifest['active']['id']})
+        assert execute('bootstrap')['peer_result']['running'] is True
+        assert not (state / 'activation.json').exists()
         summary['android_overview_excludes_private_paths'] = True
         occupied = root / 'occupied-folder'
         occupied.mkdir()

@@ -17,7 +17,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
   String attempt=intent.getStringExtra("peer_attempt");
   if(attempt==null||!attempt.equals(prefs.getString("peer_attempt",""))||!requested.equals(prefs.getString("peer_active_action","")))return;
   boolean overview="status".equals(requested);
-  boolean starting="start".equals(requested)||("bootstrap".equals(requested)&&prefs.getBoolean("peer_enabled",false));
+  boolean starting="start".equals(requested)||(("bootstrap".equals(requested)||"prepare".equals(requested))&&prefs.getBoolean("peer_enabled",false));
   SharedPreferences.Editor completed=prefs.edit().putLong("peer_elapsed_until",0).remove("peer_active_action").remove("peer_attempt");
   completed.apply();
   if("native".equals(requested)){
@@ -38,11 +38,13 @@ public class PeerTermuxResult extends BroadcastReceiver {
     if(overview)return;
     if(("prepare".equals(requested)||"prerequisites".equals(requested))&&value.getInt("err",-1)==-1){
      int code=value.getInt("exitCode",-1);
-     prefs.edit().putBoolean("peer_install_pending",false).putString("peer_status",
+     SharedPreferences.Editor failure=prefs.edit();
+     PeerTermuxAccess.setupFailure(prefs,failure,
        code==75?"Termux setup is already running. Wait for it to finish before retrying.":
        code==76||code==137?"Installation interrupted. Use Setup help to finish configuring Termux packages, then retry.":
-       code==124?"Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.":
-       "Python or OpenSSL could not be prepared. Check your internet connection and retry, or use Setup help to check the Termux repository.").apply();
+       code==124?PeerTermuxAccess.TIMEOUT:
+       "Python or OpenSSL could not be prepared. Check your internet connection and retry, or use Setup help to check the Termux repository.");
+     failure.apply();
      return;
     }
     if(starting)prefs.edit().putString("peer_start_error",TermuxResult.commandFailure(value)).apply();

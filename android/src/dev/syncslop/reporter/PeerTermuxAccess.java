@@ -69,7 +69,11 @@ final class PeerTermuxAccess {
   SharedPreferences prefs=ReportService.prefs(context);
   int boot=android.provider.Settings.Global.getInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
   if(boot<0||boot==prefs.getLong("peer_boot",-1))return;
-  prefs.edit().putLong("peer_boot",boot).remove("peer_elapsed_until").apply();
+  SharedPreferences.Editor edit=prefs.edit().putLong("peer_boot",boot);
+  // The first observation after an APK upgrade is not proof of a reboot.
+  if(prefs.contains("peer_boot"))edit.remove("peer_elapsed_until").remove("peer_native_id")
+    .remove("peer_native_op").remove("peer_native_receipt").remove("peer_overview_at").remove("peer_overview");
+  edit.apply();
   expire(prefs);
  }
  static boolean busy(SharedPreferences prefs){
@@ -78,12 +82,19 @@ final class PeerTermuxAccess {
   // Uptime resets on reboot, including when Android suppresses BOOT_COMPLETED.
   return !action.isEmpty()&&remaining>0&&remaining<=duration(action);
  }
+ static final String TIMEOUT="Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.";
+ static void setupFailure(SharedPreferences prefs,SharedPreferences.Editor edit,String reason){
+  edit.putBoolean("peer_install_pending",false).putString("peer_status",reason);
+  if(prefs.getBoolean("peer_enabled",false))edit.putBoolean("peer_overview_failed",true)
+    .putBoolean("peer_access_recheck",true).putString("peer_start_error",reason);
+ }
  static synchronized void expire(SharedPreferences prefs){
   String action=prefs.getString("peer_active_action","");
   if(action.isEmpty()||busy(prefs))return;
   SharedPreferences.Editor edit=prefs.edit().remove("peer_active_action").remove("peer_attempt").remove("peer_elapsed_until");
   if(action.equals("prepare")||action.equals("bootstrap")||action.equals("prerequisites"))
-   edit.putBoolean("peer_install_pending",false).putString("peer_status","Setup timed out. Open Termux, check your internet connection and retry. If needed, use Setup help.");
+   setupFailure(prefs,edit,TIMEOUT);
+  if(action.equals("start"))edit.putString("peer_start_error",TIMEOUT).putString("peer_status",TIMEOUT);
   if(action.equals("native"))edit.putString("peer_native_receipt","{}");
   if(action.equals("status")||action.equals("start")||action.equals("native"))edit.putBoolean("peer_overview_failed",true);
   edit.apply();
