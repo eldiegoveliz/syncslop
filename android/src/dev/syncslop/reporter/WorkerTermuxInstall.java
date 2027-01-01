@@ -215,7 +215,7 @@ final class WorkerTermuxInstall {
      .put("port",listener.getLocalPort()).put("token",secret).put("size",body.length).put("sha256",digest)).toString());
    prefs.edit().putLong("worker_install_running_until",System.currentTimeMillis()+RUN_WINDOW)
      .putString("worker_install_state",state).commit();
-   context.startService(command);
+   TermuxAccess.start(context,command);
    serve(listener,token,body);
   }catch(Exception error){
    try{listener.close();}catch(IOException ignored){}
@@ -235,7 +235,7 @@ final class WorkerTermuxInstall {
 
  /** Termux stays alive while this command runs. A second one leaves at once. */
  private static void keep(Context context,SharedPreferences prefs) {
-  try{context.startService(python(KEEPER,Net.server(prefs.getString("server",""))));}
+  try{TermuxAccess.start(context,python(KEEPER,Net.server(prefs.getString("server",""))));}
   catch(Exception ignored){} // The next check sends it again.
  }
 

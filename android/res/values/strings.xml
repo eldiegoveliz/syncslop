@@ -776,4 +776,8 @@
     <string name="setup_interrupted">Installation interrupted. Use Setup help to finish configuring Termux packages, then retry.</string>
     <string name="recover_hint">Tap “%1$s” to continue, or pull down to check again.</string>
     <string name="termux_installed_step">1. Termux is installed. Open it once before continuing.</string>
+    <string name="pairflow_unreachable">The other device could not be reached. Syncslop keeps trying until this code expires, so check that both are awake on the same network. You can also share or copy this reply back.</string>
+    <string name="sync_off_channel">Sync needs you</string>
+    <string name="sync_off_title">Sync is off</string>
+    <string name="sync_off_detail">Open Syncslop to resume it.</string>
 </resources>

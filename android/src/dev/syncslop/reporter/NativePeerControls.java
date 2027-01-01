@@ -96,7 +96,7 @@ final class NativePeerControls {
                     break;
                 }
                 showCode(activity.getString(R.string.reply_code), result.optString("reply"),
-                        activity.getString(R.string.pairflow_return_reply));
+                        activity.getString(result.optBoolean("retrying") ? R.string.pairflow_unreachable : R.string.pairflow_return_reply));
                 break;
             case "confirm":
                 pairingCode = "";

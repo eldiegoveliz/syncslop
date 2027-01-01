@@ -785,4 +785,8 @@
     <string name="setup_interrupted">Se interrumpió la instalación. Usa la ayuda de configuración para terminar de configurar los paquetes de Termux y vuelve a intentarlo.</string>
     <string name="recover_hint">Toca “%1$s” para continuar o desliza hacia abajo para volver a comprobar.</string>
     <string name="termux_installed_step">1. Termux ya está instalado. Ábrelo una vez antes de continuar.</string>
+    <string name="pairflow_unreachable">No se pudo contactar al otro dispositivo. Syncslop lo seguirá intentando hasta que venza este código; revisa que ambos estén activos y en la misma red. También puedes compartir o copiar esta respuesta.</string>
+    <string name="sync_off_channel">La sincronización te necesita</string>
+    <string name="sync_off_title">La sincronización está detenida</string>
+    <string name="sync_off_detail">Abre Syncslop para reanudarla.</string>
 </resources>

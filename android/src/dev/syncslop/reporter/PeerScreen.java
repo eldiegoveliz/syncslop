@@ -559,14 +559,15 @@ final class PeerScreen {
     private void install() {
         detail = text("", 17, colors.ink, false);
         add(content, detail, 16);
-        note = text("", 15, colors.muted, false);
-        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(content, note, 8);
-        setupSteps = text(activity.getString(R.string.setupguide_steps), 15, colors.muted, false);
-        add(content, setupSteps, 32);
         primary = actionRow(activity, "", "", R.drawable.sync_mark, activity::beginSetup);
         NativeUi.primary(activity, primary);
         addAction(content, primary, 24);
+        // Status text comes and goes. Below the button, it cannot put another action under a second tap.
+        note = text("", 15, colors.muted, false);
+        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(content, note, 16);
+        setupSteps = text(activity.getString(R.string.setupguide_ready) + "\n\n" + activity.getString(R.string.setupguide_steps), 15, colors.muted, false);
+        add(content, setupSteps, 24);
         setupOpen = actionRow(activity, R.string.setupguide_open_termux, "", () -> SetupGuide.openTermux(activity));
         add(content, setupOpen, 16);
         setupHelp = actionRow(activity, R.string.setupguide_help, "", () -> SetupGuide.recovery(activity));
@@ -585,8 +586,7 @@ final class PeerScreen {
 
     private void refreshInstall(boolean installed, boolean busy, String action) {
         boolean termux = activity.hasTermux();
-        label(detail, installed ? "" : activity.getString(termux ? R.string.termux_installed_step : R.string.setupguide_install) + "\n\n"
-                + activity.getString(R.string.setupguide_ready));
+        label(detail, installed ? "" : activity.getString(termux ? R.string.termux_installed_step : R.string.setupguide_install));
         setupSteps.setVisibility(installed ? View.GONE : View.VISIBLE);
         setupOpen.setVisibility(termux && !installed ? View.VISIBLE : View.GONE);
         setupHelp.setVisibility(installed ? View.GONE : View.VISIBLE);

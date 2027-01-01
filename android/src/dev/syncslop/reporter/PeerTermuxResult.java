@@ -8,6 +8,9 @@ public class PeerTermuxResult extends BroadcastReceiver {
  static WeakReference<MainActivity> foreground=new WeakReference<>(null);
  @Override public void onReceive(Context context,Intent intent){
   synchronized(PeerTermuxAccess.class){receive(context,intent);}
+  // Nobody is looking when a start after a restart or an app update fails.
+  if("start".equals(intent.getStringExtra("peer_action"))&&foreground.get()==null
+    &&ReportService.prefs(context).getBoolean("peer_overview_failed",false))SyncNotice.show(context);
  }
  private void receive(Context context,Intent intent){
   Bundle value=intent.getBundleExtra("result");if(value==null)return;
@@ -135,6 +138,7 @@ public class PeerTermuxResult extends BroadcastReceiver {
    SharedPreferences.Editor edit=prefs.edit().putString("peer_status",status);
    if("stop".equals(action)||"start".equals(action))edit.remove("peer_overview").remove("peer_overview_at").remove("peer_overview_failed").remove("peer_start_error");
    edit.apply();
+   if("start".equals(action)){SyncNotice.clear(context);PeerTermuxAccess.keep(context);}
   }catch(Exception error){if(overview||starting)prefs.edit().putBoolean("peer_overview_failed",true).apply();
     if(overview)return;
     if(starting)prefs.edit().putString("peer_start_error","Sync setup could not finish.").apply();

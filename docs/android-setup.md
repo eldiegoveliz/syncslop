@@ -37,6 +37,7 @@ matching guide. It leaves any existing folder rules in place.
 6. If you see the folder picker, open its menu, choose **Termux**, then tap
    **Use this folder** and **Allow**. If Termux opens, return to Syncslop.
 7. Wait for **Phone ready**, then tap **Continue setup**. Pair inside Syncslop.
+   Allow notifications if you want to know when sync could not start after a restart.
 
 If package setup stops, tap **Setup help and recovery**. Choose **Python or OpenSSL did not install** to copy the package command and open Termux. Run it there, wait for the prompt, then return to **Allow and set up**.
 
@@ -52,7 +53,7 @@ an older sync app already manages your files.
    code privately to yourself, or use **Share code**. Paste it on the other device under
    **Connect devices → Join a device** and tap **Join device**.
 3. Wait until both devices show **Connected**. If they cannot reach each other,
-   check the network and tap **Try again**, or copy the reply code back to the
+   the joining device keeps trying until the invitation expires. Check the network, or copy the reply code back to the
    phone under **The other device shows a reply code**. Older versions always
    use the reply code.
 4. Return to the Android app. In **Overview**, tap **Setup guide**. Choose

@@ -8,7 +8,7 @@ public class BootReceiver extends BroadcastReceiver {
   }
   if((Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()))){
    if(ReportService.prefs(context).getBoolean("peer_enabled",false)){
-    try{PeerTermuxAccess.send(context,ReportService.prefs(context).getString("peer_update_request","").isEmpty()?"start":"resume_update");}catch(Exception error){ReportService.prefs(context).edit().putBoolean("peer_overview_failed",true).putString("peer_status","Open Syncslop to resume the standalone peer after reboot.").apply();}
+    try{PeerTermuxAccess.send(context,ReportService.prefs(context).getString("peer_update_request","").isEmpty()?"start":"resume_update");}catch(Exception error){ReportService.prefs(context).edit().putBoolean("peer_overview_failed",true).putString("peer_status","Open Syncslop to resume the standalone peer after reboot.").apply();SyncNotice.show(context);}
    }
    // A new app version carries a new signed worker; a failure here waits for the next launch.
    if(Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()))

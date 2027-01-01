@@ -198,7 +198,12 @@ public final class VerifyPeerTermux {
    android.provider.Settings.Global.boot++;
    c.values.put("peer_elapsed_until",android.os.SystemClock.elapsedRealtime()+120000);new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
    handoff(c,"start");require(c.foregroundStarts==1,"legacy boot preserved");legacy(c);
+   c.values.put("peer_overview_failed",true);callback(c,"start","{\"action\":\"start\",\"peer_error\":\"OSError\"}");
+   require(SyncNotice.shown==1,"failed start after a restart is announced");
+   PeerTermuxAccess.send(c,"start");
    callback(c,"start","{\"action\":\"start\",\"peer_result\":{\"running\":true}}");
+   require(SyncNotice.shown==0,"a later start withdraws the notice");
+   require(PeerTermuxAccess.KEEPER.equals(((String[])c.started.extras.get("com.termux.RUN_COMMAND_ARGUMENTS"))[2]),"a started engine keeps Termux active");
    PeerTermuxAccess.send(c,"prepare");
    Intent repair=c.started;
    new BootReceiver().onReceive(c,new Intent(Intent.ACTION_BOOT_COMPLETED));
@@ -259,8 +264,10 @@ public class Context {
  public AssetManager getAssets(){return new AssetManager(assets);}
  public int checkSelfPermission(String p){return permission;}
  public PackageManager getPackageManager(){return new PackageManager(version);}
- public ComponentName startService(Intent i){started=i;return null;}
- public ComponentName startForegroundService(Intent i){foregroundStarts++;return null;}
+ // Android refuses this for an app in the background, which Termux is after a restart.
+ public ComponentName startService(Intent i){throw new IllegalStateException("app is in background");}
+ public ComponentName startForegroundService(Intent i){
+  if("com.termux.RUN_COMMAND".equals(i.action))started=i;else foregroundStarts++;return new ComponentName("com.termux","service");}
  public boolean stopService(Intent i){stopped++;return true;}
 }'''
     values['android/content/pm/PackageManager.java'] = '''package android.content.pm;
@@ -284,6 +291,11 @@ public class PendingIntent implements Parcelable {
 final class WorkerTermuxInstall {
  static void rebooted(android.content.Context context){}
  static void maybe(android.content.Context context,boolean force){}
+}'''
+    values['dev/syncslop/reporter/SyncNotice.java'] = '''package dev.syncslop.reporter;
+final class SyncNotice {static int shown=0;
+ static void show(android.content.Context context){shown++;}
+ static void clear(android.content.Context context){shown=0;}
 }'''
     values['dev/syncslop/reporter/MainActivity.java'] = '''package dev.syncslop.reporter;
 final class MainActivity {public String opened;public void runOnUiThread(Runnable r){r.run();}

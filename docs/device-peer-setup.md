@@ -104,9 +104,11 @@ check fails, grant Termux the required storage permission or select a writable
 folder exposed by Termux. Credentials and peer state stay in Termux's private
 home even when files, bridge objects, and trash use SD storage.
 
-For automatic startup, install Termux:Boot and open it once. The installer writes
-an owned boot script. Android may still prevent startup or stop Termux while the
-screen is off. Exempt Termux and the required VPN app from battery restrictions
+After a restart, the Android app starts sync in Termux once you unlock the phone.
+A small Termux command stays active while sync runs, so Android does not pause it.
+If the start fails, Syncslop shows a notification. Termux:Boot is optional: the
+installer also writes a boot script for it. Android may still prevent startup or
+stop Termux while the screen is off. Exempt Termux and the required VPN app from battery restrictions
 where appropriate. Resume the peer from the helper if Android stops it.
 
 Tailscale needs its own local Android VPN approval. Select the alternate

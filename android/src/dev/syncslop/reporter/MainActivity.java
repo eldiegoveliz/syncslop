@@ -70,6 +70,9 @@ public class MainActivity extends Activity {
   if(peerScreen!=null)peerScreen.refresh();
   if(startOnReturn)resumeEngine();
   else nativeControls.poll();
+  // Sync came back by itself, so there is nothing left to resume.
+  if(recovery!=null&&canCheckPeerStatus()&&!preferences.getBoolean("peer_overview_failed",false)
+    &&preferences.getLong("peer_overview_at",0)>recoveryShown)closeRecovery();
   long now=SystemClock.elapsedRealtime();
   long interval=preferences.getBoolean("peer_overview_failed",false)?60000:15000;
   if(!startOnReturn&&!preparingAccess()&&now-lastVisibleCheck>=interval&&PeerScreen.isStatusPage(screen)
@@ -497,6 +500,12 @@ public class MainActivity extends Activity {
   if(preferences.getBoolean("peer_enabled",false)){
    showPeerScreen("devices");
    checkPeerStatus(false);
+   // Once, now that there is a sync to report on: a start that fails after a restart is shown as a notification.
+   if(Build.VERSION.SDK_INT>=33&&!preferences.getBoolean("sync_notice_asked",false)
+     &&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED){
+    preferences.edit().putBoolean("sync_notice_asked",true).apply();
+    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},13);
+   }
    return;
   }
   if(!hasTermux()){
@@ -528,23 +537,29 @@ public class MainActivity extends Activity {
   startOnReturn=false;
  }
  private boolean requestedRecoveryUpdate;
+ private AlertDialog recovery;
+ private long recoveryShown;
+ private void showRecovery(AlertDialog.Builder dialog){recoveryShown=System.currentTimeMillis();recovery=dialog.show();}
+ private void closeRecovery(){if(recovery!=null)recovery.dismiss();recovery=null;}
  void recoverEngine(){
+  // A quick second tap arrives before the dialog covers the button.
+  if(recovery!=null&&recovery.isShowing())return;
   PeerTermuxAccess.cancelStatus(preferences);
   if(peerBusy()){message(getString(R.string.syncslop_finishing_check));return;}
   if(!hasTermux()){message(getString(R.string.install_termux_and_return));return;}
   if(!canCheckPeerStatus()){
-   new AlertDialog.Builder(this).setMessage(R.string.allow_termux_commands)
+   showRecovery(new AlertDialog.Builder(this).setMessage(R.string.allow_termux_commands)
     .setPositiveButton(R.string.open_app_settings,(dialog,which)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
-    .setNegativeButton(R.string.cancel,null).show();
+    .setNegativeButton(R.string.cancel,null));
    return;
   }
-  new AlertDialog.Builder(this).setMessage(R.string.resume_termux)
+  showRecovery(new AlertDialog.Builder(this).setMessage(R.string.resume_termux)
    .setPositiveButton(R.string.setupguide_open_termux,(dialog,which)->{
     Intent open=getPackageManager().getLaunchIntentForPackage("com.termux");
     if(open==null){message(getString(R.string.open_termux_retry));return;}
     try{requestedRecoveryUpdate=false;startActivity(open);handler.removeCallbacks(update);startOnReturn=true;}
     catch(ActivityNotFoundException error){startOnReturn=false;message(getString(R.string.open_termux_retry));}
-   }).setNegativeButton(R.string.cancel,null).show();
+   }).setNegativeButton(R.string.cancel,null));
  }
 
  void repairTermux(){
@@ -655,6 +670,7 @@ public class MainActivity extends Activity {
  @Override protected void onDestroy(){
   if(deletionReview!=null)deletionReview.close();
   if(conflictReview!=null)conflictReview.close();
+  closeRecovery();
   super.onDestroy();
  }
  private void showControls(String url,boolean peer){
@@ -823,6 +839,7 @@ public class MainActivity extends Activity {
   super.onResume();
   PeerTermuxAccess.checkBoot(this);
   PeerTermuxResult.foreground=new java.lang.ref.WeakReference<>(this);
+  SyncNotice.clear(this);
   preferences.registerOnSharedPreferenceChangeListener(peerChanges);
   nativeControls.received();
   handler.post(update);

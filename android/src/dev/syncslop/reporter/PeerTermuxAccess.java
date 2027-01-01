@@ -106,6 +106,35 @@ final class PeerTermuxAccess {
   if("status".equals(prefs.getString("peer_active_action","")))
    prefs.edit().remove("peer_active_action").remove("peer_attempt").remove("peer_elapsed_until").apply();
  }
+ /**
+  * Runs for as long as the engine does, so Android keeps Termux active without an open terminal. Without it
+  * Android may pause or end the engine once the start command finishes. It only looks every 30 seconds and
+  * leaves about a minute and a half after sync stops, which covers an engine update.
+  */
+ static final String KEEPER="import fcntl,json,os,time\nfrom pathlib import Path\n"
+  +"state=Path.home()/'.local/share/syncslop-peer'\n"
+  +"def running():\n"
+  +" try:\n"
+  +"  config=json.loads(Path(json.loads((state/'installation.json').read_bytes())['config_file']).read_bytes())\n"
+  +"  os.kill(json.loads((Path(config['private_dir'])/'runtime.json').read_bytes())['identity']['pid'],0)\n"
+  +"  return True\n"
+  +" except (OSError,ValueError,KeyError,TypeError):return False\n"
+  +"try:\n"
+  +" with open(state/'app-keeper.lock','a+') as single:\n"
+  +"  fcntl.flock(single,fcntl.LOCK_EX|fcntl.LOCK_NB)\n"
+  +"  missing=0\n"
+  +"  while missing<3:\n"
+  +"   missing=0 if running() else missing+1\n"
+  +"   time.sleep(30)\n"
+  +"except OSError:pass\n";
+ /** A second keeper leaves at once. */
+ static void keep(Context context){
+  Intent command=new Intent("com.termux.RUN_COMMAND");command.setClassName("com.termux","com.termux.app.RunCommandService");
+  command.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/python");
+  command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-B","-c",KEEPER});
+  command.putExtra("com.termux.RUN_COMMAND_BACKGROUND",true);
+  try{TermuxAccess.start(context,command);}catch(Exception ignored){} // Sync runs; the next start sends it again.
+ }
  static synchronized void send(Context context,String action) throws Exception {
   send(context,action,null,null,null);
  }
@@ -180,7 +209,7 @@ final class PeerTermuxAccess {
     command.putExtra("com.termux.RUN_COMMAND_STDIN",new JSONObject().put("transfer",transfer).toString());
    }
    pending.apply();
-   context.startService(command);
+   TermuxAccess.start(context,command);
    if(listener!=null)servePayload(listener,token,packageBody);
   }catch(Exception error){
    if(listener!=null)try{listener.close();}catch(IOException ignored){}

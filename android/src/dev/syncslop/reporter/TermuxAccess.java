@@ -67,6 +67,14 @@ final class TermuxAccess {
  private static boolean bundledWorker(Context context) {
   try(InputStream ignored=context.getAssets().open("worker_agent.json")){return true;}catch(IOException error){return false;}
  }
+ /**
+  * Starts Termux's command service, also while Termux is closed. Android refuses startService for an app
+  * in the background, which is where Termux is after a restart. Termux shows its notification at once, as
+  * a foreground start requires.
+  */
+ static void start(Context context,Intent command) throws IOException {
+  if(context.startForegroundService(command)==null)throw new IOException("Android did not start Termux");
+ }
  static void collect(Context context,String operation) throws Exception {
   if(!DiagnosticConsent.allowed(ReportService.prefs(context)))return;
   if(System.currentTimeMillis()<ReportService.prefs(context).getLong("termux_running_until",0))return;
@@ -80,6 +88,6 @@ final class TermuxAccess {
   command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-c",program});
   command.putExtra("com.termux.RUN_COMMAND_BACKGROUND",true);command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT",result);
   ReportService.prefs(context).edit().putLong("termux_running_until",System.currentTimeMillis()+120000).apply();
-  try{context.startService(command);}catch(Exception e){ReportService.prefs(context).edit().putLong("termux_running_until",0).apply();throw e;}
+  try{start(context,command);}catch(Exception e){ReportService.prefs(context).edit().putLong("termux_running_until",0).apply();throw e;}
  }
 }

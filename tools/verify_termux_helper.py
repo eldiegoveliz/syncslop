@@ -61,7 +61,7 @@ public class Context {
  public SharedPreferences getSharedPreferences(String name,int mode){return prefs;}
  public AssetManager getAssets(){return new AssetManager(assets);}
  public int checkSelfPermission(String permission){return 0;}
- public ComponentName startService(Intent value){started=value;return null;}
+ public ComponentName startForegroundService(Intent value){started=value;return new ComponentName("com.termux","service");}
 }''',
     'android/content/Intent.java': '''package android.content;
 import java.util.*;import android.os.*;
