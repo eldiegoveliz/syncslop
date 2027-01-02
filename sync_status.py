@@ -161,7 +161,9 @@ def sync_status(work, controls, snapshot, now=None):
         successes = [c['last_success_at'] for c in result['collections'] if c['last_success_at']]
         result['last_success_at'] = max(successes) if successes else None
         services = {s['name']:s['state'] for s in snapshot.get('services') or []}
-        if services.get('bridge-scheduler') != 'active' or services.get('bridge-queue') != 'active':
+        # Servers installed before the rename still run the bridge-* names.
+        if not all('active' in (services.get('syncslop-' + name), services.get('bridge-' + name))
+                   for name in ('scheduler', 'queue')):
             result.update(state='attention', title='Sync service needs attention', detail='The server sync service is not running')
         elif not all(d['online'] for d in devices.values()):
             missing = ' and '.join(n for n,d in devices.items() if not d['online'])

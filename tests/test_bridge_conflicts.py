@@ -22,6 +22,7 @@ from automation import Coordinator
 from bridge_conflicts import ConflictError, ConflictUnsupported, copy_name, is_git_path
 from device_agent import Agent, AgentError
 from scheduler import Scheduler
+from tests.released_worker import device_agent as released
 from tests.test_automation import MemoryClient, MemoryNetwork, PumpingTransport
 
 COLLECTION = 'documents'
@@ -48,6 +49,7 @@ def sha(text):
 class ConflictFixture(unittest.TestCase):
     """Two real agents and a coordinator left with every path of `scenario` in conflict."""
     scenario = REPORTED
+    agent_class = Agent
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -61,7 +63,7 @@ class ConflictFixture(unittest.TestCase):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 if agreed is not None:
                     (root / path).write_text(f'{agreed} {path}', encoding='utf-8')
-            self.agents[device] = Agent(
+            self.agents[device] = self.agent_class(
                 device=device, peer=peer, collection=COLLECTION, root=root,
                 work=self.base / device / 'agent', quarantine=None,
                 client=MemoryClient(self.network), allow_apply=True, mode='direct')
@@ -378,6 +380,81 @@ class BridgeConflictTest(ConflictFixture):
         self.assertEqual(result['copy']['path'], copy_name(path, 'laptop', now, 2))
         self.assertEqual(self.read('phone', taken), 'unrelated file')
 
+    def unstable(self, name, times):
+        """Storage that changes the times of `name` while it is read, the first `times` tries."""
+        agent = self.agent_class.preserve_conflict_copy.__globals__
+        modules = (agent, agent['inspect_local_entry'].__globals__)
+        original, left = agent['file_digest'], [times]
+
+        def digest(path, before):
+            if Path(path).name == name and left[0]:
+                left[0] -= 1
+                moment = time.time() - 10 * (left[0] + 1)
+                os.utime(path, (moment, moment))
+            return original(path, before)
+        for module in modules:
+            patch = mock.patch.dict(module, file_digest=digest)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return left
+
+    def test_copy_survives_storage_that_adjusts_file_times_after_saving(self):
+        path, now = ORDINARY[0], time.time()
+        item, name = self.item(path), copy_name(ORDINARY[0], 'phone', now)
+        left = self.unstable(Path(name).name, 2)
+        result = bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'laptop',
+                                            self.expected(item), now=now)
+        self.assertEqual((left[0], result['copy']['path']), (0, name))
+        self.assertEqual(self.coordinator.cycle(execute=True, confirm=COLLECTION, paths=[path, name])['status'],
+                         'converged')
+        for device in ('laptop', 'phone'):
+            self.assertEqual(self.read(device, path), f'laptop edit {path}')
+            self.assertEqual(self.read(device, name), f'phone edit {path}')
+
+    def test_a_copy_that_is_not_exact_is_refused_after_that_error(self):
+        path, now = ORDINARY[0], time.time()
+        item, name = self.item(path), copy_name(ORDINARY[0], 'phone', now)
+        baseline = self.coordinator.baseline_path.read_bytes()
+
+        def damaged(agent, source, sha256, size, target):
+            (agent.root / target).write_text('half')
+            raise AgentError(f'source changed while hashing: {target}')
+        with mock.patch.object(Agent, 'preserve_conflict_copy', damaged):
+            with self.assertRaisesRegex(ConflictError, 'Both versions are unchanged'):
+                bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'laptop',
+                                           self.expected(item), now=now)
+        self.assertEqual(self.coordinator.baseline_path.read_bytes(), baseline)
+        self.assertEqual(self.read('phone', path), f'phone edit {path}')
+
+    def test_a_copy_that_never_settles_is_refused(self):
+        path, now = ORDINARY[0], time.time()
+        item, name = self.item(path), copy_name(ORDINARY[0], 'phone', now)
+        baseline = self.coordinator.baseline_path.read_bytes()
+        self.unstable(Path(name).name, 1000)
+        with mock.patch('bridge_conflicts.time.sleep'), self.assertRaisesRegex(
+                ConflictError, 'Both versions are unchanged'):
+            bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'laptop',
+                                       self.expected(item), now=now)
+        self.assertEqual(self.coordinator.baseline_path.read_bytes(), baseline)
+        self.assertEqual(self.read('phone', path), f'phone edit {path}')
+
+    def test_copy_left_by_an_earlier_try_is_used_instead_of_another(self):
+        path, now = ORDINARY[0], time.time()
+        item = self.item(path)
+        first, second = (copy_name(path, 'phone', now, number) for number in (1, 2))
+        self.write('phone', first, 'something else')
+        self.write('phone', second, f'phone edit {path}')
+        result = bridge_conflicts.keep_both(self.coordinator, self.work, COLLECTION, item['id'], 'laptop',
+                                            self.expected(item), now=now)
+        self.assertEqual(result['copy']['path'], second)
+        self.assertEqual(self.read('phone', first), 'something else')
+        self.assertEqual(len([p for p in self.files()['phone'] if 'phone copy' in p]), 2)
+        self.assertEqual(self.coordinator.cycle(execute=True, confirm=COLLECTION, paths=[path, second])['status'],
+                         'converged')
+        for device in ('laptop', 'phone'):
+            self.assertEqual(self.read(device, path), f'laptop edit {path}')
+            self.assertEqual(self.read(device, second), f'phone edit {path}')
+
     def test_failure_after_the_copy_keeps_the_copy_and_the_conflict(self):
         path = ORDINARY[0]
         item = self.item(path)
@@ -425,6 +502,15 @@ class BridgeConflictTest(ConflictFixture):
             with self.assertRaisesRegex(Exception, 'finishing another operation'):
                 bridge_conflicts.keep_both(Coordinator(self.coordinator.transport, self.work, COLLECTION, timeout=5),
                                            self.work, COLLECTION, item['id'], 'phone', self.expected(item))
+
+
+class ReleasedWorkerConflictTest(ConflictFixture):
+    """The same failure with the worker that phones run. Only the server needs the fix."""
+    agent_class = released.Agent
+    unstable = BridgeConflictTest.unstable
+    expected = BridgeConflictTest.expected
+    test_copy_survives = BridgeConflictTest.test_copy_survives_storage_that_adjusts_file_times_after_saving
+    test_never_settles = BridgeConflictTest.test_a_copy_that_never_settles_is_refused
 
 
 class OtherConflictTypesTest(ConflictFixture):

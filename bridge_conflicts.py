@@ -25,6 +25,7 @@ from automation import AutomationError, advance_baseline, atomic_json
 from cloud import CloudError, is_excluded_path, is_git_path, validate_snapshot, valid_name, valid_path
 
 DEVICES = ('laptop', 'phone')
+UNSTABLE = 'source changed while hashing:'
 LIST_LIMIT = 200
 MAX_PLAN_BYTES = 64 * 1024 * 1024
 MAX_NAME_BYTES = 255
@@ -270,6 +271,21 @@ def _inspect(coordinator, paths):
     return current, excludes
 
 
+def _settled(coordinator, path, device, name):
+    """The entry of a file just saved on `device`, once its storage stops adjusting its times."""
+    for delay in (0, 1, 2):
+        time.sleep(delay)
+        try:
+            entry = _inspect(coordinator, [path, name])[0][device].get(name)
+        except AutomationError as error:
+            if UNSTABLE not in str(error):
+                raise
+            continue
+        if entry is not None:
+            return entry
+    return {}
+
+
 def _version(entry):
     if entry is None:
         return {'kind': None, 'size': None, 'modified_at': None, 'sha256': None}
@@ -366,18 +382,28 @@ def keep_both(coordinator, work, collection, value, original, expected, now=None
                       if name not in known and not any(is_excluded_path(name, excludes[d]) for d in DEVICES)]
         taken, _ = _inspect(coordinator, candidates) if candidates else ({d: {} for d in DEVICES}, None)
         free = [name for name in candidates if all(name not in taken[d] for d in DEVICES)]
-        if not free:
-            raise ConflictError('No free name was found for the copy. Rename one version by hand.')
         kept = current[other][path]
-        target = None
-        for name in free[:3]:
+        # An earlier try can have saved this exact version before it failed.
+        target = next((name for name in candidates if taken[other].get(name, {}).get('sha256') == kept['sha256']
+                       and taken[original].get(name, {}).get('sha256') in (None, kept['sha256'])
+                       and (name not in taken[original] or taken[original][name]['kind'] == 'file')), None)
+        if target is None and not free:
+            raise ConflictError('No free name was found for the copy. Rename one version by hand.')
+        for name in free[:3] if target is None else ():
             try:
                 copied = coordinator.request(other, 'preserve-conflict-copy', {
                     'path': path, 'sha256': kept['sha256'], 'size': kept['size'], 'target': name})
             except AutomationError as error:
                 if 'copy name already exists' in str(error):
                     continue  # Created meanwhile on that device; the agent never replaces it.
-                raise ConflictError(f'The {other} could not save a copy: {error}. Nothing was changed.') from error
+                # Android can adjust a file's times just after it is saved on an SD card,
+                # and the device takes that for an edit. Its copy may be exact, so look.
+                saved = _settled(coordinator, path, other, name) if UNSTABLE in str(error) else {}
+                if saved.get('kind') != 'file' or saved.get('sha256') != kept['sha256']:
+                    raise ConflictError(f'The {other} could not save a copy: {error}. '
+                                        'Both versions are unchanged.') from error
+                target = name
+                break
             if not isinstance(copied, dict) or copied.get('target') != name or copied.get('sha256') != kept['sha256']:
                 raise ConflictError(f'The {other} did not confirm the copy. The conflict is still open.')
             target = name

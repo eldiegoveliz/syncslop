@@ -1,3 +1,11 @@
+## 0.4.8
+
+- Private server: choosing a version of a file that differs on the phone and the laptop works
+  again when the phone keeps it on an SD card. It stopped with "source changed while hashing".
+- If an earlier try already saved the copy that day, Syncslop uses it and does not add another.
+- Private server: the status no longer says that the server sync service is not running while it is.
+- These fixes are on the server. The phone and the laptop need no update for them.
+
 ## 0.4.7
 
 Versions now have three numbers. 0.4.7 comes after 0.4.6.23 and installs over it.

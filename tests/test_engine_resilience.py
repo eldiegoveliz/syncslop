@@ -149,7 +149,7 @@ class FailureClassificationTest(unittest.TestCase):
     }},
     'collections': [{'name': 'documents'}],
     'services': [{'name': name, 'state': 'active'}
-                 for name in ('bridge-scheduler', 'bridge-queue')],
+                 for name in ('syncslop-scheduler', 'syncslop-queue')],
    }
    def assert_waiting_during_retry(*_):
     status = sync_status(root, root, snapshot, now=now)

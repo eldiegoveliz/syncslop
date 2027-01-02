@@ -74,7 +74,7 @@ class SyncIssuesTest(unittest.TestCase):
         monitor.snapshot = {
             'sampled_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
             'collections': [{'name': 'documents', 'hold': None}],
-            'services': [{'name': name, 'state': 'active'} for name in ('bridge-queue', 'bridge-scheduler')],
+            'services': [{'name': name, 'state': 'active'} for name in ('syncslop-queue', 'syncslop-scheduler')],
         }
         tokens = {}
         for device in ('phone', 'laptop'):

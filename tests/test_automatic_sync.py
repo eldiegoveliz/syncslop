@@ -157,7 +157,7 @@ class CalmStatusTest(unittest.TestCase):
             'management': {'devices': {name: {'stale': False, 'report': {'running': True}}
                                        for name in ('phone', 'laptop')}},
             'services': [{'name': name, 'state': 'active'}
-                         for name in ('bridge-scheduler', 'bridge-queue')], **changes}, now=self.now)
+                         for name in ('syncslop-scheduler', 'syncslop-queue')], **changes}, now=self.now)
 
     def state(self):
         return self.status()['state']
@@ -169,6 +169,14 @@ class CalmStatusTest(unittest.TestCase):
                 management={}, sync_status_clients={'phone': self.now, 'laptop': self.now},
                 queue={'worker_activity': {'agent-phone': self.now - silence, 'agent-laptop': self.now}})
             self.assertEqual((result['state'], result['title']), expected)
+
+    def test_only_a_stopped_server_service_is_reported_as_stopped(self):
+        def services(prefix, queue):
+            return [{'name': prefix + 'scheduler', 'state': 'active'}, {'name': prefix + 'queue', 'state': queue}]
+        for prefix in ('syncslop-', 'bridge-'):
+            self.assertEqual(self.status(services=services(prefix, 'active'))['state'], 'up_to_date')
+            self.assertEqual(self.status(services=services(prefix, 'failed'))['detail'],
+                             'The server sync service is not running')
 
     def test_new_file_in_a_quiet_folder_is_syncing_until_it_stalls(self):
         self.scheduler.schedule_paths('documents', ['new'], self.now)
